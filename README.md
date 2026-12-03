@@ -4,6 +4,11 @@
 ## instruction
 To use the toolbar on linux mint:
 
+Dependences
+```shell
+sudo apt update && sudo apt install -y python3-tk xdotool
+```
+
 1. Create file inkingToolbar.desktop in Desktop, On file paste this and save:
 
 ```
