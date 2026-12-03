@@ -1,0 +1,199 @@
+#include "core/canvas_state.hpp"
+#include "core/config_manager.hpp"
+#include "core/eraser.hpp"
+#include "core/path_sanitizer.hpp"
+#include "core/timer_engine.hpp"
+#include "core/types.hpp"
+
+#include <gtest/gtest.h>
+#include <sys/stat.h>
+
+#include <filesystem>
+#include <fstream>
+#include <unistd.h>
+
+namespace mint_ink {
+namespace {
+
+class TempDir {
+public:
+    TempDir() {
+        const auto base = std::filesystem::temp_directory_path();
+        path_ = base / ("mint_ink_test_" + std::to_string(::getpid()) + "_" + std::to_string(seq_++));
+        std::filesystem::create_directories(path_);
+    }
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path_, ec);
+    }
+    const std::filesystem::path& path() const { return path_; }
+
+private:
+    std::filesystem::path path_;
+    static inline int seq_ = 0;
+};
+
+TEST(ConfigManagerTest, CreatesDefaultConfigWith0600Permissions) {
+    TempDir tmp;
+    const auto cfg_path = tmp.path() / "mint-ink-toolbar" / "config.json";
+    ConfigManager mgr(cfg_path);
+
+    const auto res = mgr.load();
+    EXPECT_FALSE(res.recovered_from_corruption);
+    EXPECT_TRUE(std::filesystem::exists(cfg_path));
+
+    struct stat st{};
+    ASSERT_EQ(::stat(cfg_path.c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0600);
+}
+
+TEST(ConfigManagerTest, RecoversFromCorruptedJsonAndCreatesBackup) {
+    TempDir tmp;
+    const auto cfg_path = tmp.path() / "config.json";
+    {
+        std::ofstream out(cfg_path);
+        out << "{ invalid json !!!";
+    }
+
+    ConfigManager mgr(cfg_path);
+    const auto res = mgr.load();
+    EXPECT_TRUE(res.recovered_from_corruption);
+
+    auto bak_path = cfg_path;
+    bak_path += ".bak";
+    EXPECT_TRUE(std::filesystem::exists(bak_path));
+
+    // Subsequent load should succeed cleanly.
+    const auto res2 = mgr.load();
+    EXPECT_FALSE(res2.recovered_from_corruption);
+}
+
+TEST(PathSanitizerTest, BlocksPathTraversalAndPathsOutsideHome) {
+    TempDir tmp;
+    const auto home = tmp.path() / "home_user";
+    std::filesystem::create_directories(home / "Pictures");
+
+    const auto bad1 = sanitize_export_path("/etc/cron.d/malicious.png", home, "~/Pictures/Annotations");
+    EXPECT_FALSE(bad1.ok);
+
+    const auto bad2 = sanitize_export_path("~/Pictures/../../etc/passwd", home, "~/Pictures/Annotations");
+    EXPECT_FALSE(bad2.ok);
+
+    const auto good = sanitize_export_path("", home, "~/Pictures/Annotations", "snap.png");
+    EXPECT_TRUE(good.ok);
+    EXPECT_EQ(good.resolved_path, std::filesystem::canonical(home) / "Pictures" / "Annotations" / "snap.png");
+}
+
+TEST(CanvasStateTest, EnforcesStrokeAndPointLimitsAndUndoRedo) {
+    CanvasState state;
+    state.set_tool(ToolType::PEN);
+    ASSERT_TRUE(state.set_color("#FF0000"));
+    EXPECT_FALSE(state.set_color("not-a-color"));
+
+    // Test max points per stroke (10,000)
+    ASSERT_TRUE(state.begin_stroke(10.0, 10.0, 0.8, 100));
+    for (int i = 1; i < 10050; ++i) {
+        state.append_stroke_point(10.0 + i * 0.1, 10.0, 0.8, 100 + i);
+    }
+    state.end_stroke();
+    ASSERT_EQ(state.strokes().size(), 1U);
+    EXPECT_LE(state.strokes()[0].points.size(), kMaxPointsPerStroke);
+
+    // Test max undo strokes (200)
+    for (int s = 0; s < 250; ++s) {
+        state.begin_stroke(0.0, static_cast<double>(s), 1.0, 1000 + s);
+        state.append_stroke_point(50.0, static_cast<double>(s), 1.0, 1001 + s);
+        state.end_stroke();
+    }
+    EXPECT_EQ(state.strokes().size(), kMaxUndoStrokes);
+    EXPECT_EQ(state.undo_depth(), kMaxUndoStrokes);
+}
+
+TEST(CanvasStateTest, LaserDoesNotPolluteUndoAndDecaysAfter450Ms) {
+    CanvasState state;
+    state.set_tool(ToolType::LASER);
+    state.add_laser_point(100.0, 100.0, 1000);
+    state.add_laser_point(120.0, 120.0, 1200);
+    EXPECT_EQ(state.laser_points().size(), 2U);
+    EXPECT_EQ(state.undo_depth(), 0U);
+
+    state.prune_laser_points(1651);
+    EXPECT_TRUE(state.laser_points().empty());
+    EXPECT_EQ(state.undo_depth(), 0U);
+}
+
+TEST(CanvasStateTest, EraserRemovesHitStrokesAndSupportsUndoRedo) {
+    CanvasState state;
+    state.set_tool(ToolType::PEN);
+
+    state.begin_stroke(100.0, 100.0, 1.0, 1);
+    state.append_stroke_point(300.0, 100.0, 1.0, 2);
+    state.end_stroke();
+
+    state.begin_stroke(100.0, 500.0, 1.0, 3);
+    state.append_stroke_point(300.0, 500.0, 1.0, 4);
+    state.end_stroke();
+
+    ASSERT_EQ(state.strokes().size(), 2U);
+
+    state.set_tool(ToolType::ERASER_STROKE);
+    // Miss (> 10 px away)
+    EXPECT_EQ(state.erase_strokes_along_segment(200.0, 120.0, 200.0, 140.0), 0U);
+    // Hit (< 10 px away from y=100)
+    EXPECT_EQ(state.erase_strokes_along_segment(200.0, 95.0, 200.0, 105.0), 1U);
+    EXPECT_EQ(state.strokes().size(), 1U);
+
+    EXPECT_TRUE(state.undo());
+    EXPECT_EQ(state.strokes().size(), 2U);
+
+    EXPECT_TRUE(state.redo());
+    EXPECT_EQ(state.strokes().size(), 1U);
+}
+
+TEST(CanvasStateTest, PassthroughClearsBackdropAndBlackboardExitsPassthrough) {
+    CanvasState state;
+    EXPECT_EQ(state.active_tool(), ToolType::PASSTHROUGH);
+    EXPECT_FALSE(state.is_overlay_interactive());
+
+    state.set_backdrop(BackdropMode::BLACK);
+    EXPECT_EQ(state.backdrop_mode(), BackdropMode::BLACK);
+    EXPECT_EQ(state.active_tool(), ToolType::PEN);
+    EXPECT_TRUE(state.is_overlay_interactive());
+
+    state.set_tool(ToolType::PASSTHROUGH);
+    EXPECT_EQ(state.backdrop_mode(), BackdropMode::TRANSPARENT);
+    EXPECT_FALSE(state.is_overlay_interactive());
+}
+
+TEST(TimerEngineTest, CountdownTransitionsWarningAndOvertime) {
+    int64_t fake_now_ms = 10000;
+    TimerConfig cfg{};
+    cfg.default_mode = TimerMode::COUNTDOWN;
+    cfg.default_countdown_sec = 100;
+    cfg.warning_threshold_pct = 80;
+    cfg.show_overtime = true;
+
+    TimerEngine timer(cfg, [&fake_now_ms]() { return fake_now_ms; });
+    EXPECT_FALSE(timer.configure(TimerMode::COUNTDOWN, 0));
+    EXPECT_TRUE(timer.configure(TimerMode::COUNTDOWN, 100));
+
+    ASSERT_TRUE(timer.start());
+    EXPECT_EQ(timer.status(), TimerStatus::RUNNING);
+
+    fake_now_ms += 80000;
+    EXPECT_EQ(timer.tick(), TimerThresholdEvent::WARNING);
+    EXPECT_EQ(timer.status(), TimerStatus::WARNING);
+
+    // Subsequent ticks in WARNING should not re-emit WARNING
+    fake_now_ms += 5000;
+    EXPECT_EQ(timer.tick(), TimerThresholdEvent::NONE);
+
+    // Total 105s -> +00:05 overtime
+    fake_now_ms += 20000;
+    EXPECT_EQ(timer.tick(), TimerThresholdEvent::EXPIRED);
+    EXPECT_EQ(timer.status(), TimerStatus::EXPIRED_OVERTIME);
+    EXPECT_EQ(timer.formatted_display(), "+00:05");
+}
+
+}  // namespace
+}  // namespace mint_ink

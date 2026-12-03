@@ -1,28 +1,36 @@
-# inking_tool_linux
-- similar to Windows powerpoint_inking_toolbar tool
+# Mint Ink Toolbar (`inking_tool_linux`)
 
-## instruction
-To use the toolbar on linux mint:
+Aplicación nativa en **C++20** para Linux Mint (**X11 / Xorg** sobre Cinnamon, MATE y Xfce), inspirada en `PowerPoint Inking Toolbar` de Windows, con superposición de anotación en pantalla, pizarra negra/blanca y cronómetro/temporizador de presentación integrado.
 
-Dependences
-```shell
-sudo apt update && sudo apt install -y python3-tk xdotool
+## Dependencias de compilación (Linux Mint / Ubuntu)
+
+```bash
+sudo apt update && sudo apt install -y \
+  cmake ninja-build pkg-config \
+  libgtk-3-dev libcairo2-dev \
+  libx11-dev libxfixes-dev libxi-dev libxrandr-dev libxrender-dev libxtst-dev \
+  libnotify-dev nlohmann-json3-dev libgtest-dev \
+  xvfb picom dbus-x11
 ```
 
-1. Create file inkingToolbar.desktop in Desktop, On file paste this and save:
+## Compilación y pruebas
 
-```
-[Desktop Entry]
-Type=Application
-Name=InkingTool
-Exec=python3 /ruta/a/tu/script.py #path of script
-Icon=utilities
-Terminal=false
+```bash
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+./tests/integration/test_headless_x11.sh ./build/mint-ink-toolbar
 ```
 
-2. we give permission to execute
+## Ejecución y lanzador `.desktop`
 
-```shell
-chmod +x inkingToolbar.desktop
+```bash
+./build/mint-ink-toolbar
 ```
-3. Right, To double-click and open toolbar
+
+Para instalar el acceso directo en el menú o escritorio:
+
+```bash
+chmod +x packaging/mint-ink-toolbar.desktop
+cp packaging/mint-ink-toolbar.desktop ~/.local/share/applications/
+```

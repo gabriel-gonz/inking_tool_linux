@@ -1,0 +1,270 @@
+#include "graphics/cairo_renderer.hpp"
+
+#include <cairo/cairo-xlib.h>
+
+#include <algorithm>
+#include <cstdlib>
+
+namespace mint_ink {
+
+CairoRenderer::~CairoRenderer() {
+    shutdown();
+}
+
+bool CairoRenderer::init(Display* dpy, Window canvas_win, Visual* visual, int width, int height) {
+    shutdown();
+    dpy_ = dpy;
+    canvas_win_ = canvas_win;
+    visual_ = visual;
+    width_ = std::max(1, width);
+    height_ = std::max(1, height);
+
+    xlib_surface_ = cairo_xlib_surface_create(dpy_, canvas_win_, visual_, width_, height_);
+    if (cairo_surface_status(xlib_surface_) != CAIRO_STATUS_SUCCESS) {
+        shutdown();
+        return false;
+    }
+
+    backbuffer_ = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width_, height_);
+    if (cairo_surface_status(backbuffer_) != CAIRO_STATUS_SUCCESS) {
+        shutdown();
+        return false;
+    }
+    return true;
+}
+
+void CairoRenderer::resize(int width, int height) {
+    width_ = std::max(1, width);
+    height_ = std::max(1, height);
+    if (xlib_surface_) {
+        cairo_xlib_surface_set_size(xlib_surface_, width_, height_);
+    }
+    if (backbuffer_) {
+        cairo_surface_destroy(backbuffer_);
+    }
+    backbuffer_ = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width_, height_);
+}
+
+void CairoRenderer::shutdown() {
+    clear_static_snapshot();
+    if (backbuffer_) {
+        cairo_surface_destroy(backbuffer_);
+        backbuffer_ = nullptr;
+    }
+    if (xlib_surface_) {
+        cairo_surface_destroy(xlib_surface_);
+        xlib_surface_ = nullptr;
+    }
+}
+
+void CairoRenderer::set_static_snapshot(cairo_surface_t* snapshot_owned) {
+    clear_static_snapshot();
+    static_snapshot_ = snapshot_owned;
+}
+
+void CairoRenderer::clear_static_snapshot() {
+    if (static_snapshot_) {
+        cairo_surface_destroy(static_snapshot_);
+        static_snapshot_ = nullptr;
+    }
+}
+
+void CairoRenderer::parse_hex_rgb(const std::string& hex, double& r, double& g, double& b) {
+    if (hex.size() != 7 || hex[0] != '#') {
+        r = 1.0;
+        g = 0.0;
+        b = 0.0;
+        return;
+    }
+    const unsigned long val = std::strtoul(hex.c_str() + 1, nullptr, 16);
+    r = static_cast<double>((val >> 16) & 0xFF) / 255.0;
+    g = static_cast<double>((val >> 8) & 0xFF) / 255.0;
+    b = static_cast<double>(val & 0xFF) / 255.0;
+}
+
+void CairoRenderer::draw_stroke(cairo_t* cr, const VectorStroke& stroke) {
+    if (stroke.points.empty()) {
+        return;
+    }
+
+    double r = 1.0;
+    double g = 0.0;
+    double b = 0.0;
+    parse_hex_rgb(stroke.color_hex, r, g, b);
+
+    const bool is_highlighter = (stroke.tool == ToolType::HIGHLIGHTER);
+    if (is_highlighter) {
+        cairo_push_group(cr);
+    }
+
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    cairo_set_source_rgba(cr, r, g, b, is_highlighter ? 1.0 : stroke.opacity);
+
+    const auto& pts = stroke.points;
+    if (pts.size() == 1) {
+        const double radius = (stroke.base_width_px * pts[0].pressure) * 0.5;
+        cairo_arc(cr, pts[0].x, pts[0].y, std::max(0.5, radius), 0.0, 2.0 * 3.14159265358979323846);
+        cairo_fill(cr);
+    } else if (is_highlighter) {
+        // Single continuous quadratic Bezier path for uniform highlighter alpha without vertex darkening.
+        cairo_set_line_width(cr, stroke.base_width_px);
+        cairo_move_to(cr, pts[0].x, pts[0].y);
+        for (std::size_t i = 1; i + 1 < pts.size(); ++i) {
+            const double mid_x = 0.5 * (pts[i].x + pts[i + 1].x);
+            const double mid_y = 0.5 * (pts[i].y + pts[i + 1].y);
+            cairo_curve_to(cr, pts[i].x, pts[i].y, pts[i].x, pts[i].y, mid_x, mid_y);
+        }
+        cairo_line_to(cr, pts.back().x, pts.back().y);
+        cairo_stroke(cr);
+    } else {
+        // Variable-width quadratic Bezier segments for pressure-sensitive pen.
+        for (std::size_t i = 1; i < pts.size(); ++i) {
+            const double prev_x = (i == 1) ? pts[0].x : 0.5 * (pts[i - 1].x + pts[i].x);
+            const double prev_y = (i == 1) ? pts[0].y : 0.5 * (pts[i - 1].y + pts[i].y);
+            const double next_x = (i + 1 < pts.size()) ? 0.5 * (pts[i].x + pts[i + 1].x) : pts[i].x;
+            const double next_y = (i + 1 < pts.size()) ? 0.5 * (pts[i].y + pts[i + 1].y) : pts[i].y;
+
+            cairo_set_line_width(cr, std::max(1.0, stroke.base_width_px * pts[i].pressure));
+            cairo_move_to(cr, prev_x, prev_y);
+            cairo_curve_to(cr, pts[i].x, pts[i].y, pts[i].x, pts[i].y, next_x, next_y);
+            cairo_stroke(cr);
+        }
+    }
+
+    if (is_highlighter) {
+        cairo_pop_group_to_source(cr);
+        cairo_paint_with_alpha(cr, stroke.opacity);
+    }
+}
+
+void CairoRenderer::draw_laser(cairo_t* cr, const std::vector<LaserPoint>& points, int64_t now_ms) {
+    if (points.empty()) {
+        return;
+    }
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const int64_t age = now_ms - points[i].timestamp_ms;
+        if (age > kLaserDecayMs || age < 0) {
+            continue;
+        }
+        const double life = 1.0 - (static_cast<double>(age) / static_cast<double>(kLaserDecayMs));
+
+        if (i > 0) {
+            cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+            cairo_set_line_width(cr, 10.0 * life);
+            cairo_set_source_rgba(cr, 1.0, 0.15, 0.15, 0.45 * life);
+            cairo_move_to(cr, points[i - 1].x, points[i - 1].y);
+            cairo_line_to(cr, points[i].x, points[i].y);
+            cairo_stroke(cr);
+
+            cairo_set_line_width(cr, 4.0 * life);
+            cairo_set_source_rgba(cr, 1.0, 0.95, 0.95, 0.85 * life);
+            cairo_move_to(cr, points[i - 1].x, points[i - 1].y);
+            cairo_line_to(cr, points[i].x, points[i].y);
+            cairo_stroke(cr);
+        }
+    }
+
+    const auto& head = points.back();
+    if ((now_ms - head.timestamp_ms) <= kLaserDecayMs) {
+        cairo_pattern_t* pat = cairo_pattern_create_radial(head.x, head.y, 1.0, head.x, head.y, 14.0);
+        cairo_pattern_add_color_stop_rgba(pat, 0.0, 1.0, 1.0, 1.0, 1.0);
+        cairo_pattern_add_color_stop_rgba(pat, 0.35, 1.0, 0.2, 0.2, 0.85);
+        cairo_pattern_add_color_stop_rgba(pat, 1.0, 1.0, 0.0, 0.0, 0.0);
+        cairo_set_source(cr, pat);
+        cairo_arc(cr, head.x, head.y, 14.0, 0.0, 2.0 * 3.14159265358979323846);
+        cairo_fill(cr);
+        cairo_pattern_destroy(pat);
+    }
+}
+
+void CairoRenderer::render_scene(cairo_t* cr,
+                                 const CanvasState& state,
+                                 int width,
+                                 int height,
+                                 cairo_surface_t* backdrop_image,
+                                 int64_t now_ms) {
+    cairo_save(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    switch (state.backdrop_mode()) {
+        case BackdropMode::BLACK:
+            cairo_set_source_rgba(cr, 0.067, 0.067, 0.067, 1.0);
+            cairo_paint(cr);
+            break;
+        case BackdropMode::WHITE:
+            cairo_set_source_rgba(cr, 0.98, 0.98, 0.98, 1.0);
+            cairo_paint(cr);
+            break;
+        case BackdropMode::TRANSPARENT:
+            if (backdrop_image) {
+                cairo_set_source_surface(cr, backdrop_image, 0.0, 0.0);
+                cairo_paint(cr);
+            } else {
+                cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+                cairo_paint(cr);
+            }
+            break;
+    }
+    cairo_restore(cr);
+    (void)width;
+    (void)height;
+
+    for (const auto& stroke : state.strokes()) {
+        draw_stroke(cr, stroke);
+    }
+    if (state.active_stroke().has_value()) {
+        draw_stroke(cr, *state.active_stroke());
+    }
+    draw_laser(cr, state.laser_points(), now_ms);
+}
+
+void CairoRenderer::render(const CanvasState& state, bool compositor_active, int64_t now_ms) {
+    if (!xlib_surface_ || !backbuffer_) {
+        return;
+    }
+    cairo_surface_t* bg = (!compositor_active && state.backdrop_mode() == BackdropMode::TRANSPARENT)
+                              ? static_snapshot_
+                              : nullptr;
+
+    cairo_t* back_cr = cairo_create(backbuffer_);
+    render_scene(back_cr, state, width_, height_, bg, now_ms);
+    cairo_destroy(back_cr);
+
+    cairo_t* front_cr = cairo_create(xlib_surface_);
+    cairo_set_operator(front_cr, CAIRO_OPERATOR_SOURCE);
+    cairo_set_source_surface(front_cr, backbuffer_, 0.0, 0.0);
+    cairo_paint(front_cr);
+    cairo_destroy(front_cr);
+
+    cairo_surface_flush(xlib_surface_);
+    XFlush(dpy_);
+}
+
+bool CairoRenderer::export_annotated_png(cairo_surface_t* desktop_snapshot,
+                                         const CanvasState& state,
+                                         int width,
+                                         int height,
+                                         const std::string& output_path,
+                                         std::string* error_out) {
+    cairo_surface_t* out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, std::max(1, width), std::max(1, height));
+    if (cairo_surface_status(out) != CAIRO_STATUS_SUCCESS) {
+        if (error_out) *error_out = "No se pudo crear superficie para exportar PNG.";
+        cairo_surface_destroy(out);
+        return false;
+    }
+
+    cairo_t* cr = cairo_create(out);
+    render_scene(cr, state, width, height, desktop_snapshot, 0);
+    cairo_destroy(cr);
+
+    const cairo_status_t status = cairo_surface_write_to_png(out, output_path.c_str());
+    cairo_surface_destroy(out);
+
+    if (status != CAIRO_STATUS_SUCCESS) {
+        if (error_out) *error_out = cairo_status_to_string(status);
+        return false;
+    }
+    return true;
+}
+
+}  // namespace mint_ink

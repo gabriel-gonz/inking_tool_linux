@@ -1,0 +1,143 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace mint_ink {
+
+inline constexpr std::size_t kMaxPointsPerStroke = 10000;
+inline constexpr std::size_t kMaxUndoStrokes = 200;
+inline constexpr int64_t kLaserDecayMs = 450;
+inline constexpr double kEraserHitDistancePx = 10.0;
+
+enum class ToolType {
+    PASSTHROUGH,
+    LASER,
+    PEN,
+    HIGHLIGHTER,
+    ERASER_STROKE
+};
+
+enum class BackdropMode {
+    TRANSPARENT,
+    BLACK,
+    WHITE
+};
+
+enum class TimerMode {
+    STOPWATCH,
+    COUNTDOWN
+};
+
+enum class TimerStatus {
+    IDLE,
+    RUNNING,
+    PAUSED,
+    WARNING,
+    EXPIRED_OVERTIME
+};
+
+enum class Orientation {
+    HORIZONTAL,
+    VERTICAL
+};
+
+struct BoundingBox {
+    double min_x{0.0};
+    double min_y{0.0};
+    double max_x{0.0};
+    double max_y{0.0};
+
+    [[nodiscard]] bool intersects_expanded(const BoundingBox& other, double margin) const noexcept;
+};
+
+struct StrokePoint {
+    double x{0.0};
+    double y{0.0};
+    double pressure{1.0};
+    int64_t timestamp_ms{0};
+};
+
+struct VectorStroke {
+    std::string id;
+    ToolType tool{ToolType::PEN};
+    std::string color_hex{"#FF0000"};
+    double opacity{1.0};
+    double base_width_px{4.0};
+    std::vector<StrokePoint> points;
+    BoundingBox bounding_box{};
+};
+
+struct LaserPoint {
+    double x{0.0};
+    double y{0.0};
+    int64_t timestamp_ms{0};
+};
+
+struct HotkeyConfig {
+    std::string toggle_overlay{"Control+Alt+D"};
+    std::string tool_pen{"Control+P"};
+    std::string tool_highlighter{"Control+I"};
+    std::string tool_laser{"Control+L"};
+    std::string tool_eraser{"Control+E"};
+    std::string clear_canvas{"E"};
+    std::string undo{"Control+Z"};
+    std::string redo{"Control+Y"};
+    std::string timer_toggle_start_pause{"Control+Alt+T"};
+    std::string timer_reset{"Control+Alt+R"};
+};
+
+struct ToolsConfig {
+    std::vector<std::string> palette{
+        "#FF0000", "#2563EB", "#16A34A", "#FACC15", "#F97316", "#FFFFFF", "#111827"
+    };
+    double pen_width_px{4.0};
+    double highlighter_width_px{18.0};
+    double highlighter_opacity{0.35};
+    bool pressure_sensitivity{true};
+};
+
+struct TimerConfig {
+    TimerMode default_mode{TimerMode::STOPWATCH};
+    uint32_t default_countdown_sec{900};
+    uint32_t warning_threshold_pct{80};
+    bool show_overtime{true};
+    bool visible_in_toolbar{true};
+};
+
+struct UiConfig {
+    int toolbar_x{120};
+    int toolbar_y{120};
+    bool auto_hide_toolbar{false};
+    Orientation orientation{Orientation::HORIZONTAL};
+    bool collapsed{false};
+    std::string export_directory{"~/Pictures/Annotations"};
+};
+
+struct AppConfig {
+    std::string version{"1.2.0"};
+    HotkeyConfig hotkeys{};
+    ToolsConfig tools{};
+    TimerConfig timer{};
+    UiConfig ui{};
+};
+
+[[nodiscard]] std::string to_string(ToolType tool);
+[[nodiscard]] std::optional<ToolType> tool_from_string(std::string_view s);
+
+[[nodiscard]] std::string to_string(BackdropMode mode);
+[[nodiscard]] std::optional<BackdropMode> backdrop_from_string(std::string_view s);
+
+[[nodiscard]] std::string to_string(TimerMode mode);
+[[nodiscard]] std::optional<TimerMode> timer_mode_from_string(std::string_view s);
+
+[[nodiscard]] std::string to_string(TimerStatus status);
+[[nodiscard]] std::string to_string(Orientation orientation);
+[[nodiscard]] Orientation orientation_from_string(std::string_view s);
+
+[[nodiscard]] bool is_valid_hex_color(std::string_view hex);
+
+}  // namespace mint_ink

@@ -1,0 +1,462 @@
+#include "ui/floating_toolbar.hpp"
+
+#include <gdk/gdkx.h>
+
+namespace mint_ink {
+
+namespace {
+
+constexpr const char* kToolbarCss = R"CSS(
+window.mint-toolbar {
+    background-color: #232629;
+    border: 1px solid #3d4247;
+    border-radius: 8px;
+}
+button.tool-btn {
+    background: #31363b;
+    color: #eff0f1;
+    border: 1px solid #454a50;
+    border-radius: 5px;
+    padding: 4px 8px;
+    min-width: 24px;
+    min-height: 24px;
+    font-size: 13px;
+}
+button.tool-btn:hover {
+    background: #42484f;
+}
+button.tool-btn.active-tool {
+    background: #2563eb;
+    border-color: #60a5fa;
+    color: #ffffff;
+}
+button.close-btn {
+    background: #7f1d1d;
+    color: #ffffff;
+    border: 1px solid #991b1b;
+    border-radius: 5px;
+    padding: 4px 8px;
+}
+button.timer-display {
+    background: #181a1c;
+    color: #f8fafc;
+    border: 1px solid #3f3f46;
+    border-radius: 5px;
+    padding: 3px 8px;
+    font-family: monospace;
+    font-weight: bold;
+    font-size: 13px;
+}
+button.timer-display.timer-warning {
+    color: #f59e0b;
+    border-color: #f59e0b;
+}
+button.timer-display.timer-overtime {
+    color: #ef4444;
+    border-color: #ef4444;
+    background: #3b0d0d;
+}
+label.grip-lbl {
+    background: #181a1c;
+    color: #9ca3af;
+    border-radius: 5px;
+    padding: 4px 6px;
+    font-weight: bold;
+}
+)CSS";
+
+void set_class(GtkWidget* w, const char* cls, bool enabled) {
+    if (!w) return;
+    GtkStyleContext* ctx = gtk_widget_get_style_context(w);
+    if (enabled) {
+        gtk_style_context_add_class(ctx, cls);
+    } else {
+        gtk_style_context_remove_class(ctx, cls);
+    }
+}
+
+}  // namespace
+
+void FloatingToolbar::apply_css() {
+    GtkCssProvider* provider = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(provider, kToolbarCss, -1, nullptr);
+    gtk_style_context_add_provider_for_screen(
+        gdk_screen_get_default(),
+        GTK_STYLE_PROVIDER(provider),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(provider);
+}
+
+void FloatingToolbar::init(const AppConfig& cfg, ToolbarCallbacks callbacks) {
+    callbacks_ = std::move(callbacks);
+    orientation_ = cfg.ui.orientation;
+    collapsed_ = cfg.ui.collapsed;
+    timer_visible_ = cfg.timer.visible_in_toolbar;
+    current_timer_mode_ = cfg.timer.default_mode;
+    current_countdown_sec_ = cfg.timer.default_countdown_sec;
+    current_color_ = cfg.tools.palette.empty() ? "#FF0000" : cfg.tools.palette.front();
+
+    apply_css();
+
+    window_ = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    gtk_window_set_title(GTK_WINDOW(window_), "Mint Ink Toolbar");
+    gtk_window_set_decorated(GTK_WINDOW(window_), FALSE);
+    gtk_window_set_keep_above(GTK_WINDOW(window_), TRUE);
+    gtk_window_stick(GTK_WINDOW(window_));
+    gtk_window_set_skip_taskbar_hint(GTK_WINDOW(window_), TRUE);
+    gtk_window_set_skip_pager_hint(GTK_WINDOW(window_), TRUE);
+    gtk_window_set_type_hint(GTK_WINDOW(window_), GDK_WINDOW_TYPE_HINT_UTILITY);
+    gtk_window_set_accept_focus(GTK_WINDOW(window_), FALSE);
+    gtk_window_set_resizable(GTK_WINDOW(window_), FALSE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(window_), "mint-toolbar");
+
+    gtk_window_move(GTK_WINDOW(window_), cfg.ui.toolbar_x, cfg.ui.toolbar_y);
+
+    g_signal_connect(window_, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer data) {
+        auto* self = static_cast<FloatingToolbar*>(data);
+        if (self->callbacks_.on_quit) self->callbacks_.on_quit();
+    }), this);
+
+    rebuild_ui();
+}
+
+GtkWidget* FloatingToolbar::make_btn(const char* label, const char* tooltip, GCallback cb, gpointer data) {
+    GtkWidget* btn = gtk_button_new_with_label(label);
+    gtk_widget_set_can_focus(btn, FALSE);
+    gtk_widget_set_tooltip_text(btn, tooltip);
+    gtk_style_context_add_class(gtk_widget_get_style_context(btn), "tool-btn");
+    g_signal_connect(btn, "clicked", cb, data);
+    return btn;
+}
+
+void FloatingToolbar::rebuild_ui() {
+    if (container_) {
+        gtk_container_remove(GTK_CONTAINER(window_), container_);
+        container_ = nullptr;
+    }
+
+    const GtkOrientation gtk_ori =
+        (orientation_ == Orientation::VERTICAL) ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL;
+    container_ = gtk_box_new(gtk_ori, 3);
+    gtk_container_set_border_width(GTK_CONTAINER(container_), 4);
+
+    // Grip event box for dragging & double-click collapse
+    GtkWidget* grip_box = gtk_event_box_new();
+    GtkWidget* grip_lbl = gtk_label_new("⠿");
+    gtk_style_context_add_class(gtk_widget_get_style_context(grip_lbl), "grip-lbl");
+    gtk_widget_set_tooltip_text(grip_box, "Arrastrar (doble clic para colapsar)");
+    gtk_container_add(GTK_CONTAINER(grip_box), grip_lbl);
+    gtk_widget_add_events(grip_box, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
+
+    g_signal_connect(grip_box, "button-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton* ev, gpointer data) -> gboolean {
+        auto* self = static_cast<FloatingToolbar*>(data);
+        if (ev->type == GDK_2BUTTON_PRESS && ev->button == 1) {
+            self->collapsed_ = !self->collapsed_;
+            self->rebuild_ui();
+            if (self->callbacks_.on_collapsed_changed) {
+                self->callbacks_.on_collapsed_changed(self->collapsed_);
+            }
+            return TRUE;
+        }
+        if (ev->button == 1) {
+            self->dragging_ = true;
+            self->drag_start_root_x_ = ev->x_root;
+            self->drag_start_root_y_ = ev->y_root;
+            gtk_window_get_position(GTK_WINDOW(self->window_), &self->win_start_x_, &self->win_start_y_);
+        }
+        return TRUE;
+    }), this);
+
+    g_signal_connect(grip_box, "motion-notify-event", G_CALLBACK(+[](GtkWidget*, GdkEventMotion* ev, gpointer data) -> gboolean {
+        auto* self = static_cast<FloatingToolbar*>(data);
+        if (self->dragging_) {
+            const int nx = self->win_start_x_ + static_cast<int>(ev->x_root - self->drag_start_root_x_);
+            const int ny = self->win_start_y_ + static_cast<int>(ev->y_root - self->drag_start_root_y_);
+            gtk_window_move(GTK_WINDOW(self->window_), std::max(0, nx), std::max(0, ny));
+        }
+        return TRUE;
+    }), this);
+
+    auto on_grip_release = +[](GtkWidget*, GdkEventButton*, gpointer data) -> gboolean {
+        auto* self = static_cast<FloatingToolbar*>(data);
+        if (self->dragging_) {
+            self->dragging_ = false;
+            int x = 0;
+            int y = 0;
+            int cx = 0;
+            int cy = 0;
+            gtk_window_get_position(GTK_WINDOW(self->window_), &x, &y);
+            self->center_position(cx, cy);
+            if (self->callbacks_.on_moved) {
+                self->callbacks_.on_moved(x, y, cx, cy);
+            }
+        }
+        return TRUE;
+    };
+    g_signal_connect(grip_box, "button-release-event", G_CALLBACK(on_grip_release), this);
+
+    gtk_box_pack_start(GTK_BOX(container_), grip_box, FALSE, FALSE, 0);
+
+    if (!collapsed_) {
+        btn_passthrough_ = make_btn("↖", "Puntero normal (Pass-Through)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_tool_selected) self->callbacks_.on_tool_selected(ToolType::PASSTHROUGH);
+        }), this);
+        btn_laser_ = make_btn("◉", "Puntero Láser (Ctrl+L)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_tool_selected) self->callbacks_.on_tool_selected(ToolType::LASER);
+        }), this);
+        btn_pen_ = make_btn("✎", "Pluma (Ctrl+P)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_tool_selected) self->callbacks_.on_tool_selected(ToolType::PEN);
+        }), this);
+        btn_highlighter_ = make_btn("🖍", "Marcador fluorescente (Ctrl+I)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_tool_selected) self->callbacks_.on_tool_selected(ToolType::HIGHLIGHTER);
+        }), this);
+        btn_eraser_ = make_btn("⌫", "Borrador por trazo (Ctrl+E)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_tool_selected) self->callbacks_.on_tool_selected(ToolType::ERASER_STROKE);
+        }), this);
+
+        btn_color_ = make_btn("🎨", "Color de tinta", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            gtk_window_set_accept_focus(GTK_WINDOW(self->window_), TRUE);
+            GtkWidget* dlg = gtk_color_chooser_dialog_new("Seleccionar color", GTK_WINDOW(self->window_));
+            GdkRGBA rgba{};
+            gdk_rgba_parse(&rgba, self->current_color_.c_str());
+            gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(dlg), &rgba);
+            if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK) {
+                gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(dlg), &rgba);
+                char hex[8]{};
+                std::snprintf(hex, sizeof(hex), "#%02X%02X%02X",
+                              static_cast<int>(rgba.red * 255.0 + 0.5),
+                              static_cast<int>(rgba.green * 255.0 + 0.5),
+                              static_cast<int>(rgba.blue * 255.0 + 0.5));
+                if (self->callbacks_.on_color_selected) self->callbacks_.on_color_selected(hex);
+            }
+            gtk_widget_destroy(dlg);
+            gtk_window_set_accept_focus(GTK_WINDOW(self->window_), FALSE);
+        }), this);
+
+        GtkWidget* btn_undo = make_btn("↶", "Deshacer (Ctrl+Z)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_undo) self->callbacks_.on_undo();
+        }), this);
+        GtkWidget* btn_redo = make_btn("↷", "Rehacer (Ctrl+Y)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_redo) self->callbacks_.on_redo();
+        }), this);
+        GtkWidget* btn_clear = make_btn("🗑", "Limpiar lienzo (E)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_clear) self->callbacks_.on_clear();
+        }), this);
+
+        btn_black_ = make_btn("⬛", "Pizarra negra", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            const BackdropMode next =
+                (self->current_backdrop_ == BackdropMode::BLACK) ? BackdropMode::TRANSPARENT : BackdropMode::BLACK;
+            if (self->callbacks_.on_backdrop_toggled) self->callbacks_.on_backdrop_toggled(next);
+        }), this);
+        btn_white_ = make_btn("⬜", "Pizarra blanca", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            const BackdropMode next =
+                (self->current_backdrop_ == BackdropMode::WHITE) ? BackdropMode::TRANSPARENT : BackdropMode::WHITE;
+            if (self->callbacks_.on_backdrop_toggled) self->callbacks_.on_backdrop_toggled(next);
+        }), this);
+
+        GtkWidget* btn_prev = make_btn("◀", "Diapositiva anterior (PgUp)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_prev_slide) self->callbacks_.on_prev_slide();
+        }), this);
+        GtkWidget* btn_next = make_btn("▶", "Diapositiva siguiente (PgDn)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_next_slide) self->callbacks_.on_next_slide();
+        }), this);
+        GtkWidget* btn_snap = make_btn("📷", "Exportar captura PNG", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_snapshot) self->callbacks_.on_snapshot();
+        }), this);
+
+        // Timer controls
+        timer_box_ = gtk_box_new(gtk_ori, 2);
+        btn_timer_display_ = gtk_button_new_with_label("00:00:00");
+        gtk_widget_set_can_focus(btn_timer_display_, FALSE);
+        gtk_widget_set_tooltip_text(btn_timer_display_, "Clic para configurar modo/duración del cronómetro");
+        gtk_style_context_add_class(gtk_widget_get_style_context(btn_timer_display_), "timer-display");
+        g_signal_connect(btn_timer_display_, "clicked", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            gtk_window_set_accept_focus(GTK_WINDOW(self->window_), TRUE);
+            self->timer_popover_.show(self->current_timer_mode_, self->current_countdown_sec_);
+        }), this);
+
+        timer_popover_.init(btn_timer_display_, [this](TimerMode m, uint32_t sec) {
+            gtk_window_set_accept_focus(GTK_WINDOW(window_), FALSE);
+            current_timer_mode_ = m;
+            current_countdown_sec_ = sec;
+            if (callbacks_.on_timer_configured) {
+                callbacks_.on_timer_configured(m, sec);
+            }
+        });
+
+        btn_timer_play_ = make_btn("▶", "Iniciar/Pausar cronómetro (Ctrl+Alt+T)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_timer_toggle_start_pause) self->callbacks_.on_timer_toggle_start_pause();
+        }), this);
+        GtkWidget* btn_timer_reset = make_btn("↺", "Reiniciar cronómetro (Ctrl+Alt+R)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_timer_reset) self->callbacks_.on_timer_reset();
+        }), this);
+
+        gtk_box_pack_start(GTK_BOX(timer_box_), btn_timer_display_, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(timer_box_), btn_timer_play_, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(timer_box_), btn_timer_reset, FALSE, FALSE, 0);
+
+        btn_timer_eye_ = make_btn("⏱", "Mostrar/Ocultar cronómetro", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            self->timer_visible_ = !self->timer_visible_;
+            gtk_widget_set_visible(self->timer_box_, self->timer_visible_ ? TRUE : FALSE);
+            gtk_window_resize(GTK_WINDOW(self->window_), 1, 1);
+            if (self->callbacks_.on_timer_visibility_changed) {
+                self->callbacks_.on_timer_visibility_changed(self->timer_visible_);
+            }
+        }), this);
+
+        GtkWidget* btn_rotate = make_btn("↻", "Rotar barra (H/V)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            self->orientation_ = (self->orientation_ == Orientation::HORIZONTAL)
+                                     ? Orientation::VERTICAL
+                                     : Orientation::HORIZONTAL;
+            self->rebuild_ui();
+            if (self->callbacks_.on_orientation_changed) {
+                self->callbacks_.on_orientation_changed(self->orientation_);
+            }
+        }), this);
+
+        GtkWidget* btn_close = gtk_button_new_with_label("✕");
+        gtk_widget_set_can_focus(btn_close, FALSE);
+        gtk_widget_set_tooltip_text(btn_close, "Cerrar Mint Ink Toolbar");
+        gtk_style_context_add_class(gtk_widget_get_style_context(btn_close), "close-btn");
+        g_signal_connect(btn_close, "clicked", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_quit) self->callbacks_.on_quit();
+        }), this);
+
+        GtkWidget* items[] = {
+            btn_passthrough_, btn_laser_, btn_pen_, btn_highlighter_, btn_eraser_,
+            btn_color_, btn_undo, btn_redo, btn_clear,
+            btn_black_, btn_white_, btn_prev, btn_next, btn_snap,
+            btn_timer_eye_, timer_box_, btn_rotate, btn_close
+        };
+        for (GtkWidget* item : items) {
+            gtk_box_pack_start(GTK_BOX(container_), item, FALSE, FALSE, 0);
+        }
+    }
+
+    gtk_container_add(GTK_CONTAINER(window_), container_);
+    gtk_widget_show_all(container_);
+    if (!collapsed_ && timer_box_) {
+        gtk_widget_set_visible(timer_box_, timer_visible_ ? TRUE : FALSE);
+    }
+    gtk_window_resize(GTK_WINDOW(window_), 1, 1);
+    sync_tool_state(current_tool_, current_backdrop_, current_color_);
+}
+
+void FloatingToolbar::show() {
+    if (window_) {
+        gtk_widget_show(window_);
+        raise_window();
+    }
+}
+
+void FloatingToolbar::raise_window() {
+    if (!window_) return;
+    GdkWindow* gdk_win = gtk_widget_get_window(window_);
+    if (gdk_win) {
+        gdk_window_raise(gdk_win);
+    }
+}
+
+void FloatingToolbar::hide_for_snapshot(bool hide) {
+    if (!window_) return;
+    if (hide) {
+        gtk_widget_hide(window_);
+    } else {
+        gtk_widget_show(window_);
+        raise_window();
+    }
+}
+
+void FloatingToolbar::sync_tool_state(ToolType tool, BackdropMode backdrop, const std::string& color_hex) {
+    current_tool_ = tool;
+    current_backdrop_ = backdrop;
+    current_color_ = color_hex;
+    if (collapsed_) return;
+
+    set_class(btn_passthrough_, "active-tool", tool == ToolType::PASSTHROUGH);
+    set_class(btn_laser_, "active-tool", tool == ToolType::LASER);
+    set_class(btn_pen_, "active-tool", tool == ToolType::PEN);
+    set_class(btn_highlighter_, "active-tool", tool == ToolType::HIGHLIGHTER);
+    set_class(btn_eraser_, "active-tool", tool == ToolType::ERASER_STROKE);
+    set_class(btn_black_, "active-tool", backdrop == BackdropMode::BLACK);
+    set_class(btn_white_, "active-tool", backdrop == BackdropMode::WHITE);
+    update_color_button_css();
+}
+
+void FloatingToolbar::update_color_button_css() {
+    if (!btn_color_) return;
+    GtkCssProvider* prov = gtk_css_provider_new();
+    const std::string css = "button { border-bottom: 4px solid " + current_color_ + "; }";
+    gtk_css_provider_load_from_data(prov, css.c_str(), -1, nullptr);
+    gtk_style_context_add_provider(
+        gtk_widget_get_style_context(btn_color_),
+        GTK_STYLE_PROVIDER(prov),
+        GTK_STYLE_PROVIDER_PRIORITY_USER);
+    g_object_unref(prov);
+}
+
+void FloatingToolbar::sync_timer_display(const std::string& text,
+                                         TimerStatus status,
+                                         bool is_running,
+                                         bool is_visible) {
+    timer_visible_ = is_visible;
+    if (collapsed_ || !btn_timer_display_) return;
+
+    gtk_button_set_label(GTK_BUTTON(btn_timer_display_), text.c_str());
+    if (btn_timer_play_) {
+        gtk_button_set_label(GTK_BUTTON(btn_timer_play_), is_running ? "⏸" : "▶");
+    }
+    if (timer_box_) {
+        gtk_widget_set_visible(timer_box_, is_visible ? TRUE : FALSE);
+    }
+
+    set_class(btn_timer_display_, "timer-warning", status == TimerStatus::WARNING);
+    set_class(btn_timer_display_, "timer-overtime", status == TimerStatus::EXPIRED_OVERTIME);
+}
+
+void FloatingToolbar::set_timer_config_values(TimerMode mode, uint32_t duration_sec) {
+    current_timer_mode_ = mode;
+    current_countdown_sec_ = duration_sec;
+}
+
+Window FloatingToolbar::x11_window_id() const {
+    if (!window_) return None;
+    GdkWindow* gdk_win = gtk_widget_get_window(window_);
+    if (!gdk_win) return None;
+    return GDK_WINDOW_XID(gdk_win);
+}
+
+void FloatingToolbar::center_position(int& cx, int& cy) const {
+    if (!window_) {
+        cx = 0;
+        cy = 0;
+        return;
+    }
+    int x = 0, y = 0, w = 0, h = 0;
+    gtk_window_get_position(GTK_WINDOW(window_), &x, &y);
+    gtk_window_get_size(GTK_WINDOW(window_), &w, &h);
+    cx = x + w / 2;
+    cy = y + h / 2;
+}
+
+}  // namespace mint_ink
