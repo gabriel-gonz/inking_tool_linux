@@ -26,6 +26,7 @@ struct ToolbarCallbacks {
     std::function<void()> on_timer_reset;
     std::function<void(TimerMode, uint32_t)> on_timer_configured;
     std::function<void(bool visible)> on_timer_visibility_changed;
+    std::function<void(bool open)> on_timer_config_visibility;
     std::function<void(Orientation)> on_orientation_changed;
     std::function<void(bool collapsed)> on_collapsed_changed;
     std::function<void(int x, int y, int center_x, int center_y)> on_moved;

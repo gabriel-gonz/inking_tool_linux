@@ -9,6 +9,7 @@
 #include "platform/x11/x11_session.hpp"
 #include "platform/x11/xrandr_monitor.hpp"
 #include "ui/floating_toolbar.hpp"
+#include "ui/timer_display.hpp"
 
 #include <X11/extensions/Xfixes.h>
 #include <X11/extensions/Xrandr.h>
@@ -93,6 +94,7 @@ int main(int argc, char** argv) {
     mint_ink::CairoRenderer renderer;
     mint_ink::GlobalHotkeys hotkeys;
     mint_ink::FloatingToolbar toolbar;
+    mint_ink::TimerDisplay timer_hud;
     mint_ink::DBusController dbus;
 
     // Initialize UI first so we know toolbar coordinates & monitor
@@ -150,6 +152,13 @@ int main(int argc, char** argv) {
     auto sync_timer_ui = [&]() {
         const auto snap = timer.snapshot();
         toolbar.sync_timer_display(timer.formatted_display(), snap.status, snap.is_running, snap.is_visible);
+        mint_ink::MonitorRect anchor{};
+        const Window toolbar_window = toolbar.x11_window_id();
+        if (toolbar_window != None) {
+            anchor = x11.window_root_rect(toolbar_window);
+        }
+        timer_hud.sync(timer.formatted_display(), snap.status, snap.is_visible,
+                       x11.current_monitor(), anchor);
     };
 
     auto ensure_timer_loop = [&]() {
@@ -217,12 +226,14 @@ int main(int argc, char** argv) {
         std::filesystem::create_directories(sanitized.resolved_path.parent_path(), ec);
 
         toolbar.hide_for_snapshot(true);
+        timer_hud.hide();
         while (gtk_events_pending()) gtk_main_iteration();
         g_usleep(35000);
 
         const auto mon = x11.current_monitor();
         cairo_surface_t* desktop = x11.capture_root_rect(mon);
         toolbar.hide_for_snapshot(false);
+        sync_timer_ui();
 
         std::string png_err;
         const bool ok = mint_ink::CairoRenderer::export_annotated_png(
@@ -384,16 +395,25 @@ int main(int argc, char** argv) {
         cfg.timer.visible_in_toolbar = visible;
         (void)config_mgr.save(cfg);
         sync_overlay_interactivity();
+        sync_timer_ui();
+    };
+    ui_cbs.on_timer_config_visibility = [&](bool open) {
+        timer_hud.set_suspended(open);
+        if (!open) {
+            sync_timer_ui();
+        }
     };
     ui_cbs.on_orientation_changed = [&](mint_ink::Orientation ori) {
         cfg.ui.orientation = ori;
         (void)config_mgr.save(cfg);
         sync_overlay_interactivity();
+        sync_timer_ui();
     };
     ui_cbs.on_collapsed_changed = [&](bool col) {
         cfg.ui.collapsed = col;
         (void)config_mgr.save(cfg);
         sync_overlay_interactivity();
+        sync_timer_ui();
     };
     ui_cbs.on_moved = [&](int x, int y, int, int) {
         cfg.ui.toolbar_x = x;
@@ -401,10 +421,12 @@ int main(int argc, char** argv) {
         (void)config_mgr.save(cfg);
         relocate_overlay_to_toolbar_monitor();
         sync_overlay_interactivity();
+        sync_timer_ui();
     };
     ui_cbs.on_quit = quit_cleanly;
 
     toolbar.init(cfg, ui_cbs);
+    timer_hud.init();
     toolbar.show();
 
     int cx = 0, cy = 0;

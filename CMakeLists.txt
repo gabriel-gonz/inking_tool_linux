@@ -38,6 +38,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
         src/ui/floating_toolbar.cpp
         src/ui/timer_popover.cpp
         src/ui/popup_window.cpp
+        src/ui/timer_display.cpp
         src/ipc/dbus_controller.cpp
     )
     target_link_libraries(mint-ink-toolbar PRIVATE

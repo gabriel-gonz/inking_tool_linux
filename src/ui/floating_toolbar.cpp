@@ -65,6 +65,59 @@ label.grip-lbl {
     padding: 4px 6px;
     font-weight: bold;
 }
+window.mint-popup {
+    background-color: #232629;
+    border: 1px solid #3d4247;
+    border-radius: 10px;
+}
+.timer-config button {
+    background: #31363b;
+    color: #eff0f1;
+    border: 1px solid #454a50;
+    border-radius: 6px;
+    padding: 8px 12px;
+    min-height: 34px;
+    font-size: 15px;
+}
+.timer-config button:hover {
+    background: #42484f;
+}
+.timer-config button:checked {
+    background: #2563eb;
+    border-color: #60a5fa;
+    color: #ffffff;
+}
+.timer-config label {
+    color: #eff0f1;
+    font-size: 15px;
+    font-weight: bold;
+}
+.timer-config spinbutton {
+    min-height: 36px;
+    font-size: 17px;
+}
+.timer-config spinbutton entry {
+    font-size: 17px;
+}
+window.mint-timer-hud {
+    background-color: #181a1c;
+    border: 2px solid #3d4247;
+    border-radius: 16px;
+}
+label.big-timer {
+    color: #f8fafc;
+    font-family: monospace;
+    font-weight: bold;
+    font-size: 64px;
+    padding: 8px 24px;
+    min-width: 400px;
+}
+label.big-timer.timer-warning {
+    color: #f59e0b;
+}
+label.big-timer.timer-overtime {
+    color: #ef4444;
+}
 )CSS";
 
 void set_class(GtkWidget* w, const char* cls, bool enabled) {
@@ -288,6 +341,9 @@ void FloatingToolbar::rebuild_ui() {
         gtk_style_context_add_class(gtk_widget_get_style_context(btn_timer_display_), "timer-display");
         g_signal_connect(btn_timer_display_, "clicked", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_timer_config_visibility) {
+                self->callbacks_.on_timer_config_visibility(true);
+            }
             gtk_window_set_accept_focus(GTK_WINDOW(self->window_), TRUE);
             self->timer_popover_.show(self->current_timer_mode_, self->current_countdown_sec_);
         }), this);
@@ -301,6 +357,9 @@ void FloatingToolbar::rebuild_ui() {
         }, [this] {
             if (window_) {
                 gtk_window_set_accept_focus(GTK_WINDOW(window_), FALSE);
+            }
+            if (callbacks_.on_timer_config_visibility) {
+                callbacks_.on_timer_config_visibility(false);
             }
         });
 

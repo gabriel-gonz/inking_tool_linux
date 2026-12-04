@@ -11,8 +11,10 @@ void TimerPopover::init(GtkWidget* relative_to, ApplyCallback on_apply, std::fun
     relative_to_ = relative_to;
     popup_.set_on_hide(std::move(on_close));
 
-    GtkWidget* vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    gtk_container_set_border_width(GTK_CONTAINER(vbox), 10);
+    GtkWidget* vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_size_request(vbox, 420, -1);
+    gtk_container_set_border_width(GTK_CONTAINER(vbox), 16);
+    gtk_style_context_add_class(gtk_widget_get_style_context(vbox), "timer-config");
 
     GtkWidget* mode_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     mode_stopwatch_btn_ = gtk_radio_button_new_with_label(nullptr, "Cronómetro");
