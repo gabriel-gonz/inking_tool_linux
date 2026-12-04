@@ -147,17 +147,76 @@ void X11OverlaySession::shutdown() {
     }
 }
 
-void X11OverlaySession::set_interactive(bool interactive) {
+void X11OverlaySession::set_interactive(bool interactive, const MonitorRect* toolbar_hole) {
+    interactive_ = interactive;
+    has_input_hole_ = (toolbar_hole != nullptr && toolbar_hole->width > 0 && toolbar_hole->height > 0);
+    if (has_input_hole_) {
+        input_hole_ = *toolbar_hole;
+    }
+    apply_input_shape();
+}
+
+void X11OverlaySession::apply_input_shape() {
     if (!dpy_ || canvas_win_ == None) {
         return;
     }
-    if (interactive) {
-        XFixesSetWindowShapeRegion(dpy_, canvas_win_, ShapeInput, 0, 0, None);
-    } else {
+
+    if (!interactive_) {
         XserverRegion empty = XFixesCreateRegion(dpy_, nullptr, 0);
         XFixesSetWindowShapeRegion(dpy_, canvas_win_, ShapeInput, 0, 0, empty);
         XFixesDestroyRegion(dpy_, empty);
+        XFlush(dpy_);
+        return;
     }
+
+    const int win_w = std::max(1, current_monitor_.width);
+    const int win_h = std::max(1, current_monitor_.height);
+
+    if (!has_input_hole_) {
+        XFixesSetWindowShapeRegion(dpy_, canvas_win_, ShapeInput, 0, 0, None);
+        XFlush(dpy_);
+        return;
+    }
+
+    // Rectangle of the toolbar expressed in canvas-local coordinates.
+    int hx = input_hole_.x - current_monitor_.x;
+    int hy = input_hole_.y - current_monitor_.y;
+    const int hr = hx + input_hole_.width;
+    const int hb = hy + input_hole_.height;
+
+    const int cx0 = std::clamp(hx, 0, win_w);
+    const int cy0 = std::clamp(hy, 0, win_h);
+    const int cx1 = std::clamp(hr, 0, win_w);
+    const int cy1 = std::clamp(hb, 0, win_h);
+
+    if (cx0 >= cx1 || cy0 >= cy1) {
+        XFixesSetWindowShapeRegion(dpy_, canvas_win_, ShapeInput, 0, 0, None);
+        XFlush(dpy_);
+        return;
+    }
+
+    XRectangle rects[4]{};
+    int n = 0;
+    if (cy0 > 0) {
+        rects[n++] = XRectangle{0, 0, static_cast<unsigned short>(win_w), static_cast<unsigned short>(cy0)};
+    }
+    if (cy1 < win_h) {
+        rects[n++] = XRectangle{0, static_cast<short>(cy1), static_cast<unsigned short>(win_w),
+                                static_cast<unsigned short>(win_h - cy1)};
+    }
+    if (cx0 > 0) {
+        rects[n++] = XRectangle{0, static_cast<short>(cy0), static_cast<unsigned short>(cx0),
+                                static_cast<unsigned short>(cy1 - cy0)};
+    }
+    if (cx1 < win_w) {
+        rects[n++] = XRectangle{static_cast<short>(cx1), static_cast<short>(cy0),
+                                static_cast<unsigned short>(win_w - cx1),
+                                static_cast<unsigned short>(cy1 - cy0)};
+    }
+
+    XserverRegion region = XFixesCreateRegion(dpy_, rects, n);
+    XFixesSetWindowShapeRegion(dpy_, canvas_win_, ShapeInput, 0, 0, region);
+    XFixesDestroyRegion(dpy_, region);
     XFlush(dpy_);
 }
 
@@ -169,7 +228,30 @@ void X11OverlaySession::reposition(const MonitorRect& monitor) {
     XMoveResizeWindow(dpy_, canvas_win_, monitor.x, monitor.y,
                       static_cast<unsigned int>(std::max(1, monitor.width)),
                       static_cast<unsigned int>(std::max(1, monitor.height)));
+    if (interactive_) {
+        apply_input_shape();
+    }
     XFlush(dpy_);
+}
+
+MonitorRect X11OverlaySession::window_root_rect(Window win) const {
+    MonitorRect rect{};
+    if (!dpy_ || win == None) {
+        return rect;
+    }
+    XWindowAttributes attrs{};
+    if (!XGetWindowAttributes(dpy_, win, &attrs)) {
+        return rect;
+    }
+    int rx = 0;
+    int ry = 0;
+    Window child = None;
+    XTranslateCoordinates(dpy_, win, DefaultRootWindow(dpy_), 0, 0, &rx, &ry, &child);
+    rect.x = rx;
+    rect.y = ry;
+    rect.width = attrs.width;
+    rect.height = attrs.height;
+    return rect;
 }
 
 void X11OverlaySession::raise_window() {

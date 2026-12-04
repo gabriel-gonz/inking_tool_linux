@@ -1,18 +1,19 @@
 #include "ui/timer_popover.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace mint_ink {
 
-void TimerPopover::init(GtkWidget* relative_to, ApplyCallback on_apply) {
+void TimerPopover::init(GtkWidget* relative_to, ApplyCallback on_apply, std::function<void()> on_close) {
+    reset();
     on_apply_ = std::move(on_apply);
-    popover_ = gtk_popover_new(relative_to);
-    gtk_popover_set_position(GTK_POPOVER(popover_), GTK_POS_BOTTOM);
+    relative_to_ = relative_to;
+    popup_.set_on_hide(std::move(on_close));
 
     GtkWidget* vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_container_set_border_width(GTK_CONTAINER(vbox), 10);
 
-    // Mode toggle row
     GtkWidget* mode_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     mode_stopwatch_btn_ = gtk_radio_button_new_with_label(nullptr, "Cronómetro");
     mode_countdown_btn_ = gtk_radio_button_new_with_label_from_widget(
@@ -23,7 +24,6 @@ void TimerPopover::init(GtkWidget* relative_to, ApplyCallback on_apply) {
     gtk_box_pack_start(GTK_BOX(mode_box), mode_countdown_btn_, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(vbox), mode_box, FALSE, FALSE, 0);
 
-    // Quick presets row
     GtkWidget* presets_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     struct Preset { const char* label; uint32_t sec; };
     const Preset presets[] = {{"5m", 300}, {"15m", 900}, {"30m", 1800}, {"45m", 2700}};
@@ -39,7 +39,6 @@ void TimerPopover::init(GtkWidget* relative_to, ApplyCallback on_apply) {
     }
     gtk_box_pack_start(GTK_BOX(vbox), presets_box, FALSE, FALSE, 0);
 
-    // Custom minutes / seconds row
     GtkWidget* custom_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_box_pack_start(GTK_BOX(custom_box), gtk_label_new("Min:"), FALSE, FALSE, 0);
     spin_minutes_ = gtk_spin_button_new_with_range(0, 1440, 1);
@@ -57,12 +56,11 @@ void TimerPopover::init(GtkWidget* relative_to, ApplyCallback on_apply) {
     }), this);
     gtk_box_pack_start(GTK_BOX(vbox), apply_btn, FALSE, FALSE, 0);
 
-    gtk_container_add(GTK_CONTAINER(popover_), vbox);
-    gtk_widget_show_all(vbox);
+    popup_.init(vbox);
 }
 
 void TimerPopover::show(TimerMode current_mode, uint32_t current_duration_sec) {
-    if (!popover_) {
+    if (!relative_to_) {
         return;
     }
     if (current_mode == TimerMode::STOPWATCH) {
@@ -75,7 +73,20 @@ void TimerPopover::show(TimerMode current_mode, uint32_t current_duration_sec) {
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin_minutes_), static_cast<double>(mins));
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin_seconds_), static_cast<double>(secs));
 
-    gtk_popover_popup(GTK_POPOVER(popover_));
+    popup_.open(relative_to_, false);
+}
+
+void TimerPopover::hide() {
+    popup_.hide();
+}
+
+void TimerPopover::reset() {
+    popup_.destroy();
+    relative_to_ = nullptr;
+    mode_stopwatch_btn_ = nullptr;
+    mode_countdown_btn_ = nullptr;
+    spin_minutes_ = nullptr;
+    spin_seconds_ = nullptr;
 }
 
 void TimerPopover::set_preset(uint32_t total_sec) {
@@ -92,7 +103,7 @@ void TimerPopover::apply_and_close() {
     const int secs = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(spin_seconds_));
     const uint32_t total = static_cast<uint32_t>(std::clamp(mins * 60 + secs, 10, 86400));
 
-    gtk_popover_popdown(GTK_POPOVER(popover_));
+    popup_.hide();
     if (on_apply_) {
         on_apply_(mode, total);
     }

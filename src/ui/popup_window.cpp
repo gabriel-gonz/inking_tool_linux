@@ -1,0 +1,185 @@
+#include "ui/popup_window.hpp"
+
+#include <algorithm>
+
+namespace mint_ink {
+
+void PopupWindow::init(GtkWidget* content) {
+    content_ = content;
+    window_ = gtk_window_new(GTK_WINDOW_POPUP);
+    gtk_window_set_decorated(GTK_WINDOW(window_), FALSE);
+    gtk_window_set_resizable(GTK_WINDOW(window_), FALSE);
+    gtk_window_set_skip_taskbar_hint(GTK_WINDOW(window_), TRUE);
+    gtk_window_set_skip_pager_hint(GTK_WINDOW(window_), TRUE);
+    gtk_window_set_type_hint(GTK_WINDOW(window_), GDK_WINDOW_TYPE_HINT_POPUP_MENU);
+    gtk_window_set_accept_focus(GTK_WINDOW(window_), TRUE);
+    gtk_window_set_focus_on_map(GTK_WINDOW(window_), TRUE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(window_), "mint-popup");
+
+    gtk_container_add(GTK_CONTAINER(window_), content);
+    gtk_widget_show_all(content_);
+
+    g_signal_connect(window_, "button-press-event", G_CALLBACK(on_button_press), this);
+    g_signal_connect(window_, "key-press-event", G_CALLBACK(on_key_press), this);
+    g_signal_connect(window_, "grab-broken-event", G_CALLBACK(on_grab_broken), this);
+}
+
+void PopupWindow::open(GtkWidget* anchor, bool to_the_right) {
+    if (!window_ || !content_ || !anchor) {
+        return;
+    }
+
+    gtk_widget_show_all(content_);
+    gtk_widget_show(window_);
+
+    GtkRequisition req{};
+    gtk_widget_get_preferred_size(content_, nullptr, &req);
+    position(anchor, to_the_right, req.width, req.height);
+    gtk_window_resize(GTK_WINDOW(window_), req.width, req.height);
+
+    if (GdkWindow* gdk_window = gtk_widget_get_window(window_)) {
+        gdk_window_raise(gdk_window);
+    }
+    gtk_grab_add(window_);
+    if (GdkWindow* gdk_window = gtk_widget_get_window(window_)) {
+        seat_ = gdk_display_get_default_seat(gdk_display_get_default());
+        if (seat_) {
+            keyboard_grabbed_ = gdk_seat_grab(seat_, gdk_window, GDK_SEAT_CAPABILITY_KEYBOARD,
+                                              FALSE, nullptr, nullptr, nullptr, nullptr) == GDK_GRAB_SUCCESS;
+        }
+    }
+    open_ = true;
+}
+
+void PopupWindow::position(GtkWidget* anchor, bool to_the_right, int width, int height) {
+    GtkWidget* toplevel = gtk_widget_get_toplevel(anchor);
+    GdkWindow* top_window = gtk_widget_get_window(toplevel);
+    if (!top_window) {
+        return;
+    }
+
+    GtkAllocation allocation{};
+    gtk_widget_get_allocation(anchor, &allocation);
+
+    int local_x = 0;
+    int local_y = 0;
+    if (!gtk_widget_translate_coordinates(anchor, toplevel, 0, 0, &local_x, &local_y)) {
+        local_x = allocation.x;
+        local_y = allocation.y;
+    }
+
+    int root_x = 0;
+    int root_y = 0;
+    gdk_window_get_root_coords(top_window, 0, 0, &root_x, &root_y);
+
+    const int anchor_x = root_x + local_x;
+    const int anchor_y = root_y + local_y;
+    const int gap = 4;
+
+    int x = 0;
+    int y = 0;
+    if (to_the_right) {
+        x = anchor_x + allocation.width + gap;
+        y = anchor_y + allocation.height / 2 - height / 2;
+    } else {
+        x = anchor_x + allocation.width / 2 - width / 2;
+        y = anchor_y + allocation.height + gap;
+    }
+
+    GdkDisplay* display = gdk_display_get_default();
+    GdkMonitor* monitor = display ? gdk_display_get_monitor_at_point(display, anchor_x, anchor_y) : nullptr;
+    if (monitor) {
+        GdkRectangle geometry{};
+        gdk_monitor_get_geometry(monitor, &geometry);
+        x = std::clamp(x, geometry.x, std::max(geometry.x, geometry.x + geometry.width - width));
+        y = std::clamp(y, geometry.y, std::max(geometry.y, geometry.y + geometry.height - height));
+    }
+
+    gtk_window_move(GTK_WINDOW(window_), x, y);
+}
+
+void PopupWindow::release_grab() {
+    if (keyboard_grabbed_ && seat_) {
+        gdk_seat_ungrab(seat_);
+    }
+    keyboard_grabbed_ = false;
+    seat_ = nullptr;
+    gtk_grab_remove(window_);
+}
+
+void PopupWindow::close() {
+    if (!window_ || !open_) {
+        return;
+    }
+    release_grab();
+    open_ = false;
+    gtk_widget_hide(window_);
+    if (on_hide_) {
+        on_hide_();
+    }
+}
+
+void PopupWindow::hide() {
+    close();
+}
+
+void PopupWindow::destroy() {
+    if (!window_) {
+        return;
+    }
+    if (open_) {
+        release_grab();
+        open_ = false;
+    }
+    gtk_widget_destroy(window_);
+    window_ = nullptr;
+    content_ = nullptr;
+}
+
+gboolean PopupWindow::on_button_press(GtkWidget* widget, GdkEventButton* event, gpointer data) {
+    (void)widget;
+    auto* self = static_cast<PopupWindow*>(data);
+    if (!self->window_ || !event) {
+        return FALSE;
+    }
+
+    GdkWindow* gdk_window = gtk_widget_get_window(self->window_);
+    if (!gdk_window) {
+        return FALSE;
+    }
+
+    int root_x = 0;
+    int root_y = 0;
+    gdk_window_get_root_coords(gdk_window, 0, 0, &root_x, &root_y);
+
+    GtkAllocation allocation{};
+    gtk_widget_get_allocation(self->window_, &allocation);
+
+    const bool inside = event->x_root >= root_x && event->x_root < root_x + allocation.width &&
+                        event->y_root >= root_y && event->y_root < root_y + allocation.height;
+    if (!inside) {
+        self->close();
+        return TRUE;
+    }
+    return FALSE;
+}
+
+gboolean PopupWindow::on_key_press(GtkWidget* widget, GdkEventKey* event, gpointer data) {
+    (void)widget;
+    auto* self = static_cast<PopupWindow*>(data);
+    if (event && event->keyval == GDK_KEY_Escape) {
+        self->close();
+        return TRUE;
+    }
+    return FALSE;
+}
+
+gboolean PopupWindow::on_grab_broken(GtkWidget* widget, GdkEventGrabBroken* event, gpointer data) {
+    (void)widget;
+    (void)event;
+    auto* self = static_cast<PopupWindow*>(data);
+    self->close();
+    return FALSE;
+}
+
+}  // namespace mint_ink

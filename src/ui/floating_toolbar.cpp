@@ -2,6 +2,8 @@
 
 #include <gdk/gdkx.h>
 
+#include <cstdio>
+
 namespace mint_ink {
 
 namespace {
@@ -118,6 +120,11 @@ void FloatingToolbar::init(const AppConfig& cfg, ToolbarCallbacks callbacks) {
     }), this);
 
     rebuild_ui();
+
+    gtk_widget_realize(window_);
+    if (GdkWindow* gdk_win = gtk_widget_get_window(window_)) {
+        gdk_window_set_override_redirect(gdk_win, TRUE);
+    }
 }
 
 GtkWidget* FloatingToolbar::make_btn(const char* label, const char* tooltip, GCallback cb, gpointer data) {
@@ -130,6 +137,9 @@ GtkWidget* FloatingToolbar::make_btn(const char* label, const char* tooltip, GCa
 }
 
 void FloatingToolbar::rebuild_ui() {
+    timer_popover_.reset();
+    color_popup_.destroy();
+    color_chooser_ = nullptr;
     if (container_) {
         gtk_container_remove(GTK_CONTAINER(window_), container_);
         container_ = nullptr;
@@ -221,23 +231,15 @@ void FloatingToolbar::rebuild_ui() {
 
         btn_color_ = make_btn("🎨", "Color de tinta", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
-            gtk_window_set_accept_focus(GTK_WINDOW(self->window_), TRUE);
-            GtkWidget* dlg = gtk_color_chooser_dialog_new("Seleccionar color", GTK_WINDOW(self->window_));
+            if (!self->color_chooser_) return;
             GdkRGBA rgba{};
-            gdk_rgba_parse(&rgba, self->current_color_.c_str());
-            gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(dlg), &rgba);
-            if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK) {
-                gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(dlg), &rgba);
-                char hex[8]{};
-                std::snprintf(hex, sizeof(hex), "#%02X%02X%02X",
-                              static_cast<int>(rgba.red * 255.0 + 0.5),
-                              static_cast<int>(rgba.green * 255.0 + 0.5),
-                              static_cast<int>(rgba.blue * 255.0 + 0.5));
-                if (self->callbacks_.on_color_selected) self->callbacks_.on_color_selected(hex);
+            if (gdk_rgba_parse(&rgba, self->current_color_.c_str())) {
+                gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(self->color_chooser_), &rgba);
             }
-            gtk_widget_destroy(dlg);
-            gtk_window_set_accept_focus(GTK_WINDOW(self->window_), FALSE);
+            gtk_window_set_accept_focus(GTK_WINDOW(self->window_), TRUE);
+            self->color_popup_.open(self->btn_color_, self->orientation_ == Orientation::VERTICAL);
         }), this);
+        build_color_popover();
 
         GtkWidget* btn_undo = make_btn("↶", "Deshacer (Ctrl+Z)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
@@ -291,11 +293,14 @@ void FloatingToolbar::rebuild_ui() {
         }), this);
 
         timer_popover_.init(btn_timer_display_, [this](TimerMode m, uint32_t sec) {
-            gtk_window_set_accept_focus(GTK_WINDOW(window_), FALSE);
             current_timer_mode_ = m;
             current_countdown_sec_ = sec;
             if (callbacks_.on_timer_configured) {
                 callbacks_.on_timer_configured(m, sec);
+            }
+        }, [this] {
+            if (window_) {
+                gtk_window_set_accept_focus(GTK_WINDOW(window_), FALSE);
             }
         });
 
@@ -362,6 +367,62 @@ void FloatingToolbar::rebuild_ui() {
     sync_tool_state(current_tool_, current_backdrop_, current_color_);
 }
 
+void FloatingToolbar::build_color_popover() {
+    if (!btn_color_) {
+        return;
+    }
+
+    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_container_set_border_width(GTK_CONTAINER(box), 8);
+
+    color_chooser_ = gtk_color_chooser_widget_new();
+    GdkRGBA rgba{};
+    if (gdk_rgba_parse(&rgba, current_color_.c_str())) {
+        gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(color_chooser_), &rgba);
+    }
+    gtk_box_pack_start(GTK_BOX(box), color_chooser_, TRUE, TRUE, 0);
+
+    GtkWidget* buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget* cancel_btn = gtk_button_new_with_label("Cancelar");
+    g_signal_connect(cancel_btn, "clicked", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        static_cast<FloatingToolbar*>(d)->color_popup_.hide();
+    }), this);
+    gtk_box_pack_start(GTK_BOX(buttons), cancel_btn, TRUE, TRUE, 0);
+
+    GtkWidget* apply_btn = gtk_button_new_with_label("Aplicar");
+    gtk_style_context_add_class(gtk_widget_get_style_context(apply_btn), "suggested-action");
+    g_signal_connect(apply_btn, "clicked", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        auto* self = static_cast<FloatingToolbar*>(d);
+        self->commit_color_from_chooser();
+        self->color_popup_.hide();
+    }), this);
+    gtk_box_pack_start(GTK_BOX(buttons), apply_btn, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), buttons, FALSE, FALSE, 0);
+
+    color_popup_.set_on_hide([this] {
+        if (window_) {
+            gtk_window_set_accept_focus(GTK_WINDOW(window_), FALSE);
+        }
+    });
+    color_popup_.init(box);
+}
+
+void FloatingToolbar::commit_color_from_chooser() {
+    if (!color_chooser_) {
+        return;
+    }
+    GdkRGBA rgba{};
+    gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(color_chooser_), &rgba);
+    char hex[8]{};
+    std::snprintf(hex, sizeof(hex), "#%02X%02X%02X",
+                  static_cast<int>(rgba.red * 255.0 + 0.5),
+                  static_cast<int>(rgba.green * 255.0 + 0.5),
+                  static_cast<int>(rgba.blue * 255.0 + 0.5));
+    if (callbacks_.on_color_selected) {
+        callbacks_.on_color_selected(hex);
+    }
+}
+
 void FloatingToolbar::show() {
     if (window_) {
         gtk_widget_show(window_);
@@ -380,6 +441,8 @@ void FloatingToolbar::raise_window() {
 void FloatingToolbar::hide_for_snapshot(bool hide) {
     if (!window_) return;
     if (hide) {
+        timer_popover_.hide();
+        color_popup_.hide();
         gtk_widget_hide(window_);
     } else {
         gtk_widget_show(window_);

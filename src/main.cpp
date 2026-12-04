@@ -55,7 +55,7 @@ gboolean x11_src_dispatch(GSource* source, GSourceFunc, gpointer) {
 int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--version") {
-            std::cout << "mint-ink-toolbar 1.2.0\n";
+            std::cout << "mint-ink-toolbar " << MINT_INK_VERSION << "\n";
             return 0;
         }
     }
@@ -109,7 +109,18 @@ int main(int argc, char** argv) {
 
     auto sync_overlay_interactivity = [&]() {
         const bool interactive = canvas.is_overlay_interactive();
-        x11.set_interactive(interactive);
+        mint_ink::MonitorRect toolbar_hole{};
+        const mint_ink::MonitorRect* toolbar_hole_ptr = nullptr;
+        if (interactive) {
+            const Window toolbar_win = toolbar.x11_window_id();
+            if (toolbar_win != None) {
+                toolbar_hole = x11.window_root_rect(toolbar_win);
+                if (toolbar_hole.width > 0 && toolbar_hole.height > 0) {
+                    toolbar_hole_ptr = &toolbar_hole;
+                }
+            }
+        }
+        x11.set_interactive(interactive, toolbar_hole_ptr);
         if (interactive) {
             x11.raise_window();
             toolbar.raise_window();
@@ -372,21 +383,24 @@ int main(int argc, char** argv) {
         timer.set_visible(visible);
         cfg.timer.visible_in_toolbar = visible;
         (void)config_mgr.save(cfg);
+        sync_overlay_interactivity();
     };
     ui_cbs.on_orientation_changed = [&](mint_ink::Orientation ori) {
         cfg.ui.orientation = ori;
         (void)config_mgr.save(cfg);
+        sync_overlay_interactivity();
     };
     ui_cbs.on_collapsed_changed = [&](bool col) {
         cfg.ui.collapsed = col;
         (void)config_mgr.save(cfg);
+        sync_overlay_interactivity();
     };
     ui_cbs.on_moved = [&](int x, int y, int, int) {
         cfg.ui.toolbar_x = x;
         cfg.ui.toolbar_y = y;
         (void)config_mgr.save(cfg);
         relocate_overlay_to_toolbar_monitor();
-        toolbar.raise_window();
+        sync_overlay_interactivity();
     };
     ui_cbs.on_quit = quit_cleanly;
 

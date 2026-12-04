@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/types.hpp"
+#include "ui/popup_window.hpp"
 #include "ui/timer_popover.hpp"
 
 #include <X11/Xlib.h>
@@ -63,8 +64,10 @@ private:
     GtkWidget* btn_timer_display_{nullptr};
     GtkWidget* btn_timer_play_{nullptr};
     GtkWidget* btn_timer_eye_{nullptr};
+    GtkWidget* color_chooser_{nullptr};
 
     TimerPopover timer_popover_;
+    PopupWindow color_popup_;
     ToolbarCallbacks callbacks_;
 
     Orientation orientation_{Orientation::HORIZONTAL};
@@ -84,6 +87,8 @@ private:
 
     void apply_css();
     void rebuild_ui();
+    void build_color_popover();
+    void commit_color_from_chooser();
     void update_color_button_css();
     GtkWidget* make_btn(const char* label, const char* tooltip, GCallback cb, gpointer data);
 };

@@ -25,10 +25,12 @@ public:
     [[nodiscard]] bool init(const MonitorRect& initial_monitor, std::string* error_out = nullptr);
     void shutdown();
 
-    void set_interactive(bool interactive);
+    void set_interactive(bool interactive, const MonitorRect* toolbar_hole = nullptr);
     void reposition(const MonitorRect& monitor);
     void raise_window();
     void raise_external_window(Window win);
+
+    [[nodiscard]] MonitorRect window_root_rect(Window win) const;
 
     [[nodiscard]] bool check_compositor_active() const;
     void refresh_compositor_state();
@@ -59,9 +61,13 @@ private:
     int xfixes_event_base_{0};
     int xrandr_event_base_{0};
     MonitorRect current_monitor_{};
+    bool interactive_{false};
+    bool has_input_hole_{false};
+    MonitorRect input_hole_{};
 
     bool find_argb_visual();
     void apply_wm_hints();
+    void apply_input_shape();
 };
 
 }  // namespace mint_ink
