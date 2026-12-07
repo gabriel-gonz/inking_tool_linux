@@ -1,6 +1,8 @@
 build/
+build-*/
 *.o
 *.a
 *.out
+*.bak
 .cache/
 compile_commands.json
