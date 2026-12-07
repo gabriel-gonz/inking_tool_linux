@@ -81,6 +81,9 @@ bool Win32InputHandler::handle_message(
         }
 
         case WM_POINTERCAPTURECHANGED: {
+            if (!pointer_active_) {
+                return false;
+            }
             pointer_active_ = false;
             PointerInputEvent ev;
             ev.type = PointerEventType::DEVICE_RESET;
@@ -88,6 +91,20 @@ bool Win32InputHandler::handle_message(
             callback_(ev);
             result_out = 0;
             return true;
+        }
+
+        // Si otra ventana (p. ej. la barra de herramientas) toma la captura,
+        // hay que soltar el estado del trazo para no bloquear clics futuros.
+        case WM_CAPTURECHANGED: {
+            if (!pointer_active_) {
+                return false;
+            }
+            pointer_active_ = false;
+            PointerInputEvent ev;
+            ev.type = PointerEventType::DEVICE_RESET;
+            ev.timestamp_ms = static_cast<int64_t>(GetMessageTime());
+            callback_(ev);
+            return false;
         }
 
         // Respaldo para ratón estándar cuando no llegan mensajes WM_POINTER*

@@ -164,9 +164,11 @@ int main(int argc, char** argv) {
         platform_session.set_interactive(interactive, toolbar_hole_ptr);
         if (interactive) {
             platform_session.raise_window();
-            toolbar.raise_window();
-            platform_session.raise_external_window(toolbar.native_window_id());
         }
+        // La barra debe quedar siempre por encima del canvas; si no, el overlay
+        // puede interceptar los clics de sus propios botones al cambiar de herramienta.
+        toolbar.raise_window();
+        platform_session.raise_external_window(toolbar.native_window_id());
         toolbar.sync_tool_state(canvas.active_tool(), canvas.backdrop_mode(), canvas.selected_color());
         redraw_canvas();
     };

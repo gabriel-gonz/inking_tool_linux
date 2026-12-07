@@ -87,11 +87,9 @@ void Win32OverlaySession::shutdown() {
 
 void Win32OverlaySession::set_interactive(bool interactive, const MonitorRect* toolbar_hole) {
     interactive_ = interactive;
-    if (toolbar_hole) {
-        has_input_hole_ = true;
+    has_input_hole_ = toolbar_hole != nullptr && toolbar_hole->width > 0 && toolbar_hole->height > 0;
+    if (has_input_hole_) {
         input_hole_ = *toolbar_hole;
-    } else {
-        has_input_hole_ = false;
     }
 
     if (!canvas_win_) {
@@ -100,33 +98,19 @@ void Win32OverlaySession::set_interactive(bool interactive, const MonitorRect* t
 
     LONG_PTR ex_style = GetWindowLongPtrW(canvas_win_, GWL_EXSTYLE);
     if (interactive_) {
-        // Captura todos los eventos de puntero/lápiz sobre el canvas
-        ex_style &= ~WS_EX_TRANSPARENT;
-	SetWindowLongPtrW(canvas_win_, GWL_EXSTYLE, ex_style);
-	SetWindowPos(
-	    canvas_win_,
-	    HWND_TOPMOST,
-	    0, 0, 0, 0,
-	    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED
-	);
+        // Captura todos los eventos de puntero/lápiz sobre el canvas.
+        ex_style &= ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
     } else {
-        ex_style |= ~WS_EX_TRANSPARENT;
-	SetWindowLongPtrW(canvas_win_, GWL_EXSTYLE, ex_style);
-	SetWindowPos(
-	    canvas_win_,
-	    HWND_TOPMOST,
-	    0, 0, 0, 0,
-	    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED
-	);
+        // Puntero normal: el overlay debe dejar pasar los clics a las demás
+        // aplicaciones. Sin WS_EX_TRANSPARENT la ventana consume todo el ratón.
+        ex_style |= static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
     }
-
     SetWindowLongPtrW(canvas_win_, GWL_EXSTYLE, ex_style);
-    SetWindowPos(
-        canvas_win_,
-        HWND_TOPMOST,
-        0, 0, 0, 0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED
-    );
+
+    // Reaplica el estilo para refrescar el hit-testing sin alterar el orden Z:
+    // la barra de herramientas se eleva por separado y debe quedar encima.
+    SetWindowPos(canvas_win_, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
 void Win32OverlaySession::reposition(const MonitorRect& monitor) {
@@ -136,12 +120,12 @@ void Win32OverlaySession::reposition(const MonitorRect& monitor) {
     }
     SetWindowPos(
         canvas_win_,
-        HWND_TOPMOST,
+        nullptr,
         monitor.x,
         monitor.y,
         monitor.width,
         monitor.height,
-        SWP_NOACTIVATE
+        SWP_NOACTIVATE | SWP_NOZORDER
     );
 }
 
@@ -258,16 +242,27 @@ LRESULT CALLBACK Win32OverlaySession::wnd_proc(HWND hwnd, UINT msg, WPARAM wpara
 }
 
 LRESULT Win32OverlaySession::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-    if (msg == WM_NCHITTEST && !interactive_) {
-        if (!has_input_hole_) {
+    if (msg == WM_NCHITTEST) {
+        // Puntero normal: toda la ventana es transparente a los clics.
+        if (!interactive_) {
             return HTTRANSPARENT;
         }
-        const int screen_x = GET_X_LPARAM(lparam);
-        const int screen_y = GET_Y_LPARAM(lparam);
-        const bool inside_hole =
-            screen_x >= input_hole_.x && screen_x < (input_hole_.x + input_hole_.width) &&
-            screen_y >= input_hole_.y && screen_y < (input_hole_.y + input_hole_.height);
-        return inside_hole ? HTCLIENT : HTTRANSPARENT;
+
+        // Con una herramienta activa sí capturamos el puntero, salvo sobre la
+        // barra de herramientas. Devolver HTTRANSPARENT ahí permite que sus
+        // botones respondan aunque el canvas haya quedado por encima (mismo
+        // hilo de UI), evitando que el overlay "se coma" los clics.
+        if (has_input_hole_) {
+            const int screen_x = GET_X_LPARAM(lparam);
+            const int screen_y = GET_Y_LPARAM(lparam);
+            const bool inside_hole =
+                screen_x >= input_hole_.x && screen_x < (input_hole_.x + input_hole_.width) &&
+                screen_y >= input_hole_.y && screen_y < (input_hole_.y + input_hole_.height);
+            if (inside_hole) {
+                return HTTRANSPARENT;
+            }
+        }
+        return HTCLIENT;
     }
 
     if (message_hook_) {
