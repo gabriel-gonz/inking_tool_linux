@@ -1,8 +1,13 @@
 #include "ui/timer_display.hpp"
 
+#ifdef _WIN32
+#include "platform/win32/win32_types.hpp"
+#include <gdk/gdkwin32.h>
+#else
 #include <X11/extensions/Xfixes.h>
 #include <X11/extensions/shape.h>
 #include <gdk/gdkx.h>
+#endif
 
 #include <algorithm>
 
@@ -43,6 +48,16 @@ void TimerDisplay::init() {
 
     gtk_widget_realize(window_);
     if (GdkWindow* gdk_window = gtk_widget_get_window(window_)) {
+#ifdef _WIN32
+        HWND hwnd = static_cast<HWND>(gdk_win32_window_get_handle(gdk_window));
+        if (hwnd && IsWindow(hwnd)) {
+            LONG_PTR ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            ex_style |= (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style);
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+#else
         Display* display = gdk_x11_display_get_xdisplay(gdk_display_get_default());
         if (display) {
             XserverRegion empty = XFixesCreateRegion(display, nullptr, 0);
@@ -50,6 +65,7 @@ void TimerDisplay::init() {
             XFixesDestroyRegion(display, empty);
             XFlush(display);
         }
+#endif
     }
 }
 

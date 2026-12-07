@@ -1,8 +1,13 @@
 #include "ui/floating_toolbar.hpp"
 
-#include <gdk/gdkx.h>
 
 #include <cstdio>
+
+#ifdef _WIN32
+#include <gdk/gdkwin32.h>
+#else
+#include <gdk/gdkx.h>
+#endif
 
 namespace mint_ink {
 
@@ -561,11 +566,26 @@ void FloatingToolbar::set_timer_config_values(TimerMode mode, uint32_t duration_
     current_countdown_sec_ = duration_sec;
 }
 
-Window FloatingToolbar::x11_window_id() const {
+/*Window FloatingToolbar::x11_window_id() const {
     if (!window_) return None;
     GdkWindow* gdk_win = gtk_widget_get_window(window_);
     if (!gdk_win) return None;
     return GDK_WINDOW_XID(gdk_win);
+}*/
+
+NativeWindowHandle FloatingToolbar::native_window_id() const {
+  if (!window_ || !gtk_widget_get_realized(window_)){
+    return 0;
+  }
+  GdkWindow* gdk_win = gtk_widget_get_window(window_);
+  if (!gdk_win) {
+    return 0;
+  }
+#ifdef _WIN32
+  return static_cast<HWND>(gdk_win32_window_get_handle(gdk_win));
+#else
+  return GDK_WINDOW_XID(gdk_win);
+#endif
 }
 
 void FloatingToolbar::center_position(int& cx, int& cy) const {

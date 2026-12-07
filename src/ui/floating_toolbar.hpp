@@ -4,13 +4,24 @@
 #include "ui/popup_window.hpp"
 #include "ui/timer_popover.hpp"
 
+#ifdef _WIN32
+#include "platform/win32/win32_types.hpp"
+#else
 #include <X11/Xlib.h>
+#endif
+
 #include <gtk/gtk.h>
 
 #include <functional>
 #include <string>
 
 namespace mint_ink {
+
+#ifdef _WIN32
+using NativeWindowHandle = HWND;
+#else
+using NativeWindowHandle = Window;
+#endif
 
 struct ToolbarCallbacks {
     std::function<void(ToolType)> on_tool_selected;
@@ -47,7 +58,7 @@ public:
     void sync_timer_display(const std::string& text, TimerStatus status, bool is_running, bool is_visible);
     void set_timer_config_values(TimerMode mode, uint32_t duration_sec);
 
-    [[nodiscard]] Window x11_window_id() const;
+    [[nodiscard]] NativeWindowHandle native_window_id() const;
     void center_position(int& cx, int& cy) const;
 
 private:

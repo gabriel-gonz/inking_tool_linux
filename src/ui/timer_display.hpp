@@ -1,7 +1,11 @@
 #pragma once
 
 #include "core/types.hpp"
+#ifdef _WIN32
+#include "platform/win32/win32_monitor.hpp"
+#else
 #include "platform/x11/xrandr_monitor.hpp"
+#endif
 
 #include <gtk/gtk.h>
 
