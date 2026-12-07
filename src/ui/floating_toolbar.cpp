@@ -167,6 +167,15 @@ void FloatingToolbar::init(const AppConfig& cfg, ToolbarCallbacks callbacks) {
     gtk_window_set_skip_pager_hint(GTK_WINDOW(window_), TRUE);
     gtk_window_set_type_hint(GTK_WINDOW(window_), GDK_WINDOW_TYPE_HINT_UTILITY);
     gtk_window_set_accept_focus(GTK_WINDOW(window_), FALSE);
+#ifdef _WIN32
+    // En Win32, accept_focus(false) sólo hace que WM_MOUSEACTIVATE devuelva
+    // MA_NOACTIVATE; al mostrarse o al hacer clic la barra todavía puede
+    // desactivar la ventana en primer plano. Si eso pasa, SendInput (PgUp/PgDn)
+    // se pierde y los botones de diapositiva dejan de funcionar.
+    // focus_on_map evita el robo de foco al mapear la ventana; WS_EX_NOACTIVATE
+    // (aplicado tras realize) lo evita también en cada clic.
+    gtk_window_set_focus_on_map(GTK_WINDOW(window_), FALSE);
+#endif
     gtk_window_set_resizable(GTK_WINDOW(window_), FALSE);
     gtk_style_context_add_class(gtk_widget_get_style_context(window_), "mint-toolbar");
 
@@ -182,6 +191,15 @@ void FloatingToolbar::init(const AppConfig& cfg, ToolbarCallbacks callbacks) {
     gtk_widget_realize(window_);
     if (GdkWindow* gdk_win = gtk_widget_get_window(window_)) {
         gdk_window_set_override_redirect(gdk_win, TRUE);
+#ifdef _WIN32
+        // WS_EX_NOACTIVATE es imprescindible en Windows: sin él la barra no
+        // aparece activa pero la app en primer plano (la presentación) pierde
+        // el foco, y SendInput inyecta las teclas en una ventana sin foco.
+        if (HWND hwnd = static_cast<HWND>(gdk_win32_window_get_handle(gdk_win))) {
+            LONG_PTR ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_NOACTIVATE);
+        }
+#endif
     }
 }
 

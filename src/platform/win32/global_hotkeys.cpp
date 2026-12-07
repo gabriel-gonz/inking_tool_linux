@@ -159,13 +159,28 @@ bool GlobalHotkeys::send_virtual_key(WORD virtual_key) {
         return false;
     }
 
+    // PgUp/PgDn y las teclas de navegación son teclas extendidas (prefijo E0).
+    // Enviar sólo wVk puede ser ignorado por aplicaciones que traducen el
+    // scancode; replicamos el evento igual que una pulsación física.
+    const bool is_extended =
+        virtual_key == VK_PRIOR || virtual_key == VK_NEXT ||
+        virtual_key == VK_HOME || virtual_key == VK_END ||
+        virtual_key == VK_INSERT || virtual_key == VK_DELETE ||
+        virtual_key == VK_UP || virtual_key == VK_DOWN ||
+        virtual_key == VK_LEFT || virtual_key == VK_RIGHT;
+
+    const UINT scan_code = MapVirtualKeyW(virtual_key, MAPVK_VK_TO_VSC);
+
     INPUT inputs[2]{};
     inputs[0].type = INPUT_KEYBOARD;
     inputs[0].ki.wVk = virtual_key;
+    inputs[0].ki.wScan = static_cast<WORD>(scan_code);
+    inputs[0].ki.dwFlags = is_extended ? KEYEVENTF_EXTENDEDKEY : 0;
 
     inputs[1].type = INPUT_KEYBOARD;
     inputs[1].ki.wVk = virtual_key;
-    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    inputs[1].ki.wScan = static_cast<WORD>(scan_code);
+    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP | (is_extended ? KEYEVENTF_EXTENDEDKEY : 0);
 
     return SendInput(2, inputs, sizeof(INPUT)) == 2;
 }
