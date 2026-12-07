@@ -1,5 +1,12 @@
 build/
 build-*/
+# Artefactos de CMake generados en la raíz (build in-source accidental)
+/CMakeCache.txt
+/CMakeFiles/
+/CTestTestfile.cmake
+/Makefile
+/cmake_install.cmake
+/*_include.cmake
 *.o
 *.a
 *.out
