@@ -5,9 +5,7 @@
 
 namespace mint_ink {
 
-namespace {
-
-std::filesystem::path home_directory() {
+std::filesystem::path user_home_directory() {
     wchar_t buffer[32767]{};
     const DWORD length = GetEnvironmentVariableW(
         L"USERPROFILE", buffer, static_cast<DWORD>(sizeof(buffer) / sizeof(buffer[0])));
@@ -16,8 +14,6 @@ std::filesystem::path home_directory() {
     }
     return std::filesystem::path(L".");
 }
-
-}  // namespace
 
 std::filesystem::path pictures_directory() {
     // FOLDERID_Pictures resolves to the real localized folder (Pictures/Imágenes),
@@ -30,7 +26,7 @@ std::filesystem::path pictures_directory() {
             return result;
         }
     }
-    return home_directory() / L"Pictures";
+    return user_home_directory() / L"Pictures";
 }
 
 std::filesystem::path default_export_directory() {

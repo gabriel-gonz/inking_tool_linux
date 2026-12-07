@@ -4,14 +4,10 @@
 
 namespace mint_ink {
 
-namespace {
-
-std::filesystem::path home_directory() {
+std::filesystem::path user_home_directory() {
     const char* home = g_get_home_dir();
     return (home && *home) ? std::filesystem::path(home) : std::filesystem::path(".");
 }
-
-}  // namespace
 
 std::filesystem::path pictures_directory() {
     // GLib reads ~/.config/user-dirs.dirs, so the returned path is the localized
@@ -20,7 +16,7 @@ std::filesystem::path pictures_directory() {
     if (pictures && *pictures) {
         return std::filesystem::path(pictures);
     }
-    return home_directory() / "Pictures";
+    return user_home_directory() / "Pictures";
 }
 
 std::filesystem::path default_export_directory() {

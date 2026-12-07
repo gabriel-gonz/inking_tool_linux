@@ -251,14 +251,7 @@ int main(int argc, char** argv) {
     auto do_export_snapshot = [&](const std::string& requested_path,
                                   std::string& err_name,
                                   std::string& err_msg) -> std::string {
-        const char* home_env = std::getenv("HOME");
-#ifdef _WIN32
-        if (!home_env || !*home_env) {
-            home_env = std::getenv("USERPROFILE");
-        }
-#endif
-        const std::filesystem::path home_dir =
-            mint_ink::path_from_utf8((home_env && *home_env) ? home_env : ".");
+        const std::filesystem::path home_dir = mint_ink::user_home_directory();
         const auto now_t = std::time(nullptr);
         char fname[64]{};
         std::strftime(fname, sizeof(fname), "annotation_%Y%m%d_%H%M%S.png", std::localtime(&now_t));
