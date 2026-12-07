@@ -41,10 +41,12 @@ TEST(ConfigManagerTest, CreatesDefaultConfigWith0600Permissions) {
     const auto res = mgr.load();
     EXPECT_FALSE(res.recovered_from_corruption);
     EXPECT_TRUE(std::filesystem::exists(cfg_path));
-
-    struct stat st{};
-    ASSERT_EQ(::stat(cfg_path.c_str(), &st), 0);
-    EXPECT_EQ(st.st_mode & 0777, 0600);
+    
+    #ifndef _WIN32
+        struct stat st{};
+        ASSERT_EQ(::stat(cfg_path.c_str(), &st), 0);
+        EXPECT_EQ(st.st_mode & 0777, 0600);
+    #endif
 }
 
 TEST(ConfigManagerTest, RecoversFromCorruptedJsonAndCreatesBackup) {

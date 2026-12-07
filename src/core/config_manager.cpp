@@ -192,7 +192,9 @@ void ConfigManager::ensure_secure_directory(const std::filesystem::path& dir) {
     }
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    ::chmod(dir.c_str(), S_IRWXU);
+    #ifndef _WIN32
+        ::chmod(dir.c_str(), S_IRWXU);
+    #endif
 }
 
 ConfigLoadResult ConfigManager::load() {
@@ -219,7 +221,9 @@ ConfigLoadResult ConfigManager::load() {
             throw std::runtime_error("root is not JSON object");
         }
         result.config = parse_with_defaults(parsed);
-        ::chmod(config_path_.c_str(), S_IRUSR | S_IWUSR);
+        #ifndef _WIN32
+            ::chmod(config_path_.c_str(), S_IRUSR | S_IWUSR);
+        #endif
         return result;
     } catch (const std::exception& ex) {
         in.close();
@@ -227,7 +231,9 @@ ConfigLoadResult ConfigManager::load() {
         backup_path += ".bak";
         std::filesystem::rename(config_path_, backup_path, ec);
         if (!ec) {
-            ::chmod(backup_path.c_str(), S_IRUSR | S_IWUSR);
+            #ifndef _WIN32
+                ::chmod(backup_path.c_str(), S_IRUSR | S_IWUSR);
+            #endif
         }
         result.config = AppConfig{};
         result.recovered_from_corruption = true;
@@ -257,11 +263,12 @@ bool ConfigManager::save(const AppConfig& config, std::string* error_out) const 
                 return false;
             }
         }
-
-        if (::chmod(tmp_path.c_str(), S_IRUSR | S_IWUSR) != 0) {
-            if (error_out) *error_out = "chmod 0600 failed";
-            return false;
-        }
+        #ifndef _WIN32
+            if (::chmod(tmp_path.c_str(), S_IRUSR | S_IWUSR) != 0) {
+                if (error_out) *error_out = "chmod 0600 failed";
+                return false;
+            }
+        #endif
 
         std::error_code ec;
         std::filesystem::rename(tmp_path, config_path_, ec);
