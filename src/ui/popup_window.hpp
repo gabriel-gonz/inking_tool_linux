@@ -34,9 +34,14 @@ private:
     GdkSeat* seat_{nullptr};
     bool keyboard_grabbed_{false};
     bool open_{false};
+    void* saved_foreground_{nullptr};
 
     void close();
     void release_grab();
+    // En Windows el popup puede robar el foco; guardamos la ventana externa
+    // que lo tenía para devolvérselo al cerrar (SendInput depende de ella).
+    void remember_foreground();
+    void restore_foreground();
     void position(GtkWidget* anchor, bool to_the_right, int width, int height);
 
     static gboolean on_button_press(GtkWidget* widget, GdkEventButton* event, gpointer data);

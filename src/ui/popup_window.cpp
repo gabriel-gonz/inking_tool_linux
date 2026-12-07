@@ -2,6 +2,10 @@
 
 #include <algorithm>
 
+#ifdef _WIN32
+#include "platform/win32/win32_types.hpp"
+#endif
+
 namespace mint_ink {
 
 void PopupWindow::init(GtkWidget* content) {
@@ -28,6 +32,8 @@ void PopupWindow::open(GtkWidget* anchor, bool to_the_right) {
     if (!window_ || !content_ || !anchor) {
         return;
     }
+
+    remember_foreground();
 
     gtk_widget_show_all(content_);
     gtk_widget_show(window_);
@@ -117,6 +123,7 @@ void PopupWindow::close() {
     if (on_hide_) {
         on_hide_();
     }
+    restore_foreground();
 }
 
 void PopupWindow::hide() {
@@ -134,6 +141,49 @@ void PopupWindow::destroy() {
     gtk_widget_destroy(window_);
     window_ = nullptr;
     content_ = nullptr;
+    restore_foreground();
+}
+
+void PopupWindow::remember_foreground() {
+#ifdef _WIN32
+    if (saved_foreground_) {
+        return;
+    }
+    HWND fg = GetForegroundWindow();
+    if (!fg || !IsWindow(fg)) {
+        return;
+    }
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    if (pid == GetCurrentProcessId()) {
+        return;
+    }
+    saved_foreground_ = fg;
+#endif
+}
+
+void PopupWindow::restore_foreground() {
+#ifdef _WIN32
+    HWND target = static_cast<HWND>(saved_foreground_);
+    saved_foreground_ = nullptr;
+    if (!target || !IsWindow(target)) {
+        return;
+    }
+    HWND fg = GetForegroundWindow();
+    if (fg == target) {
+        return;
+    }
+    // Si mientras el popup estaba abierto el usuario dio foco a otra app,
+    // respetamos esa elección y no se lo devolvemos a la presentación.
+    if (fg) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(fg, &pid);
+        if (pid != GetCurrentProcessId()) {
+            return;
+        }
+    }
+    SetForegroundWindow(target);
+#endif
 }
 
 gboolean PopupWindow::on_button_press(GtkWidget* widget, GdkEventButton* event, gpointer data) {
