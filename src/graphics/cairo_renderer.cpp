@@ -1,9 +1,12 @@
 #include "graphics/cairo_renderer.hpp"
 
+#ifndef _WIN32
 #include <cairo/cairo-xlib.h>
+#endif
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 
 namespace mint_ink {
 
@@ -11,6 +14,57 @@ CairoRenderer::~CairoRenderer() {
     shutdown();
 }
 
+#ifdef _WIN32
+void CairoRenderer::destroy_win32_dib() {
+    if (dib_bitmap_) {
+        DeleteObject(dib_bitmap_);
+        dib_bitmap_ = nullptr;
+    }
+    if (mem_dc_) {
+        DeleteDC(mem_dc_);
+        mem_dc_ = nullptr;
+    }
+    dib_bits_ = nullptr;
+}
+
+void CairoRenderer::recreate_win32_dib() {
+    destroy_win32_dib();
+
+    HDC screen_dc = GetDC(nullptr);
+    mem_dc_ = CreateCompatibleDC(screen_dc);
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = width_;
+    bmi.bmiHeader.biHeight = -height_;  // Top-down para coincidir con el orden de filas de Cairo
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    dib_bitmap_ = CreateDIBSection(screen_dc, &bmi, DIB_RGB_COLORS, &dib_bits_, nullptr, 0);
+    ReleaseDC(nullptr, screen_dc);
+}
+
+bool CairoRenderer::init(HWND canvas_win, int width, int height) {
+    shutdown();
+    canvas_win_ = canvas_win;
+    width_ = std::max(1, width);
+    height_ = std::max(1, height);
+
+    recreate_win32_dib();
+    if (!dib_bitmap_ || !dib_bits_) {
+        shutdown();
+        return false;
+    }
+
+    backbuffer_ = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width_, height_);
+    if (cairo_surface_status(backbuffer_) != CAIRO_STATUS_SUCCESS) {
+        shutdown();
+        return false;
+    }
+    return true;
+}
+#else
 bool CairoRenderer::init(Display* dpy, Window canvas_win, Visual* visual, int width, int height) {
     shutdown();
     dpy_ = dpy;
@@ -32,13 +86,18 @@ bool CairoRenderer::init(Display* dpy, Window canvas_win, Visual* visual, int wi
     }
     return true;
 }
+#endif
 
 void CairoRenderer::resize(int width, int height) {
     width_ = std::max(1, width);
     height_ = std::max(1, height);
+#ifdef _WIN32
+    recreate_win32_dib();
+#else
     if (xlib_surface_) {
         cairo_xlib_surface_set_size(xlib_surface_, width_, height_);
     }
+#endif
     if (backbuffer_) {
         cairo_surface_destroy(backbuffer_);
     }
@@ -51,10 +110,15 @@ void CairoRenderer::shutdown() {
         cairo_surface_destroy(backbuffer_);
         backbuffer_ = nullptr;
     }
+#ifdef _WIN32
+    destroy_win32_dib();
+    canvas_win_ = nullptr;
+#else
     if (xlib_surface_) {
         cairo_surface_destroy(xlib_surface_);
         xlib_surface_ = nullptr;
     }
+#endif
 }
 
 void CairoRenderer::set_static_snapshot(cairo_surface_t* snapshot_owned) {
@@ -107,7 +171,6 @@ void CairoRenderer::draw_stroke(cairo_t* cr, const VectorStroke& stroke) {
         cairo_arc(cr, pts[0].x, pts[0].y, std::max(0.5, radius), 0.0, 2.0 * 3.14159265358979323846);
         cairo_fill(cr);
     } else if (is_highlighter) {
-        // Single continuous quadratic Bezier path for uniform highlighter alpha without vertex darkening.
         cairo_set_line_width(cr, stroke.base_width_px);
         cairo_move_to(cr, pts[0].x, pts[0].y);
         for (std::size_t i = 1; i + 1 < pts.size(); ++i) {
@@ -118,7 +181,6 @@ void CairoRenderer::draw_stroke(cairo_t* cr, const VectorStroke& stroke) {
         cairo_line_to(cr, pts.back().x, pts.back().y);
         cairo_stroke(cr);
     } else {
-        // Variable-width quadratic Bezier segments for pressure-sensitive pen.
         for (std::size_t i = 1; i < pts.size(); ++i) {
             const double prev_x = (i == 1) ? pts[0].x : 0.5 * (pts[i - 1].x + pts[i].x);
             const double prev_y = (i == 1) ? pts[0].y : 0.5 * (pts[i - 1].y + pts[i].y);
@@ -200,7 +262,11 @@ void CairoRenderer::render_scene(cairo_t* cr,
                 cairo_set_source_surface(cr, backdrop_image, 0.0, 0.0);
                 cairo_paint(cr);
             } else {
+#ifdef _WIN32
+		cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 1.0 / 255.0);
+#else
                 cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+#endif
                 cairo_paint(cr);
             }
             break;
@@ -219,9 +285,10 @@ void CairoRenderer::render_scene(cairo_t* cr,
 }
 
 void CairoRenderer::render(const CanvasState& state, bool compositor_active, int64_t now_ms) {
-    if (!xlib_surface_ || !backbuffer_) {
+    if (!backbuffer_) {
         return;
     }
+
     cairo_surface_t* bg = (!compositor_active && state.backdrop_mode() == BackdropMode::TRANSPARENT)
                               ? static_snapshot_
                               : nullptr;
@@ -229,6 +296,40 @@ void CairoRenderer::render(const CanvasState& state, bool compositor_active, int
     cairo_t* back_cr = cairo_create(backbuffer_);
     render_scene(back_cr, state, width_, height_, bg, now_ms);
     cairo_destroy(back_cr);
+
+#ifdef _WIN32
+    if (!canvas_win_ || !mem_dc_ || !dib_bitmap_ || !dib_bits_) {
+        return;
+    }
+
+    cairo_surface_flush(backbuffer_);
+    const unsigned char* src = cairo_image_surface_get_data(backbuffer_);
+    const int src_stride = cairo_image_surface_get_stride(backbuffer_);
+    auto* dst = static_cast<unsigned char*>(dib_bits_);
+
+    for (int y = 0; y < height_; ++y) {
+        std::memcpy(dst + y * width_ * 4, src + y * src_stride, static_cast<size_t>(width_ * 4));
+    }
+
+    RECT wnd_rc{};
+    GetWindowRect(canvas_win_, &wnd_rc);
+    POINT pt_dst{wnd_rc.left, wnd_rc.top};
+
+    HGDIOBJ old_bmp = SelectObject(mem_dc_, dib_bitmap_);
+    POINT pt_src{0, 0};
+    SIZE wnd_size{width_, height_};
+    BLENDFUNCTION blend{};
+    blend.BlendOp = AC_SRC_OVER;
+    blend.BlendFlags = 0;
+    blend.SourceConstantAlpha = 255;
+    blend.AlphaFormat = AC_SRC_ALPHA;  // Cairo ARGB32 ya usa alfa premultiplicado
+
+    UpdateLayeredWindow(canvas_win_, nullptr, nullptr, &wnd_size, mem_dc_, &pt_src, 0, &blend, ULW_ALPHA);
+    SelectObject(mem_dc_, old_bmp);
+#else
+    if (!xlib_surface_) {
+        return;
+    }
 
     cairo_t* front_cr = cairo_create(xlib_surface_);
     cairo_set_operator(front_cr, CAIRO_OPERATOR_SOURCE);
@@ -238,6 +339,7 @@ void CairoRenderer::render(const CanvasState& state, bool compositor_active, int
 
     cairo_surface_flush(xlib_surface_);
     XFlush(dpy_);
+#endif
 }
 
 bool CairoRenderer::export_annotated_png(cairo_surface_t* desktop_snapshot,

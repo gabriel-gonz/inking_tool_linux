@@ -1,9 +1,14 @@
 #pragma once
 
 #include "core/canvas_state.hpp"
-#include "platform/x11/xrandr_monitor.hpp"
 
+#ifdef _WIN32
+#include "platform/win32/win32_types.hpp"
+#else
+#include "platform/x11/xrandr_monitor.hpp"
 #include <X11/Xlib.h>
+#endif
+
 #include <cairo/cairo.h>
 
 #include <string>
@@ -11,7 +16,7 @@
 namespace mint_ink {
 
 /**
- * @brief Renders vector strokes, uniform-alpha highlighter groups, laser decay, and backdrops via Cairo X11/XRender.
+ * @brief Renders vector strokes, uniform-alpha highlighter groups, laser decay, and backdrops via Cairo.
  */
 class CairoRenderer {
 public:
@@ -21,7 +26,11 @@ public:
     CairoRenderer(const CairoRenderer&) = delete;
     CairoRenderer& operator=(const CairoRenderer&) = delete;
 
+#ifdef _WIN32
+    bool init(HWND canvas_win, int width, int height);
+#else
     bool init(Display* dpy, Window canvas_win, Visual* visual, int width, int height);
+#endif
     void resize(int width, int height);
     void shutdown();
 
@@ -39,13 +48,24 @@ public:
         std::string* error_out = nullptr);
 
 private:
+#ifdef _WIN32
+    HWND canvas_win_{nullptr};
+    HDC mem_dc_{nullptr};
+    HBITMAP dib_bitmap_{nullptr};
+    void* dib_bits_{nullptr};
+
+    void recreate_win32_dib();
+    void destroy_win32_dib();
+#else
     Display* dpy_{nullptr};
     Window canvas_win_{None};
     Visual* visual_{nullptr};
+    cairo_surface_t* xlib_surface_{nullptr};
+#endif
+
     int width_{1};
     int height_{1};
 
-    cairo_surface_t* xlib_surface_{nullptr};
     cairo_surface_t* backbuffer_{nullptr};
     cairo_surface_t* static_snapshot_{nullptr};
 
