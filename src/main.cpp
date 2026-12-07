@@ -3,19 +3,31 @@
 #include "core/path_sanitizer.hpp"
 #include "core/timer_engine.hpp"
 #include "graphics/cairo_renderer.hpp"
+#include "ui/floating_toolbar.hpp"
+#include "ui/timer_display.hpp"
+
+#include <gtk/gtk.h>
+
+#ifdef _WIN32
+#include "platform/win32/win32_types.hpp"
+#include "ipc/win32_ipc_controller.hpp"
+#include "platform/win32/global_hotkeys.hpp"
+#include "platform/win32/win32_input.hpp"
+#include "platform/win32/win32_monitor.hpp"
+#include "platform/win32/win32_session.hpp"
+#include <gdk/gdkwin32.h>
+#include <shellapi.h>
+#else
 #include "ipc/dbus_controller.hpp"
 #include "platform/x11/global_hotkeys.hpp"
 #include "platform/x11/x11_input.hpp"
 #include "platform/x11/x11_session.hpp"
 #include "platform/x11/xrandr_monitor.hpp"
-#include "ui/floating_toolbar.hpp"
-#include "ui/timer_display.hpp"
-
 #include <X11/extensions/Xfixes.h>
 #include <X11/extensions/Xrandr.h>
 #include <X11/keysym.h>
-#include <gtk/gtk.h>
 #include <libnotify/notify.h>
+#endif
 
 #include <chrono>
 #include <cstdlib>
@@ -25,6 +37,20 @@
 
 namespace {
 
+void show_desktop_notification(const char* title, const char* body, const char* icon_name) {
+#ifdef _WIN32
+    (void)title;
+    (void)body;
+    (void)icon_name;
+    // Opcional: integrar Shell_NotifyIconW con NIIF_INFO si se añade icono en bandeja
+#else
+    NotifyNotification* notif = notify_notification_new(title, body, icon_name);
+    notify_notification_show(notif, nullptr);
+    g_object_unref(notif);
+#endif
+}
+
+#ifndef _WIN32
 struct X11GSource {
     GSource base;
     GPollFD poll_fd;
@@ -50,6 +76,7 @@ gboolean x11_src_dispatch(GSource* source, GSourceFunc, gpointer) {
     }
     return G_SOURCE_CONTINUE;
 }
+#endif
 
 }  // namespace
 
@@ -61,7 +88,12 @@ int main(int argc, char** argv) {
         }
     }
 
+#ifdef _WIN32
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+#endif
+
     gtk_init(&argc, &argv);
+#ifndef _WIN32
     notify_init("Mint Ink Toolbar");
 
     if (mint_ink::is_wayland_session()) {
@@ -73,31 +105,33 @@ int main(int argc, char** argv) {
         notify_uninit();
         return 1;
     }
+#endif
 
     mint_ink::ConfigManager config_mgr;
     auto load_res = config_mgr.load();
     mint_ink::AppConfig cfg = load_res.config;
 
     if (load_res.recovered_from_corruption) {
-        NotifyNotification* notif = notify_notification_new(
-            "Mint Ink Toolbar",
-            load_res.message.c_str(),
-            "dialog-warning");
-        notify_notification_show(notif, nullptr);
-        g_object_unref(notif);
+        show_desktop_notification("Mint Ink Toolbar", load_res.message.c_str(), "dialog-warning");
     }
 
     mint_ink::CanvasState canvas(cfg);
     mint_ink::TimerEngine timer(cfg.timer);
-    mint_ink::X11OverlaySession x11;
-    mint_ink::X11InputHandler xi2;
     mint_ink::CairoRenderer renderer;
     mint_ink::GlobalHotkeys hotkeys;
     mint_ink::FloatingToolbar toolbar;
     mint_ink::TimerDisplay timer_hud;
-    mint_ink::DBusController dbus;
 
-    // Initialize UI first so we know toolbar coordinates & monitor
+#ifdef _WIN32
+    mint_ink::Win32OverlaySession platform_session;
+    mint_ink::Win32InputHandler pointer_input;
+    mint_ink::Win32IpcController ipc;
+#else
+    mint_ink::X11OverlaySession platform_session;
+    mint_ink::X11InputHandler pointer_input;
+    mint_ink::DBusController ipc;
+#endif
+
     guint timer_ui_source_id = 0;
     guint laser_anim_source_id = 0;
     bool pointer_is_down = false;
@@ -106,7 +140,7 @@ int main(int argc, char** argv) {
     bool quitting = false;
 
     auto redraw_canvas = [&]() {
-        renderer.render(canvas, x11.compositor_active(), mint_ink::TimerEngine::monotonic_now_ms());
+        renderer.render(canvas, platform_session.compositor_active(), mint_ink::TimerEngine::monotonic_now_ms());
     };
 
     auto sync_overlay_interactivity = [&]() {
@@ -114,19 +148,19 @@ int main(int argc, char** argv) {
         mint_ink::MonitorRect toolbar_hole{};
         const mint_ink::MonitorRect* toolbar_hole_ptr = nullptr;
         if (interactive) {
-            const Window toolbar_win = toolbar.x11_window_id();
-            if (toolbar_win != None) {
-                toolbar_hole = x11.window_root_rect(toolbar_win);
+            const auto toolbar_win = toolbar.native_window_id();
+            if (toolbar_win != 0) {
+                toolbar_hole = platform_session.window_root_rect(toolbar_win);
                 if (toolbar_hole.width > 0 && toolbar_hole.height > 0) {
                     toolbar_hole_ptr = &toolbar_hole;
                 }
             }
         }
-        x11.set_interactive(interactive, toolbar_hole_ptr);
+        platform_session.set_interactive(interactive, toolbar_hole_ptr);
         if (interactive) {
-            x11.raise_window();
+            platform_session.raise_window();
             toolbar.raise_window();
-            x11.raise_external_window(toolbar.x11_window_id());
+            platform_session.raise_external_window(toolbar.native_window_id());
         }
         toolbar.sync_tool_state(canvas.active_tool(), canvas.backdrop_mode(), canvas.selected_color());
         redraw_canvas();
@@ -153,12 +187,12 @@ int main(int argc, char** argv) {
         const auto snap = timer.snapshot();
         toolbar.sync_timer_display(timer.formatted_display(), snap.status, snap.is_running, snap.is_visible);
         mint_ink::MonitorRect anchor{};
-        const Window toolbar_window = toolbar.x11_window_id();
-        if (toolbar_window != None) {
-            anchor = x11.window_root_rect(toolbar_window);
+        const auto toolbar_window = toolbar.native_window_id();
+        if (toolbar_window != 0) {
+            anchor = platform_session.window_root_rect(toolbar_window);
         }
         timer_hud.sync(timer.formatted_display(), snap.status, snap.is_visible,
-                       x11.current_monitor(), anchor);
+                       platform_session.current_monitor(), anchor);
     };
 
     auto ensure_timer_loop = [&]() {
@@ -170,9 +204,9 @@ int main(int argc, char** argv) {
                 const auto evt = timer.tick();
                 const auto snap = timer.snapshot();
                 if (evt == mint_ink::TimerThresholdEvent::WARNING) {
-                    dbus.emit_timer_threshold("WARNING", snap.display_ms);
+                    ipc.emit_timer_threshold("WARNING", snap.display_ms);
                 } else if (evt == mint_ink::TimerThresholdEvent::EXPIRED) {
-                    dbus.emit_timer_threshold("EXPIRED", snap.display_ms);
+                    ipc.emit_timer_threshold("EXPIRED", snap.display_ms);
                 }
                 sync_timer_ui();
                 if (!timer.is_running()) {
@@ -187,9 +221,13 @@ int main(int argc, char** argv) {
     auto relocate_overlay_to_toolbar_monitor = [&]() {
         int cx = 0, cy = 0;
         toolbar.center_position(cx, cy);
-        const auto monitors = mint_ink::query_xrandr_monitors(x11.display());
+#ifdef _WIN32
+        const auto monitors = mint_ink::query_win32_monitors();
+#else
+        const auto monitors = mint_ink::query_xrandr_monitors(platform_session.display());
+#endif
         const auto target = mint_ink::monitor_containing_point(monitors, cx, cy);
-        const auto prev = x11.current_monitor();
+        const auto prev = platform_session.current_monitor();
         if (target.width != prev.width || target.height != prev.height ||
             target.x != prev.x || target.y != prev.y) {
             if (prev.width > 0 && prev.height > 0 &&
@@ -199,7 +237,7 @@ int main(int argc, char** argv) {
                     static_cast<double>(target.height) / static_cast<double>(prev.height));
             }
             canvas.set_active_monitor_id(target.name);
-            x11.reposition(target);
+            platform_session.reposition(target);
             renderer.resize(target.width, target.height);
             redraw_canvas();
         }
@@ -209,6 +247,11 @@ int main(int argc, char** argv) {
                                   std::string& err_name,
                                   std::string& err_msg) -> std::string {
         const char* home_env = std::getenv("HOME");
+#ifdef _WIN32
+        if (!home_env || !*home_env) {
+            home_env = std::getenv("USERPROFILE");
+        }
+#endif
         const std::filesystem::path home_dir = (home_env && *home_env) ? home_env : ".";
         const auto now_t = std::time(nullptr);
         char fname[64]{};
@@ -230,8 +273,8 @@ int main(int argc, char** argv) {
         while (gtk_events_pending()) gtk_main_iteration();
         g_usleep(35000);
 
-        const auto mon = x11.current_monitor();
-        cairo_surface_t* desktop = x11.capture_root_rect(mon);
+        const auto mon = platform_session.current_monitor();
+        cairo_surface_t* desktop = platform_session.capture_root_rect(mon);
         toolbar.hide_for_snapshot(false);
         sync_timer_ui();
 
@@ -257,51 +300,50 @@ int main(int argc, char** argv) {
         gtk_main_quit();
     };
 
-    // Single-instance D-Bus check
-    mint_ink::DBusHandlers dbus_handlers{};
-    dbus_handlers.set_tool = [&](mint_ink::ToolType t) {
+    mint_ink::DBusHandlers ipc_handlers{};
+    ipc_handlers.set_tool = [&](mint_ink::ToolType t) {
         canvas.set_tool(t);
         sync_overlay_interactivity();
         return true;
     };
-    dbus_handlers.set_backdrop = [&](mint_ink::BackdropMode b) {
+    ipc_handlers.set_backdrop = [&](mint_ink::BackdropMode b) {
         canvas.set_backdrop(b);
         sync_overlay_interactivity();
         return true;
     };
-    dbus_handlers.set_color = [&](const std::string& hex) {
+    ipc_handlers.set_color = [&](const std::string& hex) {
         if (!canvas.set_color(hex)) return false;
         toolbar.sync_tool_state(canvas.active_tool(), canvas.backdrop_mode(), canvas.selected_color());
         return true;
     };
-    dbus_handlers.clear_canvas = [&]() {
+    ipc_handlers.clear_canvas = [&]() {
         const bool changed = canvas.clear_canvas();
         redraw_canvas();
         return changed;
     };
-    dbus_handlers.undo = [&]() {
+    ipc_handlers.undo = [&]() {
         const bool ok = canvas.undo();
         redraw_canvas();
         return ok;
     };
-    dbus_handlers.export_snapshot = do_export_snapshot;
-    dbus_handlers.timer_start = [&]() {
+    ipc_handlers.export_snapshot = do_export_snapshot;
+    ipc_handlers.timer_start = [&]() {
         timer.start();
         sync_timer_ui();
         ensure_timer_loop();
         return true;
     };
-    dbus_handlers.timer_pause = [&]() {
+    ipc_handlers.timer_pause = [&]() {
         timer.pause();
         sync_timer_ui();
         return true;
     };
-    dbus_handlers.timer_reset = [&]() {
+    ipc_handlers.timer_reset = [&]() {
         timer.reset();
         sync_timer_ui();
         return true;
     };
-    dbus_handlers.timer_configure = [&](mint_ink::TimerMode m, uint32_t sec) {
+    ipc_handlers.timer_configure = [&](mint_ink::TimerMode m, uint32_t sec) {
         if (!timer.configure(m, sec)) return false;
         cfg.timer.default_mode = m;
         if (m == mint_ink::TimerMode::COUNTDOWN) cfg.timer.default_countdown_sec = sec;
@@ -310,26 +352,30 @@ int main(int argc, char** argv) {
         sync_timer_ui();
         return true;
     };
-    dbus_handlers.get_timer_state = [&](std::string& mode, std::string& status, int64_t& display_ms, bool& running) {
+    ipc_handlers.get_timer_state = [&](std::string& mode, std::string& status, int64_t& display_ms, bool& running) {
         const auto snap = timer.snapshot();
         mode = mint_ink::to_string(snap.mode);
         status = mint_ink::to_string(snap.status);
         display_ms = snap.display_ms;
         running = snap.is_running;
     };
-    dbus_handlers.raise_toolbar = [&]() {
+    ipc_handlers.raise_toolbar = [&]() {
         toolbar.show();
     };
-    dbus_handlers.on_screen_locked = [&]() {
+    ipc_handlers.on_screen_locked = [&]() {
         canvas.cancel_active_stroke();
         canvas.set_tool(mint_ink::ToolType::PASSTHROUGH);
         hotkeys.ungrab_all();
         sync_overlay_interactivity();
     };
 
-    if (!dbus.init_and_acquire_single_instance(dbus_handlers)) {
+    if (!ipc.init_and_acquire_single_instance(ipc_handlers)) {
+#ifdef _WIN32
+        mint_ink::Win32IpcController::notify_existing_instance();
+#else
         mint_ink::DBusController::notify_existing_instance();
         notify_uninit();
+#endif
         return 0;
     }
 
@@ -359,19 +405,24 @@ int main(int argc, char** argv) {
         redraw_canvas();
     };
     ui_cbs.on_prev_slide = [&]() {
-        mint_ink::GlobalHotkeys::send_key_xtest(x11.display(), XK_Prior);
+#ifdef _WIN32
+        mint_ink::GlobalHotkeys::send_virtual_key(VK_PRIOR);
+#else
+        mint_ink::GlobalHotkeys::send_key_xtest(platform_session.display(), XK_Prior);
+#endif
     };
     ui_cbs.on_next_slide = [&]() {
-        mint_ink::GlobalHotkeys::send_key_xtest(x11.display(), XK_Next);
+#ifdef _WIN32
+        mint_ink::GlobalHotkeys::send_virtual_key(VK_NEXT);
+#else
+        mint_ink::GlobalHotkeys::send_key_xtest(platform_session.display(), XK_Next);
+#endif
     };
     ui_cbs.on_snapshot = [&]() {
         std::string en, em;
         const std::string saved = do_export_snapshot("", en, em);
         if (!saved.empty()) {
-            NotifyNotification* n = notify_notification_new(
-                "Captura guardada", saved.c_str(), "camera-photo");
-            notify_notification_show(n, nullptr);
-            g_object_unref(n);
+            show_desktop_notification("Captura guardada", saved.c_str(), "camera-photo");
         }
     };
     ui_cbs.on_timer_toggle_start_pause = [&]() {
@@ -431,33 +482,46 @@ int main(int argc, char** argv) {
 
     int cx = 0, cy = 0;
     toolbar.center_position(cx, cy);
+#ifdef _WIN32
+    const auto monitors = mint_ink::query_win32_monitors();
+#else
     Display* probe_dpy = XOpenDisplay(nullptr);
     const auto monitors = mint_ink::query_xrandr_monitors(probe_dpy);
-    const auto initial_mon = mint_ink::monitor_containing_point(monitors, cx, cy);
     if (probe_dpy) XCloseDisplay(probe_dpy);
+#endif
+    const auto initial_mon = mint_ink::monitor_containing_point(monitors, cx, cy);
 
-    std::string x11_err;
-    if (!x11.init(initial_mon, &x11_err)) {
+    std::string session_err;
+    if (!platform_session.init(initial_mon, &session_err)) {
         GtkWidget* dlg = gtk_message_dialog_new(
-            nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "%s", x11_err.c_str());
+            nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "%s", session_err.c_str());
         gtk_dialog_run(GTK_DIALOG(dlg));
         gtk_widget_destroy(dlg);
+#ifndef _WIN32
         notify_uninit();
+#endif
         return 1;
     }
 
     canvas.set_active_monitor_id(initial_mon.name);
-    if (!renderer.init(x11.display(), x11.canvas_window(), x11.argb_visual(),
-                       initial_mon.width, initial_mon.height)) {
+#ifdef _WIN32
+    if (!renderer.init(platform_session.canvas_window(), initial_mon.width, initial_mon.height)) {
         std::cerr << "Error inicializando CairoRenderer\n";
         return 1;
     }
+#else
+    if (!renderer.init(platform_session.display(), platform_session.canvas_window(),
+                       platform_session.argb_visual(), initial_mon.width, initial_mon.height)) {
+        std::cerr << "Error inicializando CairoRenderer\n";
+        return 1;
+    }
+#endif
 
-    if (!x11.compositor_active()) {
-        renderer.set_static_snapshot(x11.capture_root_rect(initial_mon));
+    if (!platform_session.compositor_active()) {
+        renderer.set_static_snapshot(platform_session.capture_root_rect(initial_mon));
     }
 
-    xi2.init(x11.display(), x11.canvas_window(), [&](const mint_ink::PointerInputEvent& ev) {
+    auto on_pointer_event = [&](const mint_ink::PointerInputEvent& ev) {
         if (ev.type == mint_ink::PointerEventType::DEVICE_RESET) {
             if (pointer_is_down) {
                 canvas.end_stroke();
@@ -509,9 +573,9 @@ int main(int argc, char** argv) {
                 redraw_canvas();
             }
         }
-    });
+    };
 
-    hotkeys.register_from_config(x11.display(), cfg.hotkeys, [&](mint_ink::HotkeyAction act) {
+    auto on_hotkey_action = [&](mint_ink::HotkeyAction act) {
         switch (act) {
             case mint_ink::HotkeyAction::TOGGLE_OVERLAY:
                 canvas.set_tool(canvas.active_tool() == mint_ink::ToolType::PASSTHROUGH
@@ -557,20 +621,69 @@ int main(int argc, char** argv) {
                 sync_timer_ui();
                 break;
         }
-    });
+    };
 
-    // Attach dedicated X11 Display* to GLib main loop
+#ifdef _WIN32
+    pointer_input.init(platform_session.canvas_window(), on_pointer_event);
+    hotkeys.register_from_config(platform_session.canvas_window(), cfg.hotkeys, on_hotkey_action);
+    ipc.attach_session_notifications(platform_session.canvas_window());
+
+    platform_session.set_message_hook(
+        [&](HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, LRESULT& res) -> bool {
+            if (pointer_input.handle_message(hwnd, msg, wparam, lparam, res)) {
+                return true;
+            }
+            if (msg == WM_HOTKEY && hotkeys.handle_hotkey_message(wparam)) {
+                res = 0;
+                return true;
+            }
+            if (ipc.handle_window_message(msg, wparam, lparam)) {
+                res = 0;
+                return true;
+            }
+            if (msg == WM_KEYDOWN) {
+                if (wparam == VK_ESCAPE) {
+                    canvas.set_tool(mint_ink::ToolType::PASSTHROUGH);
+                    sync_overlay_interactivity();
+                    res = 0;
+                    return true;
+                }
+                if (wparam == 'E') {
+                    canvas.clear_canvas();
+                    redraw_canvas();
+                    res = 0;
+                    return true;
+                }
+            } else if (msg == WM_DISPLAYCHANGE) {
+                relocate_overlay_to_toolbar_monitor();
+            } else if (msg == WM_DWMCOMPOSITIONCHANGED) {
+                const bool was_active = platform_session.compositor_active();
+                platform_session.refresh_compositor_state();
+                const bool now_active = platform_session.compositor_active();
+                if (was_active && !now_active) {
+                    renderer.set_static_snapshot(platform_session.capture_root_rect(platform_session.current_monitor()));
+                } else if (!was_active && now_active) {
+                    renderer.clear_static_snapshot();
+                }
+                redraw_canvas();
+            }
+            return false;
+        });
+#else
+    pointer_input.init(platform_session.display(), platform_session.canvas_window(), on_pointer_event);
+    hotkeys.register_from_config(platform_session.display(), cfg.hotkeys, on_hotkey_action);
+
     static GSourceFuncs x11_funcs = {x11_src_prepare, x11_src_check, x11_src_dispatch, nullptr, nullptr, nullptr};
     auto* x11_src = reinterpret_cast<X11GSource*>(g_source_new(&x11_funcs, sizeof(X11GSource)));
-    x11_src->dpy = x11.display();
-    x11_src->poll_fd.fd = ConnectionNumber(x11.display());
+    x11_src->dpy = platform_session.display();
+    x11_src->poll_fd.fd = ConnectionNumber(platform_session.display());
     x11_src->poll_fd.events = G_IO_IN;
     x11_src->poll_fd.revents = 0;
     x11_src->on_events = [&]() {
-        while (XPending(x11.display()) > 0) {
+        while (XPending(platform_session.display()) > 0) {
             XEvent ev{};
-            XNextEvent(x11.display(), &ev);
-            if (xi2.handle_event(ev)) {
+            XNextEvent(platform_session.display(), &ev);
+            if (pointer_input.handle_event(ev)) {
                 continue;
             }
             if (ev.type == KeyPress) {
@@ -586,17 +699,17 @@ int main(int argc, char** argv) {
                 }
             } else if (ev.type == Expose && ev.xexpose.count == 0) {
                 redraw_canvas();
-            } else if (ev.type == x11.xfixes_event_base() + XFixesSelectionNotify) {
-                const bool was_active = x11.compositor_active();
-                x11.refresh_compositor_state();
-                const bool now_active = x11.compositor_active();
+            } else if (ev.type == platform_session.xfixes_event_base() + XFixesSelectionNotify) {
+                const bool was_active = platform_session.compositor_active();
+                platform_session.refresh_compositor_state();
+                const bool now_active = platform_session.compositor_active();
                 if (was_active && !now_active) {
-                    renderer.set_static_snapshot(x11.capture_root_rect(x11.current_monitor()));
+                    renderer.set_static_snapshot(platform_session.capture_root_rect(platform_session.current_monitor()));
                 } else if (!was_active && now_active) {
                     renderer.clear_static_snapshot();
                 }
                 redraw_canvas();
-            } else if (ev.type == x11.xrandr_event_base() + RRScreenChangeNotify) {
+            } else if (ev.type == platform_session.xrandr_event_base() + RRScreenChangeNotify) {
                 XRRUpdateConfiguration(&ev);
                 relocate_overlay_to_toolbar_monitor();
             }
@@ -604,18 +717,23 @@ int main(int argc, char** argv) {
     };
     g_source_add_poll(reinterpret_cast<GSource*>(x11_src), &x11_src->poll_fd);
     g_source_attach(reinterpret_cast<GSource*>(x11_src), nullptr);
+#endif
 
     sync_timer_ui();
     sync_overlay_interactivity();
-    x11.raise_external_window(toolbar.x11_window_id());
+    platform_session.raise_external_window(toolbar.native_window_id());
 
     gtk_main();
 
+#ifndef _WIN32
     g_source_destroy(reinterpret_cast<GSource*>(x11_src));
     g_source_unref(reinterpret_cast<GSource*>(x11_src));
-    dbus.shutdown();
+#endif
+    ipc.shutdown();
     renderer.shutdown();
-    x11.shutdown();
+    platform_session.shutdown();
+#ifndef _WIN32
     notify_uninit();
+#endif
     return 0;
 }
