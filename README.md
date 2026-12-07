@@ -22,7 +22,7 @@ sudo apt update && sudo apt install -y \
   libgtk-3-dev libcairo2-dev \
   libx11-dev libxfixes-dev libxi-dev libxrandr-dev libxrender-dev libxtst-dev \
   libnotify-dev nlohmann-json3-dev libgtest-dev \
-  xvfb picom dbus-x11
+  xvfb picom dbus-x11 xclip
 ```
 
 ## Compilar en Linux
@@ -86,6 +86,17 @@ Prueba de integración headless (solo Linux, requiere Xvfb):
 ```bash
 ./tests/integration/test_headless_x11.sh ./build/mint-ink-toolbar
 ```
+
+## Capturas de pantalla
+
+El botón 📷 (o el método `ExportSnapshot`) guarda un PNG con las anotaciones en la carpeta de imágenes del sistema y, además, lo copia al portapapeles:
+
+- **Linux**: `~/Imágenes/Mint Ink Toolbar/` según `XDG_PICTURES_DIR` (puede ser `~/Pictures` en un sistema en inglés).
+- **Windows**: `C:\Users\<usuario>\Imágenes\Mint Ink Toolbar\` (la carpeta localizada que reporta el sistema, también si está redirigida a OneDrive).
+
+Los nombres de carpeta localizados (`Imágenes`, `Pictures`, etc.) se resuelven con las APIs del sistema, nunca con rutas fijas. El nombre del archivo es `annotation_YYYYMMDD_HHMMSS.png`.
+
+La opción `ui.export_directory` de `config.json` permite fijar otra carpeta; si queda vacía (valor por defecto), se usa la carpeta de imágenes del sistema. En Linux el portapapeles lo mantiene la aplicación mientras está en ejecución; si la cierras, el contenido puede perderse salvo que haya un gestor de portapapeles.
 
 ## Ejecución
 
