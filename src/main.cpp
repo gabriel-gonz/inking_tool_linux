@@ -2,7 +2,10 @@
 #include "core/config_manager.hpp"
 #include "core/path_sanitizer.hpp"
 #include "core/timer_engine.hpp"
+#include "core/utf8_paths.hpp"
 #include "graphics/cairo_renderer.hpp"
+#include "platform/user_dirs.hpp"
+#include "ui/clipboard.hpp"
 #include "ui/floating_toolbar.hpp"
 #include "ui/timer_display.hpp"
 
@@ -34,6 +37,7 @@
 #include <ctime>
 #include <filesystem>
 #include <iostream>
+#include <vector>
 
 namespace {
 
@@ -138,6 +142,7 @@ int main(int argc, char** argv) {
     double last_eraser_x = 0.0;
     double last_eraser_y = 0.0;
     bool quitting = false;
+    bool last_snapshot_copied = false;
 
     auto redraw_canvas = [&]() {
         renderer.render(canvas, platform_session.compositor_active(), mint_ink::TimerEngine::monotonic_now_ms());
@@ -252,13 +257,22 @@ int main(int argc, char** argv) {
             home_env = std::getenv("USERPROFILE");
         }
 #endif
-        const std::filesystem::path home_dir = (home_env && *home_env) ? home_env : ".";
+        const std::filesystem::path home_dir =
+            mint_ink::path_from_utf8((home_env && *home_env) ? home_env : ".");
         const auto now_t = std::time(nullptr);
         char fname[64]{};
         std::strftime(fname, sizeof(fname), "annotation_%Y%m%d_%H%M%S.png", std::localtime(&now_t));
 
+        const std::filesystem::path pictures = mint_ink::pictures_directory();
+        const std::filesystem::path export_dir =
+            cfg.ui.export_directory.empty()
+                ? mint_ink::default_export_directory()
+                : mint_ink::path_from_utf8(cfg.ui.export_directory);
+        const std::filesystem::path requested =
+            requested_path.empty() ? std::filesystem::path{} : mint_ink::path_from_utf8(requested_path);
+
         const auto sanitized = mint_ink::sanitize_export_path(
-            requested_path, home_dir, cfg.ui.export_directory, fname);
+            requested, home_dir, export_dir, fname, pictures);
         if (!sanitized.ok) {
             err_name = "org.mint.InkToolbar.Error.PermissionDenied";
             err_msg = sanitized.error_reason;
@@ -278,9 +292,10 @@ int main(int argc, char** argv) {
         toolbar.hide_for_snapshot(false);
         sync_timer_ui();
 
+        std::vector<unsigned char> png;
         std::string png_err;
         const bool ok = mint_ink::CairoRenderer::export_annotated_png(
-            desktop, canvas, mon.width, mon.height, sanitized.resolved_path.string(), &png_err);
+            desktop, canvas, mon.width, mon.height, sanitized.resolved_path, &png, &png_err);
         if (desktop) {
             cairo_surface_destroy(desktop);
         }
@@ -289,7 +304,15 @@ int main(int argc, char** argv) {
             err_msg = png_err;
             return {};
         }
-        return sanitized.resolved_path.string();
+
+        std::string clipboard_err;
+        last_snapshot_copied = mint_ink::copy_png_to_clipboard(png, &clipboard_err);
+        if (!last_snapshot_copied) {
+            std::cerr << "Mint Ink Toolbar: no se pudo copiar la captura al portapapeles: "
+                      << clipboard_err << "\n";
+        }
+
+        return mint_ink::path_to_utf8(sanitized.resolved_path);
     };
 
     auto quit_cleanly = [&]() {
@@ -422,7 +445,11 @@ int main(int argc, char** argv) {
         std::string en, em;
         const std::string saved = do_export_snapshot("", en, em);
         if (!saved.empty()) {
-            show_desktop_notification("Captura guardada", saved.c_str(), "camera-photo");
+            std::string message = saved;
+            if (last_snapshot_copied) {
+                message += "\nCopiada al portapapeles.";
+            }
+            show_desktop_notification("Captura guardada", message.c_str(), "camera-photo");
         }
     };
     ui_cbs.on_timer_toggle_start_pause = [&]() {

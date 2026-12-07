@@ -333,7 +333,7 @@ void FloatingToolbar::rebuild_ui() {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_next_slide) self->callbacks_.on_next_slide();
         }), this);
-        GtkWidget* btn_snap = make_btn("📷", "Exportar captura PNG", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        GtkWidget* btn_snap = make_btn("📷", "Guardar captura en Imágenes y copiar al portapapeles", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_snapshot) self->callbacks_.on_snapshot();
         }), this);
