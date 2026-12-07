@@ -54,11 +54,13 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
             src/platform/win32/win32_input.cpp
             src/platform/win32/win32_monitor.cpp
             src/platform/win32/global_hotkeys.cpp
+            src/platform/win32/user_dirs.cpp
             src/ipc/win32_ipc_controller.cpp
         )
         target_link_libraries(mint-ink-toolbar PRIVATE
             user32
             gdi32
+            ole32
             dwmapi
             shell32
             shcore
@@ -78,6 +80,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
             src/platform/x11/x11_input.cpp
             src/platform/x11/xrandr_monitor.cpp
             src/platform/x11/global_hotkeys.cpp
+            src/platform/x11/user_dirs.cpp
             src/ipc/dbus_controller.cpp
         )
         target_link_libraries(mint-ink-toolbar PRIVATE

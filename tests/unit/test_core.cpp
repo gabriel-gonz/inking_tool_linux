@@ -4,6 +4,7 @@
 #include "core/path_sanitizer.hpp"
 #include "core/timer_engine.hpp"
 #include "core/types.hpp"
+#include "core/utf8_paths.hpp"
 
 #include <gtest/gtest.h>
 #include <sys/stat.h>
@@ -70,6 +71,19 @@ TEST(ConfigManagerTest, RecoversFromCorruptedJsonAndCreatesBackup) {
     EXPECT_FALSE(res2.recovered_from_corruption);
 }
 
+TEST(ConfigManagerTest, MigratesLegacyExportDirectoryToAutomatic) {
+    TempDir tmp;
+    const auto cfg_path = tmp.path() / "config.json";
+    {
+        std::ofstream out(cfg_path);
+        out << R"({"ui":{"export_directory":"~/Pictures/Annotations"}})";
+    }
+
+    ConfigManager mgr(cfg_path);
+    const auto res = mgr.load();
+    EXPECT_TRUE(res.config.ui.export_directory.empty());
+}
+
 TEST(PathSanitizerTest, BlocksPathTraversalAndPathsOutsideHome) {
     TempDir tmp;
     const auto home = tmp.path() / "home_user";
@@ -84,6 +98,42 @@ TEST(PathSanitizerTest, BlocksPathTraversalAndPathsOutsideHome) {
     const auto good = sanitize_export_path("", home, "~/Pictures/Annotations", "snap.png");
     EXPECT_TRUE(good.ok);
     EXPECT_EQ(good.resolved_path, std::filesystem::canonical(home) / "Pictures" / "Annotations" / "snap.png");
+}
+
+TEST(PathSanitizerTest, AllowsLocalizedPicturesDirectoryOutsideHome) {
+    TempDir tmp;
+    const auto home = tmp.path() / "home_user";
+    const auto pictures = tmp.path() / "Imágenes";
+    std::filesystem::create_directories(home);
+    std::filesystem::create_directories(pictures);
+
+    const auto good = sanitize_export_path(
+        {}, home, pictures / "Mint Ink Toolbar", "snap.png", pictures);
+    EXPECT_TRUE(good.ok);
+    EXPECT_EQ(good.resolved_path,
+              std::filesystem::canonical(pictures) / "Mint Ink Toolbar" / "snap.png");
+
+    const auto bad = sanitize_export_path(
+        tmp.path() / "otra" / "snap.png", home, pictures / "Mint Ink Toolbar", "snap.png", pictures);
+    EXPECT_FALSE(bad.ok);
+}
+
+TEST(PathSanitizerTest, AcceptsLocalizedFolderNamesInsideHome) {
+    TempDir tmp;
+    const auto home = tmp.path() / "home_user";
+    const auto pictures = home / "Imágenes";
+    std::filesystem::create_directories(pictures);
+
+    const auto res = sanitize_export_path(
+        {}, home, pictures / "Mint Ink Toolbar", "captura.png", pictures);
+    EXPECT_TRUE(res.ok);
+    EXPECT_EQ(res.resolved_path,
+              std::filesystem::canonical(home) / "Imágenes" / "Mint Ink Toolbar" / "captura.png");
+}
+
+TEST(Utf8PathTest, RoundTripsLocalizedNames) {
+    const auto path = path_from_utf8("/tmp/Imágenes/año.png");
+    EXPECT_EQ(path_to_utf8(path), "/tmp/Imágenes/año.png");
 }
 
 TEST(CanvasStateTest, EnforcesStrokeAndPointLimitsAndUndoRedo) {

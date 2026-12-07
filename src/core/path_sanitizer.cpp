@@ -1,5 +1,6 @@
 #include "core/path_sanitizer.hpp"
 
+#include <optional>
 #include <system_error>
 #include <vector>
 
@@ -55,21 +56,29 @@ std::optional<std::filesystem::path> canonicalize_allowing_missing_leaf(
 
 }  // namespace
 
-std::filesystem::path expand_home_prefix(std::string_view path_str,
+std::filesystem::path expand_home_prefix(const std::filesystem::path& path,
                                          const std::filesystem::path& home_dir) {
-    if (path_str == "~") {
-        return home_dir;
+    if (path.empty()) {
+        return path;
     }
-    if (path_str.size() >= 2 && path_str[0] == '~' && path_str[1] == '/') {
-        return home_dir / std::filesystem::path(path_str.substr(2));
+
+    auto it = path.begin();
+    if (*it != std::filesystem::path("~")) {
+        return path;
     }
-    return std::filesystem::path(path_str);
+
+    std::filesystem::path rest;
+    for (++it; it != path.end(); ++it) {
+        rest /= *it;
+    }
+    return rest.empty() ? home_dir : home_dir / rest;
 }
 
-SanitizedPathResult sanitize_export_path(std::string_view requested_path,
-                                           const std::filesystem::path& home_dir,
-                                           std::string_view default_export_dir,
-                                           std::string_view default_filename) {
+SanitizedPathResult sanitize_export_path(const std::filesystem::path& requested_path,
+                                         const std::filesystem::path& home_dir,
+                                         const std::filesystem::path& default_export_dir,
+                                         std::string_view default_filename,
+                                         const std::filesystem::path& extra_allowed_root) {
     std::error_code ec;
     const auto canonical_home = std::filesystem::canonical(home_dir, ec);
     if (ec || canonical_home.empty()) {
@@ -78,7 +87,8 @@ SanitizedPathResult sanitize_export_path(std::string_view requested_path,
 
     std::filesystem::path target;
     if (requested_path.empty()) {
-        target = expand_home_prefix(default_export_dir, canonical_home) / std::filesystem::path(default_filename);
+        target = expand_home_prefix(default_export_dir, canonical_home) /
+                 std::filesystem::path(default_filename);
     } else {
         target = expand_home_prefix(requested_path, canonical_home);
         if (target.is_relative()) {
@@ -98,8 +108,21 @@ SanitizedPathResult sanitize_export_path(std::string_view requested_path,
         return {false, {}, "Unable to canonicalize target path"};
     }
 
-    if (!is_within_directory(*resolved, canonical_home) || *resolved == canonical_home) {
-        return {false, {}, "Export path must stay within $HOME"};
+    bool allowed = is_within_directory(*resolved, canonical_home) && *resolved != canonical_home;
+
+    if (!allowed && !extra_allowed_root.empty()) {
+        const auto extra =
+            expand_home_prefix(extra_allowed_root, canonical_home);
+        const auto canonical_extra = canonicalize_allowing_missing_leaf(extra);
+        if (canonical_extra.has_value() &&
+            *canonical_extra != canonical_extra->root_path() &&
+            is_within_directory(*resolved, *canonical_extra)) {
+            allowed = true;
+        }
+    }
+
+    if (!allowed) {
+        return {false, {}, "Export path must stay within $HOME or the Pictures folder"};
     }
 
     return {true, *resolved, {}};

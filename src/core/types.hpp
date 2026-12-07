@@ -114,7 +114,8 @@ struct UiConfig {
     bool auto_hide_toolbar{false};
     Orientation orientation{Orientation::HORIZONTAL};
     bool collapsed{false};
-    std::string export_directory{"~/Pictures/Annotations"};
+    // Empty means "automatic": <OS Pictures>/Mint Ink Toolbar (localized folder).
+    std::string export_directory{};
 };
 
 struct AppConfig {

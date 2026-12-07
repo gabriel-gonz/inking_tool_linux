@@ -168,6 +168,11 @@ AppConfig parse_with_defaults(const nlohmann::json& j) {
         read_string_if_valid(ui, "export_directory", cfg.ui.export_directory);
     }
 
+    // Legacy default from older versions: resolve automatically to the OS Pictures folder.
+    if (cfg.ui.export_directory == "~/Pictures/Annotations") {
+        cfg.ui.export_directory.clear();
+    }
+
     return cfg;
 }
 
