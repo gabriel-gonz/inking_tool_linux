@@ -7,8 +7,21 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <utility>
+#include <vector>
 
 namespace mint_ink {
+
+namespace {
+
+cairo_status_t append_png_bytes(void* closure, const unsigned char* data, unsigned int length) {
+    auto* buffer = static_cast<std::vector<unsigned char>*>(closure);
+    buffer->insert(buffer->end(), data, data + length);
+    return CAIRO_STATUS_SUCCESS;
+}
+
+}  // namespace
 
 CairoRenderer::~CairoRenderer() {
     shutdown();
@@ -346,7 +359,8 @@ bool CairoRenderer::export_annotated_png(cairo_surface_t* desktop_snapshot,
                                          const CanvasState& state,
                                          int width,
                                          int height,
-                                         const std::string& output_path,
+                                         const std::filesystem::path& output_path,
+                                         std::vector<unsigned char>* png_out,
                                          std::string* error_out) {
     cairo_surface_t* out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, std::max(1, width), std::max(1, height));
     if (cairo_surface_status(out) != CAIRO_STATUS_SUCCESS) {
@@ -359,12 +373,30 @@ bool CairoRenderer::export_annotated_png(cairo_surface_t* desktop_snapshot,
     render_scene(cr, state, width, height, desktop_snapshot, 0);
     cairo_destroy(cr);
 
-    const cairo_status_t status = cairo_surface_write_to_png(out, output_path.c_str());
+    // Encode to memory first so the same PNG can be written to disk with a
+    // Unicode-safe std::ofstream(path) and reused for the clipboard.
+    std::vector<unsigned char> png;
+    const cairo_status_t status = cairo_surface_write_to_png_stream(out, append_png_bytes, &png);
     cairo_surface_destroy(out);
 
     if (status != CAIRO_STATUS_SUCCESS) {
         if (error_out) *error_out = cairo_status_to_string(status);
         return false;
+    }
+
+    std::ofstream file(output_path, std::ios::binary | std::ios::trunc);
+    if (!file.is_open()) {
+        if (error_out) *error_out = "No se pudo abrir el archivo de captura.";
+        return false;
+    }
+    file.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    if (!file.good()) {
+        if (error_out) *error_out = "No se pudo escribir el archivo de captura.";
+        return false;
+    }
+
+    if (png_out) {
+        *png_out = std::move(png);
     }
     return true;
 }

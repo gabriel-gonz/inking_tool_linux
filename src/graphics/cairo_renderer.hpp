@@ -11,7 +11,9 @@
 
 #include <cairo/cairo.h>
 
+#include <filesystem>
 #include <string>
+#include <vector>
 
 namespace mint_ink {
 
@@ -44,7 +46,8 @@ public:
         const CanvasState& state,
         int width,
         int height,
-        const std::string& output_path,
+        const std::filesystem::path& output_path,
+        std::vector<unsigned char>* png_out = nullptr,
         std::string* error_out = nullptr);
 
 private:
