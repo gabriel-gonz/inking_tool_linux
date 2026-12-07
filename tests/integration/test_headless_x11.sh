@@ -19,6 +19,9 @@ xvfb-run -a -s "-screen 0 1280x720x24" dbus-run-session -- bash -c "
 set -euo pipefail
 export HOME='$TMP_HOME'
 
+mkdir -p "\$HOME/.config" "\$HOME/Imágenes"
+printf 'XDG_PICTURES_DIR=\"\$HOME/Imágenes\"\\n' > "\$HOME/.config/user-dirs.dirs"
+
 picom --backend xrender >/dev/null 2>&1 &
 PICOM_PID=\$!
 sleep 0.5
@@ -91,6 +94,36 @@ gdbus call --session --dest org.mint.InkToolbar --object-path /org/mint/InkToolb
     --method org.mint.InkToolbar.Control1.ExportSnapshot '~/test_snap.png' >/dev/null
 test -s \"\$HOME/test_snap.png\"
 echo 'Safe ExportSnapshot PNG check passed'
+
+# Default snapshot must land in the localized Pictures folder (XDG_PICTURES_DIR)
+SNAP_RESULT=\$(gdbus call --session --dest org.mint.InkToolbar --object-path /org/mint/InkToolbar/Controller \
+    --method org.mint.InkToolbar.Control1.ExportSnapshot '')
+SNAP_FILE=\$(ls \"\$HOME/Imágenes/Mint Ink Toolbar\"/annotation_*.png | head -n 1)
+test -s \"\$SNAP_FILE\"
+case \"\$SNAP_RESULT\" in
+    *\"Imágenes/Mint Ink Toolbar/annotation_\"*) ;;
+    *) echo \"FAIL: Unexpected snapshot path: \$SNAP_RESULT\"; exit 1 ;;
+esac
+echo \"Localized Pictures export check passed: \$SNAP_FILE\"
+
+# Clipboard must expose the captured image as image/png
+if command -v xclip >/dev/null 2>&1; then
+    CLIP_PNG=\"\$HOME/clipboard_check.png\"
+    if timeout 5 xclip -selection clipboard -t image/png -o > \"\$CLIP_PNG\"; then
+        PNG_SIG=\$(head -c 8 \"\$CLIP_PNG\" | od -An -tx1 | tr -d ' \\n')
+        if [[ \"\$PNG_SIG\" == \"89504e470d0a1a0a\" ]]; then
+            echo 'Clipboard image/png check passed'
+        else
+            echo \"FAIL: Clipboard image is not a PNG (signature: \$PNG_SIG)\"
+            exit 1
+        fi
+    else
+        echo 'FAIL: Could not read image/png from the clipboard'
+        exit 1
+    fi
+else
+    echo 'xclip not available, skipping clipboard check'
+fi
 
 # Screensaver lock signal check
 gdbus call --session --dest org.mint.InkToolbar --object-path /org/mint/InkToolbar/Controller \
