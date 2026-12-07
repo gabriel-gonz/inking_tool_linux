@@ -103,7 +103,7 @@ chmod +x packaging/mint-ink-toolbar.desktop
 cp packaging/mint-ink-toolbar.desktop ~/.local/share/applications/
 ```
 
-Ajusta la línea `Exec=` de `packaging/mint-ink-toolbar.desktop` a la ruta real del ejecutable (o usa `Exec=mint-ink-toolbar` si lo instalas en el `PATH`).
+El lanzador usa `Exec=mint-ink-toolbar`, por lo que el binario debe estar en el `PATH` (por ejemplo, copiado a `~/.local/bin` o `/usr/local/bin`). Si prefieres ejecutarlo desde otra ruta, ajusta la línea `Exec=` del archivo `.desktop` a la ruta absoluta del binario.
 
 ## Estructura del proyecto
 
