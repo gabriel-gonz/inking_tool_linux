@@ -19,11 +19,16 @@ void PopupWindow::init(GtkWidget* content) {
     gtk_window_set_accept_focus(GTK_WINDOW(window_), TRUE);
     gtk_window_set_focus_on_map(GTK_WINDOW(window_), TRUE);
     gtk_style_context_add_class(gtk_widget_get_style_context(window_), "mint-popup");
+    gtk_widget_add_events(window_,
+                          GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK |
+                              GDK_POINTER_MOTION_MASK | GDK_BUTTON1_MOTION_MASK);
 
     gtk_container_add(GTK_CONTAINER(window_), content);
     gtk_widget_show_all(content_);
 
     g_signal_connect(window_, "button-press-event", G_CALLBACK(on_button_press), this);
+    g_signal_connect(window_, "motion-notify-event", G_CALLBACK(on_drag_motion), this);
+    g_signal_connect(window_, "button-release-event", G_CALLBACK(on_drag_release), this);
     g_signal_connect(window_, "key-press-event", G_CALLBACK(on_key_press), this);
     g_signal_connect(window_, "grab-broken-event", G_CALLBACK(on_grab_broken), this);
 }
@@ -58,50 +63,66 @@ void PopupWindow::open(GtkWidget* anchor, bool to_the_right) {
 }
 
 void PopupWindow::position(GtkWidget* anchor, bool to_the_right, int width, int height) {
-    GtkWidget* toplevel = gtk_widget_get_toplevel(anchor);
-    GdkWindow* top_window = gtk_widget_get_window(toplevel);
-    if (!top_window) {
-        return;
-    }
-
-    GtkAllocation allocation{};
-    gtk_widget_get_allocation(anchor, &allocation);
-
-    int local_x = 0;
-    int local_y = 0;
-    if (!gtk_widget_translate_coordinates(anchor, toplevel, 0, 0, &local_x, &local_y)) {
-        local_x = allocation.x;
-        local_y = allocation.y;
-    }
-
-    int root_x = 0;
-    int root_y = 0;
-    gdk_window_get_root_coords(top_window, 0, 0, &root_x, &root_y);
-
-    const int anchor_x = root_x + local_x;
-    const int anchor_y = root_y + local_y;
-    const int gap = 4;
-
     int x = 0;
     int y = 0;
-    if (to_the_right) {
-        x = anchor_x + allocation.width + gap;
-        y = anchor_y + allocation.height / 2 - height / 2;
+
+    if (has_custom_position_) {
+        // El usuario arrastró el popup: respetamos su posición y dejamos de
+        // anclarlo a la barra de herramientas.
+        x = custom_x_;
+        y = custom_y_;
     } else {
-        x = anchor_x + allocation.width / 2 - width / 2;
-        y = anchor_y + allocation.height + gap;
+        GtkWidget* toplevel = gtk_widget_get_toplevel(anchor);
+        GdkWindow* top_window = gtk_widget_get_window(toplevel);
+        if (!top_window) {
+            return;
+        }
+
+        GtkAllocation allocation{};
+        gtk_widget_get_allocation(anchor, &allocation);
+
+        int local_x = 0;
+        int local_y = 0;
+        if (!gtk_widget_translate_coordinates(anchor, toplevel, 0, 0, &local_x, &local_y)) {
+            local_x = allocation.x;
+            local_y = allocation.y;
+        }
+
+        int root_x = 0;
+        int root_y = 0;
+        gdk_window_get_root_coords(top_window, 0, 0, &root_x, &root_y);
+
+        const int anchor_x = root_x + local_x;
+        const int anchor_y = root_y + local_y;
+        const int gap = 4;
+
+        if (to_the_right) {
+            x = anchor_x + allocation.width + gap;
+            y = anchor_y + allocation.height / 2 - height / 2;
+        } else {
+            x = anchor_x + allocation.width / 2 - width / 2;
+            y = anchor_y + allocation.height + gap;
+        }
     }
 
-    GdkDisplay* display = gdk_display_get_default();
-    GdkMonitor* monitor = display ? gdk_display_get_monitor_at_point(display, anchor_x, anchor_y) : nullptr;
-    if (monitor) {
-        GdkRectangle geometry{};
-        gdk_monitor_get_geometry(monitor, &geometry);
-        x = std::clamp(x, geometry.x, std::max(geometry.x, geometry.x + geometry.width - width));
-        y = std::clamp(y, geometry.y, std::max(geometry.y, geometry.y + geometry.height - height));
-    }
-
+    clamp_to_monitor(x, y, width, height);
     gtk_window_move(GTK_WINDOW(window_), x, y);
+}
+
+void PopupWindow::clamp_to_monitor(int& x, int& y, int width, int height) const {
+    GdkDisplay* display = gdk_display_get_default();
+    if (!display) {
+        return;
+    }
+    GdkMonitor* monitor =
+        gdk_display_get_monitor_at_point(display, x + width / 2, y + height / 2);
+    if (!monitor) {
+        return;
+    }
+    GdkRectangle geometry{};
+    gdk_monitor_get_geometry(monitor, &geometry);
+    x = std::clamp(x, geometry.x, std::max(geometry.x, geometry.x + geometry.width - width));
+    y = std::clamp(y, geometry.y, std::max(geometry.y, geometry.y + geometry.height - height));
 }
 
 void PopupWindow::release_grab() {
@@ -211,7 +232,60 @@ gboolean PopupWindow::on_button_press(GtkWidget* widget, GdkEventButton* event, 
         self->close();
         return TRUE;
     }
+
+    if (self->movable_ && event->button == 1) {
+        self->dragging_ = true;
+        self->drag_start_root_x_ = static_cast<int>(event->x_root);
+        self->drag_start_root_y_ = static_cast<int>(event->y_root);
+        int win_x = 0;
+        int win_y = 0;
+        gtk_window_get_position(GTK_WINDOW(self->window_), &win_x, &win_y);
+        self->drag_start_win_x_ = win_x;
+        self->drag_start_win_y_ = win_y;
+        return TRUE;
+    }
     return FALSE;
+}
+
+gboolean PopupWindow::on_drag_motion(GtkWidget* widget, GdkEventMotion* event, gpointer data) {
+    (void)widget;
+    auto* self = static_cast<PopupWindow*>(data);
+    if (!self->dragging_ || !self->window_ || !event) {
+        return FALSE;
+    }
+
+    int width = 0;
+    int height = 0;
+    gtk_window_get_size(GTK_WINDOW(self->window_), &width, &height);
+
+    int x = self->drag_start_win_x_ + static_cast<int>(event->x_root) - self->drag_start_root_x_;
+    int y = self->drag_start_win_y_ + static_cast<int>(event->y_root) - self->drag_start_root_y_;
+    self->clamp_to_monitor(x, y, width, height);
+    gtk_window_move(GTK_WINDOW(self->window_), x, y);
+    return TRUE;
+}
+
+gboolean PopupWindow::on_drag_release(GtkWidget* widget, GdkEventButton* event, gpointer data) {
+    (void)widget;
+    auto* self = static_cast<PopupWindow*>(data);
+    if (!self->dragging_ || !self->window_ || !event) {
+        return FALSE;
+    }
+    self->dragging_ = false;
+
+    int width = 0;
+    int height = 0;
+    gtk_window_get_size(GTK_WINDOW(self->window_), &width, &height);
+
+    int x = self->drag_start_win_x_ + static_cast<int>(event->x_root) - self->drag_start_root_x_;
+    int y = self->drag_start_win_y_ + static_cast<int>(event->y_root) - self->drag_start_root_y_;
+    self->clamp_to_monitor(x, y, width, height);
+    gtk_window_move(GTK_WINDOW(self->window_), x, y);
+
+    self->custom_x_ = x;
+    self->custom_y_ = y;
+    self->has_custom_position_ = true;
+    return TRUE;
 }
 
 gboolean PopupWindow::on_key_press(GtkWidget* widget, GdkEventKey* event, gpointer data) {
