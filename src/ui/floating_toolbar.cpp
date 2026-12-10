@@ -97,16 +97,6 @@ window.mint-popup {
     font-size: 15px;
     font-weight: bold;
 }
-.timer-config .drag-grip {
-    color: #8e959e;
-    font-size: 17px;
-    font-weight: normal;
-}
-.timer-config .drag-hint {
-    color: #8e959e;
-    font-size: 13px;
-    font-weight: normal;
-}
 .timer-config spinbutton {
     min-height: 36px;
     font-size: 17px;

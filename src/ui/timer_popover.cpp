@@ -16,19 +16,6 @@ void TimerPopover::init(GtkWidget* relative_to, ApplyCallback on_apply, std::fun
     gtk_container_set_border_width(GTK_CONTAINER(vbox), 16);
     gtk_style_context_add_class(gtk_widget_get_style_context(vbox), "timer-config");
 
-    // Asa visible para arrastrar el panel sin depender de la barra principal.
-    GtkWidget* drag_handle = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    GtkWidget* drag_grip = gtk_label_new("⠿");
-    gtk_style_context_add_class(gtk_widget_get_style_context(drag_grip), "drag-grip");
-    gtk_widget_set_halign(drag_grip, GTK_ALIGN_START);
-    GtkWidget* drag_hint = gtk_label_new("Arrastra para mover");
-    gtk_style_context_add_class(gtk_widget_get_style_context(drag_hint), "drag-hint");
-    gtk_widget_set_halign(drag_hint, GTK_ALIGN_START);
-    gtk_box_pack_start(GTK_BOX(drag_handle), drag_grip, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(drag_handle), drag_hint, FALSE, FALSE, 0);
-    gtk_widget_set_tooltip_text(drag_handle, "Arrastra para mover este panel");
-    gtk_box_pack_start(GTK_BOX(vbox), drag_handle, FALSE, FALSE, 0);
-
     GtkWidget* mode_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     mode_stopwatch_btn_ = gtk_radio_button_new_with_label(nullptr, "Cronómetro");
     mode_countdown_btn_ = gtk_radio_button_new_with_label_from_widget(
@@ -71,7 +58,6 @@ void TimerPopover::init(GtkWidget* relative_to, ApplyCallback on_apply, std::fun
     }), this);
     gtk_box_pack_start(GTK_BOX(vbox), apply_btn, FALSE, FALSE, 0);
 
-    popup_.set_movable(true);
     popup_.init(vbox);
 }
 
