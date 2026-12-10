@@ -7,6 +7,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(BUILD_TESTING "Build unit tests" ON)
 
+include(GNUInstallDirs)
+
+if(WIN32)
+    enable_language(RC)
+endif()
+
 find_package(nlohmann_json REQUIRED)
 
 # 1. Núcleo lógico multiplataforma
@@ -50,7 +56,13 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
     )
 
     if(WIN32)
+        configure_file(
+            packaging/windows/mint-ink-toolbar.rc.in
+            ${CMAKE_CURRENT_BINARY_DIR}/mint-ink-toolbar.rc
+            @ONLY
+        )
         target_sources(mint-ink-toolbar PRIVATE
+            ${CMAKE_CURRENT_BINARY_DIR}/mint-ink-toolbar.rc
             src/platform/win32/win32_session.cpp
             src/platform/win32/win32_input.cpp
             src/platform/win32/win32_monitor.cpp
@@ -100,6 +112,25 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
     target_compile_definitions(mint-ink-toolbar PRIVATE
         MINT_INK_VERSION="${PROJECT_VERSION}"
     )
+
+    # 2.1 Instalación (usada por CPack/DEB y por `cmake --install`)
+    install(TARGETS mint-ink-toolbar
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    )
+    install(FILES packaging/mint-ink-toolbar.desktop
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
+    )
+    install(FILES assets/icon.svg
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
+        RENAME mint-ink-toolbar.svg
+    )
+    install(FILES assets/icon-256.png
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps
+        RENAME mint-ink-toolbar.png
+    )
+    install(FILES README.md
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/mint-ink-toolbar
+    )
 endif()
 
 # 3. Tests unitarios (multiplataforma)
@@ -120,4 +151,31 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_core.cp
     endif()
     include(GoogleTest)
     gtest_discover_tests(mint_ink_core_tests)
+endif()
+
+# 4. Empaquetado Linux (.deb) mediante CPack
+if(TARGET mint-ink-toolbar AND NOT WIN32)
+    set(CPACK_PACKAGE_NAME "mint-ink-toolbar")
+    set(CPACK_PACKAGE_VENDOR "Gabriel Gonzalez")
+    set(CPACK_PACKAGE_CONTACT "Gabriel Gonzalez <gabriel-gonz@users.noreply.github.com>")
+    set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+        "Barra flotante de anotación y cronómetro para presentaciones (X11)")
+    set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/gabriel-gonz/inking_tool_linux")
+    set(CPACK_RESOURCE_FILE_README "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
+    set(CPACK_PACKAGE_EXECUTABLES "mint-ink-toolbar;Mint Ink Toolbar")
+    set(CPACK_STRIP_FILES ON)
+
+    set(CPACK_GENERATOR "DEB")
+    set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+    set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+    set(CPACK_DEBIAN_PACKAGE_SECTION "graphics")
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "xclip")
+    set(CPACK_DEBIAN_PACKAGE_DESCRIPTION
+        "Superposición de anotación a pantalla completa, pizarra y cronómetro de presentación para Linux Mint/Ubuntu sobre X11.")
+    set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
+        "${CMAKE_CURRENT_SOURCE_DIR}/packaging/debian/postinst;${CMAKE_CURRENT_SOURCE_DIR}/packaging/debian/postrm")
+
+    include(CPack)
 endif()

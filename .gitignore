@@ -13,3 +13,5 @@ build-*/
 *.bak
 .cache/
 compile_commands.json
+__pycache__/
+*.pyc

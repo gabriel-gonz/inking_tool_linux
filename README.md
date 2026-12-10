@@ -87,6 +87,48 @@ Prueba de integración headless (solo Linux, requiere Xvfb):
 ./tests/integration/test_headless_x11.sh ./build/mint-ink-toolbar
 ```
 
+## Instalación
+
+### Linux (paquete `.deb`)
+
+Genera el paquete (queda en `build/packages/`):
+
+```bash
+packaging/linux/build-deb.sh
+```
+
+Instálalo con doble clic o desde la terminal:
+
+```bash
+sudo apt install ./build/packages/mint-ink-toolbar_1.2.0_amd64.deb
+```
+
+El paquete instala el binario en `/usr/bin`, el lanzador en `/usr/share/applications` y los iconos en `/usr/share/icons/hicolor`, y resuelve automáticamente las dependencias de GTK3, Cairo, X11 y libnotify.
+
+> El `.deb` se genera para la base de la distribución donde compilas: en Linux Mint 22 / Ubuntu 24.04 requiere `glibc >= 2.38`. Si necesitas Mint 21 / Ubuntu 22.04, compílalo en un contenedor de esa versión. La aplicación sigue necesitando una sesión **X11/Xorg**, no Wayland.
+
+Alternativa manual sin paquete:
+
+```bash
+cmake --install build --prefix "$HOME/.local"
+```
+
+### Windows (instalador NSIS)
+
+Desde la terminal **MSYS2 UCRT64**, después de compilar:
+
+```bash
+pacman -S --needed mingw-w64-ucrt-x86_64-nsis zip
+packaging/windows/build-installer.sh
+```
+
+Se generan en `build-win/packages/`:
+
+- `MintInkToolbar-1.2.0-setup.exe`: instalador con accesos en el menú Inicio y el escritorio, y desinstalador.
+- `MintInkToolbar-1.2.0-portable.zip`: versión portable; ejecuta `mint-ink-toolbar.exe` desde la carpeta descomprimida.
+
+El script copia con `ldd` todas las DLL de MSYS2 y el runtime de GTK (esquemas de GSettings, iconos, temas y cargadores de gdk-pixbuf), así que el equipo de destino **no necesita MSYS2**. Pruébalo en una máquina virtual limpia antes de distribuir; el instalador no está firmado y SmartScreen mostrará un aviso.
+
 ## Capturas de pantalla
 
 El botón 📷 (o el método `ExportSnapshot`) guarda un PNG con las anotaciones en la carpeta de imágenes del sistema y, además, lo copia al portapapeles:
@@ -107,11 +149,12 @@ La opción `ui.export_directory` de `config.json` permite fijar otra carpeta; si
 
 ## Lanzador `.desktop` (solo Linux)
 
-Para instalar el acceso directo en el menú de aplicaciones:
+El paquete `.deb` instala el lanzador automáticamente en `/usr/share/applications`. Para una instalación manual, copia el lanzador y el icono a tu perfil:
 
 ```bash
 chmod +x packaging/mint-ink-toolbar.desktop
 cp packaging/mint-ink-toolbar.desktop ~/.local/share/applications/
+cp assets/icon-256.png ~/.local/share/icons/hicolor/256x256/apps/mint-ink-toolbar.png
 ```
 
 El lanzador usa `Exec=mint-ink-toolbar`, por lo que el binario debe estar en el `PATH` (por ejemplo, copiado a `~/.local/bin` o `/usr/local/bin`). Si prefieres ejecutarlo desde otra ruta, ajusta la línea `Exec=` del archivo `.desktop` a la ruta absoluta del binario.
@@ -119,13 +162,17 @@ El lanzador usa `Exec=mint-ink-toolbar`, por lo que el binario debe estar en el 
 ## Estructura del proyecto
 
 ```
+assets/          Iconos de la aplicación (SVG, PNG e ICO)
 src/core/        Lógica multiplataforma (estado, configuración, temporizador, borrador)
 src/graphics/    Renderizado con Cairo (X11 y DIB de Win32)
 src/platform/    Backends de plataforma: x11/ y win32/
 src/ipc/         Control por D-Bus (Linux) y Win32 IPC (Windows)
 src/ui/          Barra flotante, ventanas emergentes y visualización del temporizador
 tests/           Pruebas unitarias y de integración
-packaging/       Lanzador .desktop
+packaging/       Empaquetado: .desktop y DEB (debian/, linux/) e instalador NSIS (windows/)
+packaging/icon/  Generador reproducible de los iconos raster
 ```
 
 Los directorios de compilación (`build/`, `build-linux/`, `build-win/`) y los respaldos `*.bak` están excluidos por `.gitignore`.
+
+Los iconos de `assets/` se regeneran con `python3 packaging/icon/generate-icons.py` (requiere Pillow; el SVG es la fuente del diseño).

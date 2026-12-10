@@ -1,0 +1,41 @@
+#include <windows.h>
+
+#define MINT_INK_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define MINT_INK_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define MINT_INK_VERSION_PATCH @PROJECT_VERSION_PATCH@
+#define MINT_INK_VERSION_BUILD 0
+
+IDI_ICON1 ICON "@CMAKE_CURRENT_SOURCE_DIR@/assets/mint-ink-toolbar.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION MINT_INK_VERSION_MAJOR,MINT_INK_VERSION_MINOR,MINT_INK_VERSION_PATCH,MINT_INK_VERSION_BUILD
+ PRODUCTVERSION MINT_INK_VERSION_MAJOR,MINT_INK_VERSION_MINOR,MINT_INK_VERSION_PATCH,MINT_INK_VERSION_BUILD
+ FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+ FILEFLAGS VS_FF_DEBUG
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Gabriel Gonzalez"
+            VALUE "FileDescription", "Mint Ink Toolbar"
+            VALUE "FileVersion", "@PROJECT_VERSION@"
+            VALUE "InternalName", "mint-ink-toolbar"
+            VALUE "LegalCopyright", "MIT License"
+            VALUE "OriginalFilename", "mint-ink-toolbar.exe"
+            VALUE "ProductName", "Mint Ink Toolbar"
+            VALUE "ProductVersion", "@PROJECT_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

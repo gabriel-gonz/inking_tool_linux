@@ -1,9 +1,13 @@
 [Desktop Entry]
 Type=Application
+Version=1.0
 Name=Mint Ink Toolbar
+GenericName=Screen Annotation Toolbar
 Comment=Screen annotation overlay and presentation timer for Linux Mint X11
 Exec=mint-ink-toolbar
-Icon=applications-graphics
+Icon=mint-ink-toolbar
 Terminal=false
-Categories=Office;Presentation;Utility;
+Categories=Office;Presentation;
+Keywords=ink;annotate;presentation;timer;whiteboard;screen;
 StartupNotify=false
+StartupWMClass=mint-ink-toolbar

@@ -187,6 +187,13 @@ std::filesystem::path ConfigManager::default_config_path() {
         return std::filesystem::path(xdg) / "mint-ink-toolbar" / "config.json";
     }
     const char* home = std::getenv("HOME");
+#ifdef _WIN32
+    // Al lanzarse desde el menú Inicio/Explorador, Windows no define HOME.
+    // USERPROFILE evita resolver una ruta relativa dentro de Program Files.
+    if (!home || !*home) {
+        home = std::getenv("USERPROFILE");
+    }
+#endif
     const std::filesystem::path base = (home && *home) ? std::filesystem::path(home) : std::filesystem::path(".");
     return base / ".config" / "mint-ink-toolbar" / "config.json";
 }

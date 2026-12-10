@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Mint Ink Toolbar</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16B48C"/>
+      <stop offset="1" stop-color="#0A5748"/>
+    </linearGradient>
+    <mask id="nib-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <path fill="#ffffff" d="M 358.4 286.7
+               C 353.3 563.2 465.9 737.3 512 890.9
+               C 558.1 737.3 670.7 563.2 665.6 286.7
+               Q 512 189.4 358.4 286.7 Z"/>
+      <circle cx="512" cy="542.7" r="49.2" fill="#000000"/>
+      <rect x="504.8" y="599.3" width="14.3" height="260.3" rx="7.2" fill="#000000"/>
+    </mask>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="225.3" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1024" height="1024" fill="#F6FBF8" mask="url(#nib-mask)"/>
+</svg>
