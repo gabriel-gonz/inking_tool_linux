@@ -103,6 +103,12 @@ private:
     void commit_color_from_chooser();
     void update_color_button_css();
     GtkWidget* make_btn(const char* label, const char* tooltip, GCallback cb, gpointer data);
+    GtkWidget* make_icon_btn(const char* icon_file,
+                             const char* fallback_label,
+                             const char* tooltip,
+                             GCallback cb,
+                             gpointer data,
+                             const char* css_class = "tool-btn");
 };
 
 }  // namespace mint_ink

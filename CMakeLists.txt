@@ -111,6 +111,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
 
     target_compile_definitions(mint-ink-toolbar PRIVATE
         MINT_INK_VERSION="${PROJECT_VERSION}"
+        MINT_INK_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
     )
 
     # 2.1 Instalación (usada por CPack/DEB y por `cmake --install`)
@@ -127,6 +128,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
     install(FILES assets/icon-256.png
         DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps
         RENAME mint-ink-toolbar.png
+    )
+    # Iconos optimizados de los botones de la barra flotante.
+    install(DIRECTORY assets/icons/
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/mint-ink-toolbar/assets/icons
+        FILES_MATCHING PATTERN "*.png"
     )
     install(FILES README.md
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/mint-ink-toolbar

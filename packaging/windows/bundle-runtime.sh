@@ -14,6 +14,7 @@ if [ $# -ne 2 ]; then
     exit 2
 fi
 
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 EXE=$1
 DIST=$2
 
@@ -37,6 +38,16 @@ DIST=$(cd "$DIST" && pwd)
 
 echo "==> Copiando ejecutable a $DIST"
 cp -f "$EXE" "$DIST/"
+
+echo "==> Copiando iconos de la interfaz"
+mkdir -p "$DIST/assets"
+if [ -d "$ROOT/assets/icons" ]; then
+    cp -a "$ROOT/assets/icons" "$DIST/assets/"
+else
+    echo "   error: falta $ROOT/assets/icons." >&2
+    echo "          Ejecuta: python3 packaging/icon/optimize-toolbar-icons.py" >&2
+    exit 1
+fi
 
 declare -A copied=()
 

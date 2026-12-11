@@ -2,6 +2,11 @@
 
 
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 #ifdef _WIN32
 #include <gdk/gdkwin32.h>
@@ -12,6 +17,103 @@
 namespace mint_ink {
 
 namespace {
+
+// Tamaño (en píxeles) al que se escalan los PNG de assets/ para los botones.
+constexpr int kToolbarIconPx = 28;
+
+std::filesystem::path assets_dir() {
+    static const std::filesystem::path dir = [] {
+        std::vector<std::filesystem::path> bases;
+
+        if (const char* env = std::getenv("MINT_INK_ASSET_DIR")) {
+            if (*env != '\0') {
+                std::error_code ec;
+                const std::filesystem::path env_dir(env);
+                if (std::filesystem::is_directory(env_dir, ec)) {
+                    return env_dir;
+                }
+            }
+        }
+
+        std::error_code ec;
+#ifdef _WIN32
+        wchar_t exe_buf[MAX_PATH]{};
+        const DWORD len = GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
+        if (len > 0 && len < MAX_PATH) {
+            bases.emplace_back(std::filesystem::path(exe_buf).parent_path());
+        }
+#else
+        const auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+        if (!ec) {
+            bases.emplace_back(exe.parent_path());
+        }
+#endif
+
+        std::vector<std::filesystem::path> candidates;
+        for (const auto& base : bases) {
+            candidates.push_back(base / "assets");
+            candidates.push_back(base / ".." / "share" / "mint-ink-toolbar" / "assets");
+        }
+
+#ifdef MINT_INK_ASSET_DIR
+        candidates.emplace_back(MINT_INK_ASSET_DIR);
+#endif
+
+        const auto cwd = std::filesystem::current_path(ec);
+        if (!ec) {
+            candidates.push_back(cwd / "assets");
+        }
+
+        for (const auto& candidate : candidates) {
+            std::error_code check_ec;
+            if (std::filesystem::is_directory(candidate, check_ec)) {
+                return candidate;
+            }
+        }
+        return std::filesystem::path{};
+    }();
+    return dir;
+}
+
+std::filesystem::path icons_dir() {
+    static const std::filesystem::path dir = [] {
+        const auto base = assets_dir();
+        std::error_code ec;
+        const auto sub = base / "icons";
+        if (std::filesystem::is_directory(sub, ec)) {
+            return sub;
+        }
+        // Compatibilidad: si MINT_INK_ASSET_DIR apunta directamente a una
+        // carpeta con los PNG, se usa tal cual.
+        return base;
+    }();
+    return dir;
+}
+
+GdkPixbuf* load_icon(const char* file_name, int size) {
+    static std::unordered_map<std::string, GdkPixbuf*> cache;
+    const std::string key = std::string(file_name) + "@" + std::to_string(size);
+    if (const auto it = cache.find(key); it != cache.end()) {
+        return it->second;
+    }
+
+    const std::filesystem::path path = icons_dir() / file_name;
+    GError* error = nullptr;
+    GdkPixbuf* pixbuf = gdk_pixbuf_new_from_file_at_scale(
+        path.string().c_str(), size, size, TRUE, &error);
+    if (!pixbuf) {
+        std::fprintf(stderr, "Mint Ink: no se pudo cargar el icono '%s': %s\n",
+                     path.string().c_str(), error ? error->message : "desconocido");
+        if (error) {
+            g_error_free(error);
+        }
+        return nullptr;
+    }
+
+    // La caché conserva la referencia durante toda la vida de la aplicación.
+    cache.emplace(key, pixbuf);
+    return pixbuf;
+}
 
 constexpr const char* kToolbarCss = R"CSS(
 window.mint-toolbar {
@@ -24,10 +126,10 @@ button.tool-btn {
     color: #eff0f1;
     border: 1px solid #454a50;
     border-radius: 5px;
-    padding: 4px 8px;
-    min-width: 24px;
-    min-height: 24px;
-    font-size: 13px;
+    padding: 4px 6px;
+    min-width: 28px;
+    min-height: 28px;
+    font-size: 20px;
 }
 button.tool-btn:hover {
     background: #42484f;
@@ -42,7 +144,9 @@ button.close-btn {
     color: #ffffff;
     border: 1px solid #991b1b;
     border-radius: 5px;
-    padding: 4px 8px;
+    padding: 4px 6px;
+    min-width: 28px;
+    min-height: 28px;
 }
 button.timer-display {
     background: #181a1c;
@@ -212,6 +316,28 @@ GtkWidget* FloatingToolbar::make_btn(const char* label, const char* tooltip, GCa
     return btn;
 }
 
+GtkWidget* FloatingToolbar::make_icon_btn(const char* icon_file,
+                                          const char* fallback_label,
+                                          const char* tooltip,
+                                          GCallback cb,
+                                          gpointer data,
+                                          const char* css_class) {
+    GtkWidget* btn = gtk_button_new();
+    gtk_widget_set_can_focus(btn, FALSE);
+    gtk_widget_set_tooltip_text(btn, tooltip);
+    gtk_style_context_add_class(gtk_widget_get_style_context(btn), css_class);
+
+    if (GdkPixbuf* pixbuf = load_icon(icon_file, kToolbarIconPx)) {
+        gtk_button_set_image(GTK_BUTTON(btn), gtk_image_new_from_pixbuf(pixbuf));
+        gtk_button_set_always_show_image(GTK_BUTTON(btn), TRUE);
+    } else if (fallback_label && *fallback_label) {
+        gtk_button_set_label(GTK_BUTTON(btn), fallback_label);
+    }
+
+    g_signal_connect(btn, "clicked", cb, data);
+    return btn;
+}
+
 void FloatingToolbar::rebuild_ui() {
     timer_popover_.reset();
     color_popup_.destroy();
@@ -284,28 +410,28 @@ void FloatingToolbar::rebuild_ui() {
     gtk_box_pack_start(GTK_BOX(container_), grip_box, FALSE, FALSE, 0);
 
     if (!collapsed_) {
-        btn_passthrough_ = make_btn("↖", "Puntero normal (Pass-Through)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        btn_passthrough_ = make_icon_btn("normal-pointer.png", "↖", "Puntero normal (Pass-Through)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_tool_selected) self->callbacks_.on_tool_selected(ToolType::PASSTHROUGH);
         }), this);
-        btn_laser_ = make_btn("◉", "Puntero Láser (Ctrl+L)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        btn_laser_ = make_icon_btn("laser.png", "◉", "Puntero Láser (Ctrl+L)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_tool_selected) self->callbacks_.on_tool_selected(ToolType::LASER);
         }), this);
-        btn_pen_ = make_btn("✎", "Pluma (Ctrl+P)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        btn_pen_ = make_icon_btn("icon-pencil.png", "✎", "Pluma (Ctrl+P)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_tool_selected) self->callbacks_.on_tool_selected(ToolType::PEN);
         }), this);
-        btn_highlighter_ = make_btn("🖍", "Marcador fluorescente (Ctrl+I)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        btn_highlighter_ = make_icon_btn("highlighter.png", "🖍", "Marcador fluorescente (Ctrl+I)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_tool_selected) self->callbacks_.on_tool_selected(ToolType::HIGHLIGHTER);
         }), this);
-        btn_eraser_ = make_btn("⌫", "Borrador por trazo (Ctrl+E)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        btn_eraser_ = make_icon_btn("eraser.png", "⌫", "Borrador por trazo (Ctrl+E)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_tool_selected) self->callbacks_.on_tool_selected(ToolType::ERASER_STROKE);
         }), this);
 
-        btn_color_ = make_btn("🎨", "Color de tinta", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        btn_color_ = make_icon_btn("palette.png", "🎨", "Color de tinta", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (!self->color_chooser_) return;
             GdkRGBA rgba{};
@@ -317,15 +443,15 @@ void FloatingToolbar::rebuild_ui() {
         }), this);
         build_color_popover();
 
-        GtkWidget* btn_undo = make_btn("↶", "Deshacer (Ctrl+Z)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        GtkWidget* btn_undo = make_icon_btn("icon-undo.png", "↶", "Deshacer (Ctrl+Z)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_undo) self->callbacks_.on_undo();
         }), this);
-        GtkWidget* btn_redo = make_btn("↷", "Rehacer (Ctrl+Y)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        GtkWidget* btn_redo = make_icon_btn("icon-redo.png", "↷", "Rehacer (Ctrl+Y)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_redo) self->callbacks_.on_redo();
         }), this);
-        GtkWidget* btn_clear = make_btn("🗑", "Limpiar lienzo (E)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        GtkWidget* btn_clear = make_icon_btn("icon-clean-canvas.png", "🗑", "Limpiar lienzo (E)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_clear) self->callbacks_.on_clear();
         }), this);
@@ -343,15 +469,15 @@ void FloatingToolbar::rebuild_ui() {
             if (self->callbacks_.on_backdrop_toggled) self->callbacks_.on_backdrop_toggled(next);
         }), this);
 
-        GtkWidget* btn_prev = make_btn("◀", "Diapositiva anterior (PgUp)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        GtkWidget* btn_prev = make_icon_btn("icon-back-slide.png", "◀", "Diapositiva anterior (PgUp)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_prev_slide) self->callbacks_.on_prev_slide();
         }), this);
-        GtkWidget* btn_next = make_btn("▶", "Diapositiva siguiente (PgDn)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        GtkWidget* btn_next = make_icon_btn("icon-next-slide.png", "▶", "Diapositiva siguiente (PgDn)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_next_slide) self->callbacks_.on_next_slide();
         }), this);
-        GtkWidget* btn_snap = make_btn("📷", "Guardar captura en Imágenes y copiar al portapapeles", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        GtkWidget* btn_snap = make_icon_btn("icon-capture.png", "📷", "Guardar captura en Imágenes y copiar al portapapeles", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_snapshot) self->callbacks_.on_snapshot();
         }), this);
@@ -386,11 +512,11 @@ void FloatingToolbar::rebuild_ui() {
             }
         });
 
-        btn_timer_play_ = make_btn("▶", "Iniciar/Pausar cronómetro (Ctrl+Alt+T)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        btn_timer_play_ = make_icon_btn("icon-play-timer.png", "▶", "Iniciar/Pausar cronómetro (Ctrl+Alt+T)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_timer_toggle_start_pause) self->callbacks_.on_timer_toggle_start_pause();
         }), this);
-        GtkWidget* btn_timer_reset = make_btn("↺", "Reiniciar cronómetro (Ctrl+Alt+R)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        GtkWidget* btn_timer_reset = make_icon_btn("icon-reset-timer.png", "↺", "Reiniciar cronómetro (Ctrl+Alt+R)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_timer_reset) self->callbacks_.on_timer_reset();
         }), this);
@@ -399,7 +525,7 @@ void FloatingToolbar::rebuild_ui() {
         gtk_box_pack_start(GTK_BOX(timer_box_), btn_timer_play_, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(timer_box_), btn_timer_reset, FALSE, FALSE, 0);
 
-        btn_timer_eye_ = make_btn("⏱", "Mostrar/Ocultar cronómetro", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        btn_timer_eye_ = make_icon_btn("icon-timer.png", "⏱", "Mostrar/Ocultar cronómetro", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             self->timer_visible_ = !self->timer_visible_;
             gtk_widget_set_visible(self->timer_box_, self->timer_visible_ ? TRUE : FALSE);
@@ -409,7 +535,7 @@ void FloatingToolbar::rebuild_ui() {
             }
         }), this);
 
-        GtkWidget* btn_rotate = make_btn("↻", "Rotar barra (H/V)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        GtkWidget* btn_rotate = make_icon_btn("icon-rotate.png", "↻", "Rotar barra (H/V)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             self->orientation_ = (self->orientation_ == Orientation::HORIZONTAL)
                                      ? Orientation::VERTICAL
@@ -420,14 +546,10 @@ void FloatingToolbar::rebuild_ui() {
             }
         }), this);
 
-        GtkWidget* btn_close = gtk_button_new_with_label("✕");
-        gtk_widget_set_can_focus(btn_close, FALSE);
-        gtk_widget_set_tooltip_text(btn_close, "Cerrar Mint Ink Toolbar");
-        gtk_style_context_add_class(gtk_widget_get_style_context(btn_close), "close-btn");
-        g_signal_connect(btn_close, "clicked", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        GtkWidget* btn_close = make_icon_btn("icon-close.png", "✕", "Cerrar Mint Ink Toolbar", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_quit) self->callbacks_.on_quit();
-        }), this);
+        }), this, "close-btn");
 
         GtkWidget* items[] = {
             btn_passthrough_, btn_laser_, btn_pen_, btn_highlighter_, btn_eraser_,
@@ -569,7 +691,20 @@ void FloatingToolbar::sync_timer_display(const std::string& text,
 
     gtk_button_set_label(GTK_BUTTON(btn_timer_display_), text.c_str());
     if (btn_timer_play_) {
-        gtk_button_set_label(GTK_BUTTON(btn_timer_play_), is_running ? "⏸" : "▶");
+        // icon-play-timer.png sólo representa "iniciar"; al estar en marcha se
+        // muestra el glifo de pausa.
+        if (is_running) {
+            gtk_button_set_image(GTK_BUTTON(btn_timer_play_), nullptr);
+            gtk_button_set_label(GTK_BUTTON(btn_timer_play_), "⏸");
+        } else {
+            gtk_button_set_label(GTK_BUTTON(btn_timer_play_), "");
+            if (GdkPixbuf* pixbuf = load_icon("icon-play-timer.png", kToolbarIconPx)) {
+                gtk_button_set_image(GTK_BUTTON(btn_timer_play_),
+                                     gtk_image_new_from_pixbuf(pixbuf));
+            } else {
+                gtk_button_set_label(GTK_BUTTON(btn_timer_play_), "▶");
+            }
+        }
     }
     if (timer_box_) {
         gtk_widget_set_visible(timer_box_, is_visible ? TRUE : FALSE);

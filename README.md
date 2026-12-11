@@ -163,6 +163,7 @@ El lanzador usa `Exec=mint-ink-toolbar`, por lo que el binario debe estar en el 
 
 ```
 assets/          Iconos de la aplicación (SVG, PNG e ICO)
+assets/icons/    Iconos optimizados (96x96) usados por la barra flotante
 src/core/        Lógica multiplataforma (estado, configuración, temporizador, borrador)
 src/graphics/    Renderizado con Cairo (X11 y DIB de Win32)
 src/platform/    Backends de plataforma: x11/ y win32/
@@ -176,3 +177,11 @@ packaging/icon/  Generador reproducible de los iconos raster
 Los directorios de compilación (`build/`, `build-linux/`, `build-win/`) y los respaldos `*.bak` están excluidos por `.gitignore`.
 
 Los iconos de `assets/` se regeneran con `python3 packaging/icon/generate-icons.py` (requiere Pillow; el SVG es la fuente del diseño).
+
+Los iconos de los botones de la barra viven en `assets/icons/` (96x96, contenido recortado y encajado al 92 % del lienzo, ~154 KB en total). Si reemplazas alguna ilustración grande de `assets/`, regenera las versiones ligeras con:
+
+```bash
+python3 packaging/icon/optimize-toolbar-icons.py
+```
+
+La aplicación carga siempre `assets/icons/`; las ilustraciones originales de 1024x1024 no se incluyen en el `.deb` ni en el ZIP de Windows.
