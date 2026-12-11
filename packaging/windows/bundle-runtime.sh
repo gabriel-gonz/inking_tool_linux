@@ -114,11 +114,20 @@ if [ -n "$LOADERS" ]; then
         REL_LOADERS=${LOADERS#"$DIST/"}
         ( cd "$DIST" && "$MINGW_PREFIX/bin/gdk-pixbuf-query-loaders.exe" "$REL_LOADERS"/*.dll \
             > "$REL_LOADERS/loaders.cache" )
-        # Por si la herramienta hubiera escrito rutas absolutas, se convierten en relativas.
+        # gdk-pixbuf-query-loaders puede escribir rutas absolutas de la máquina
+        # de compilación. Se normalizan a rutas relativas para que el paquete
+        # sea reubicable. (Con awk, la "\" final era una regex inválida.)
         ABS_WIN=$(cygpath -m "$DIST")
-        awk -v abs="$ABS_WIN" '{ gsub(abs "/", ""); gsub(abs "\\", ""); print }' \
-            "$LOADERS/loaders.cache" > "$LOADERS/loaders.cache.tmp"
+        while IFS= read -r line; do
+            line=${line//\\//}
+            line=${line//"$ABS_WIN/"/}
+            printf '%s\n' "$line"
+        done < "$LOADERS/loaders.cache" > "$LOADERS/loaders.cache.tmp"
         mv -f "$LOADERS/loaders.cache.tmp" "$LOADERS/loaders.cache"
+
+        if grep -qiF "$ABS_WIN" "$LOADERS/loaders.cache"; then
+            echo "   aviso: loaders.cache aún contiene rutas absolutas de build ($ABS_WIN)." >&2
+        fi
     else
         echo "   aviso: falta gdk-pixbuf-query-loaders.exe; los iconos SVG podrían no verse."
     fi
