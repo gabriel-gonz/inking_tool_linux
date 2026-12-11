@@ -163,7 +163,10 @@ El lanzador usa `Exec=mint-ink-toolbar`, por lo que el binario debe estar en el 
 
 ```
 assets/          Iconos de la aplicación (SVG, PNG e ICO)
-assets/icons/    Iconos optimizados (96x96) usados por la barra flotante
+assets/v1/       Ilustraciones fuente de la variante 1 de los iconos
+assets/v2/       Ilustraciones fuente de la variante 2 de los iconos
+assets/v3/       Ilustraciones fuente de la variante 3 de los iconos
+assets/icons/    Iconos optimizados (64x64) usados por la barra flotante
 src/core/        Lógica multiplataforma (estado, configuración, temporizador, borrador)
 src/graphics/    Renderizado con Cairo (X11 y DIB de Win32)
 src/platform/    Backends de plataforma: x11/ y win32/
@@ -178,10 +181,13 @@ Los directorios de compilación (`build/`, `build-linux/`, `build-win/`) y los r
 
 Los iconos de `assets/` se regeneran con `python3 packaging/icon/generate-icons.py` (requiere Pillow; el SVG es la fuente del diseño).
 
-Los iconos de los botones de la barra viven en `assets/icons/` (96x96, contenido recortado y encajado al 92 % del lienzo, ~154 KB en total). Si reemplazas alguna ilustración grande de `assets/`, regenera las versiones ligeras con:
+Los iconos de los botones de la barra viven en `assets/icons/` (64x64, contenido recortado y encajado al 92 % del lienzo, ~87 KB en total). La variante activa es la **mixta**: v2 para los nueve iconos de herramientas (tienen la base completa) y v3 para flechas, cronómetro, rotar y cerrar. Si reemplazas alguna ilustración de origen, regenera las versiones ligeras con:
 
 ```bash
-python3 packaging/icon/optimize-toolbar-icons.py
+python3 packaging/icon/optimize-toolbar-icons.py            # mixta v2 + v3 (por defecto)
+python3 packaging/icon/optimize-toolbar-icons.py --variant 3  # variante 3
+python3 packaging/icon/optimize-toolbar-icons.py --variant 2  # variante 2
+python3 packaging/icon/optimize-toolbar-icons.py --variant 1  # variante 1
 ```
 
-La aplicación carga siempre `assets/icons/`; las ilustraciones originales de 1024x1024 no se incluyen en el `.deb` ni en el ZIP de Windows.
+La aplicación carga siempre `assets/icons/`; las ilustraciones originales no se incluyen en el `.deb` ni en el ZIP de Windows.
