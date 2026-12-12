@@ -346,6 +346,51 @@ void FloatingToolbar::init(const AppConfig& cfg, ToolbarCallbacks callbacks) {
         }
 #endif
     }
+    clamp_to_monitor(cfg.ui.toolbar_x, cfg.ui.toolbar_y);
+}
+
+void FloatingToolbar::clamp_to_monitor(int target_x, int target_y) {
+    if (!window_) return;
+    GtkRequisition nat{};
+    gtk_widget_get_preferred_size(window_, nullptr, &nat);
+    int w = nat.width;
+    int h = nat.height;
+    if (w <= 1 || h <= 1) {
+        gtk_window_get_size(GTK_WINDOW(window_), &w, &h);
+    }
+
+    GdkDisplay* display = gtk_widget_get_display(window_);
+    GdkMonitor* monitor = display
+        ? gdk_display_get_monitor_at_point(display, target_x + w / 2, target_y + h / 2)
+        : nullptr;
+    if (!monitor && display && gdk_display_get_n_monitors(display) > 0) {
+        monitor = gdk_display_get_primary_monitor(display);
+        if (!monitor) {
+            monitor = gdk_display_get_monitor(display, 0);
+        }
+    }
+
+    if (monitor) {
+        GdkRectangle geom{};
+        gdk_monitor_get_geometry(monitor, &geom);
+        const int max_x = geom.x + std::max(0, geom.width - w);
+        const int max_y = geom.y + std::max(0, geom.height - h);
+        target_x = std::clamp(target_x, geom.x, max_x);
+        target_y = std::clamp(target_y, geom.y, max_y);
+    } else {
+        target_x = std::max(0, target_x);
+        target_y = std::max(0, target_y);
+    }
+
+    gtk_window_move(GTK_WINDOW(window_), target_x, target_y);
+}
+
+void FloatingToolbar::clamp_current_position() {
+    if (!window_) return;
+    int x = 0;
+    int y = 0;
+    gtk_window_get_position(GTK_WINDOW(window_), &x, &y);
+    clamp_to_monitor(x, y);
 }
 
 GtkWidget* FloatingToolbar::make_btn(const char* label, const char* tooltip, GCallback cb, gpointer data) {
@@ -425,7 +470,7 @@ void FloatingToolbar::rebuild_ui() {
         if (self->dragging_) {
             const int nx = self->win_start_x_ + static_cast<int>(ev->x_root - self->drag_start_root_x_);
             const int ny = self->win_start_y_ + static_cast<int>(ev->y_root - self->drag_start_root_y_);
-            gtk_window_move(GTK_WINDOW(self->window_), std::max(0, nx), std::max(0, ny));
+            self->clamp_to_monitor(nx, ny);
         }
         return TRUE;
     }), this);
@@ -583,6 +628,7 @@ void FloatingToolbar::rebuild_ui() {
             self->timer_visible_ = !self->timer_visible_;
             gtk_widget_set_visible(self->timer_box_, self->timer_visible_ ? TRUE : FALSE);
             gtk_window_resize(GTK_WINDOW(self->window_), 1, 1);
+            self->clamp_current_position();
             if (self->callbacks_.on_timer_visibility_changed) {
                 self->callbacks_.on_timer_visibility_changed(self->timer_visible_);
             }
@@ -621,6 +667,7 @@ void FloatingToolbar::rebuild_ui() {
         gtk_widget_set_visible(timer_box_, timer_visible_ ? TRUE : FALSE);
     }
     gtk_window_resize(GTK_WINDOW(window_), 1, 1);
+    clamp_current_position();
     sync_tool_state(current_tool_, current_backdrop_, current_color_);
 }
 

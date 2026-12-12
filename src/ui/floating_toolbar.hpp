@@ -103,6 +103,8 @@ private:
 
     void apply_css();
     void rebuild_ui();
+    void clamp_to_monitor(int target_x, int target_y);
+    void clamp_current_position();
     void build_color_popover();
     void open_new_page_menu(GtkWidget* anchor, GdkEventButton* event);
     void commit_color_from_chooser();
