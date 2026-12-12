@@ -1,4 +1,5 @@
 #include "platform/win32/win32_input.hpp"
+#include "core/timer_engine.hpp"
 
 #include <algorithm>
 #include <windowsx.h>
@@ -59,7 +60,7 @@ bool Win32InputHandler::handle_message(
             ev.x = static_cast<double>(pt.x);
             ev.y = static_cast<double>(pt.y);
             ev.pressure = (msg == WM_POINTERUP) ? 0.0 : query_pen_pressure(pointer_id);
-            ev.timestamp_ms = static_cast<int64_t>(GetMessageTime());
+            ev.timestamp_ms = TimerEngine::monotonic_now_ms();
             // ev.button = IS_POINTER_SECOND_WPARAM(wparam) ? 3 : 1;
             ev.button = ((wparam & POINTER_MESSAGE_FLAG_SECONDBUTTON) != 0) ? 3 : 1;
 
@@ -87,7 +88,7 @@ bool Win32InputHandler::handle_message(
             pointer_active_ = false;
             PointerInputEvent ev;
             ev.type = PointerEventType::DEVICE_RESET;
-            ev.timestamp_ms = static_cast<int64_t>(GetMessageTime());
+            ev.timestamp_ms = TimerEngine::monotonic_now_ms();
             callback_(ev);
             result_out = 0;
             return true;
@@ -102,7 +103,7 @@ bool Win32InputHandler::handle_message(
             pointer_active_ = false;
             PointerInputEvent ev;
             ev.type = PointerEventType::DEVICE_RESET;
-            ev.timestamp_ms = static_cast<int64_t>(GetMessageTime());
+            ev.timestamp_ms = TimerEngine::monotonic_now_ms();
             callback_(ev);
             return false;
         }
@@ -117,7 +118,7 @@ bool Win32InputHandler::handle_message(
             ev.x = static_cast<double>(GET_X_LPARAM(lparam));
             ev.y = static_cast<double>(GET_Y_LPARAM(lparam));
             ev.pressure = 1.0;
-            ev.timestamp_ms = static_cast<int64_t>(GetMessageTime());
+            ev.timestamp_ms = TimerEngine::monotonic_now_ms();
             ev.button = (msg == WM_RBUTTONDOWN) ? 3 : 1;
             callback_(ev);
             result_out = 0;
@@ -131,7 +132,7 @@ bool Win32InputHandler::handle_message(
             ev.x = static_cast<double>(GET_X_LPARAM(lparam));
             ev.y = static_cast<double>(GET_Y_LPARAM(lparam));
             ev.pressure = 1.0;
-            ev.timestamp_ms = static_cast<int64_t>(GetMessageTime());
+            ev.timestamp_ms = TimerEngine::monotonic_now_ms();
             ev.button = (wparam & MK_RBUTTON) ? 3 : 1;
             callback_(ev);
             result_out = 0;
@@ -147,7 +148,7 @@ bool Win32InputHandler::handle_message(
             ev.x = static_cast<double>(GET_X_LPARAM(lparam));
             ev.y = static_cast<double>(GET_Y_LPARAM(lparam));
             ev.pressure = 0.0;
-            ev.timestamp_ms = static_cast<int64_t>(GetMessageTime());
+            ev.timestamp_ms = TimerEngine::monotonic_now_ms();
             ev.button = (msg == WM_RBUTTONUP) ? 3 : 1;
             callback_(ev);
             result_out = 0;
