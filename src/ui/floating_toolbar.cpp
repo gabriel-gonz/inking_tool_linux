@@ -451,7 +451,7 @@ void FloatingToolbar::rebuild_ui() {
     gtk_box_pack_start(GTK_BOX(container_), grip_box, FALSE, FALSE, 0);
 
     if (!collapsed_) {
-        btn_passthrough_ = make_icon_btn("normal-pointer.png", "↖", "Puntero normal (Pass-Through)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        btn_passthrough_ = make_icon_btn("normal-pointer.png", "↖", "Puntero normal (Ctrl+Alt+L)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_tool_selected) self->callbacks_.on_tool_selected(ToolType::PASSTHROUGH);
         }), this);
