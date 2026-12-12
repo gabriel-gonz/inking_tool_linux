@@ -1,6 +1,7 @@
 #include "ui/floating_toolbar.hpp"
 
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
