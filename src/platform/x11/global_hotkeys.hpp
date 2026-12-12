@@ -39,6 +39,14 @@ public:
 
     static bool send_key_xtest(Display* dpy, KeySym keysym);
 
+    /**
+     * @brief Sends a key combination such as "Control+m" or "Control+Return".
+     *
+     * Modifiers are pressed around the final key so applications receive the
+     * same events as a physical shortcut.
+     */
+    static bool send_combo_xtest(Display* dpy, const std::string& combo);
+
 private:
     struct BoundHotkey {
         HotkeyAction action;

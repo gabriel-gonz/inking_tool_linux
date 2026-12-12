@@ -39,6 +39,14 @@ public:
 
     static bool send_virtual_key(WORD virtual_key);
 
+    /**
+     * @brief Sends a key combination such as "Control+M" or "Control+Return".
+     *
+     * Modifiers are pressed around the final key so applications receive the
+     * same events as a physical shortcut.
+     */
+    static bool send_key_combo(const std::string& combo);
+
 private:
     HWND hwnd_{nullptr};
     int next_id_{100};

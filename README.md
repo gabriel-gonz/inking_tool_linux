@@ -140,6 +140,15 @@ Los nombres de carpeta localizados (`Imágenes`, `Pictures`, etc.) se resuelven 
 
 La opción `ui.export_directory` de `config.json` permite fijar otra carpeta; si queda vacía (valor por defecto), se usa la carpeta de imágenes del sistema. En Linux el portapapeles lo mantiene la aplicación mientras está en ejecución; si la cierras, el contenido puede perderse salvo que haya un gestor de portapapeles.
 
+## Nueva diapositiva y página
+
+El botón `＋` de la barra inserta contenido en la aplicación que tiene el foco:
+
+- **Clic izquierdo**: nueva diapositiva (`Ctrl+M`). Funciona en PowerPoint, LibreOffice Impress y Google Slides.
+- **Clic derecho**: menú con **Nueva diapositiva** (`Ctrl+M`) y **Nueva página** (`Ctrl+Enter`). El salto de página es el equivalente en Word, LibreOffice Writer y Google Docs.
+
+La combinación se inyecta con `XTest` en Linux y `SendInput` en Windows. La aplicación de destino debe estar en modo edición y tener el foco; en una presentación a pantalla completa `Ctrl+M` puede no insertar la diapositiva. En Linux con Wayland nativo `XTest` no puede enviar teclas a aplicaciones Wayland (usa una sesión X11 o aplicaciones XWayland). En Windows, si la aplicación destino se ejecuta como administrador y Mint Ink no, `SendInput` puede ignorarse.
+
 ## Ejecución
 
 ```bash
@@ -181,7 +190,7 @@ Los directorios de compilación (`build/`, `build-linux/`, `build-win/`) y los r
 
 Los iconos de `assets/` se regeneran con `python3 packaging/icon/generate-icons.py` (requiere Pillow; el SVG es la fuente del diseño).
 
-Los iconos de los botones de la barra viven en `assets/icons/` (17 PNG de 64x64 generados sobre una rejilla de 24, ~35 KB en total). El set activo es el **plano sólido**: silueta blanca rellena con acentos de color semánticos, pensado para leerse sobre el fondo normal (`#31363b`), el hover (`#42484f`) y el azul de herramienta activa (`#2563eb`). Para regenerarlos o comparar los tres tratamientos disponibles:
+Los iconos de los botones de la barra viven en `assets/icons/` (18 PNG de 64x64 generados sobre una rejilla de 24, ~36 KB en total). El set activo es el **plano sólido**: silueta blanca rellena con acentos de color semánticos, pensado para leerse sobre el fondo normal (`#31363b`), el hover (`#42484f`) y el azul de herramienta activa (`#2563eb`). Para regenerarlos o comparar los tres tratamientos disponibles:
 
 ```bash
 python3 packaging/icon/generate-toolbar-icons.py                 # set activo (sólido)

@@ -436,6 +436,20 @@ int main(int argc, char** argv) {
         mint_ink::GlobalHotkeys::send_key_xtest(platform_session.display(), XK_Next);
 #endif
     };
+    ui_cbs.on_new_slide = [&]() {
+#ifdef _WIN32
+        mint_ink::GlobalHotkeys::send_key_combo("Control+M");
+#else
+        mint_ink::GlobalHotkeys::send_combo_xtest(platform_session.display(), "Control+m");
+#endif
+    };
+    ui_cbs.on_new_page = [&]() {
+#ifdef _WIN32
+        mint_ink::GlobalHotkeys::send_key_combo("Control+Return");
+#else
+        mint_ink::GlobalHotkeys::send_combo_xtest(platform_session.display(), "Control+Return");
+#endif
+    };
     ui_cbs.on_snapshot = [&]() {
         std::string en, em;
         const std::string saved = do_export_snapshot("", en, em);

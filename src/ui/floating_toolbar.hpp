@@ -32,6 +32,8 @@ struct ToolbarCallbacks {
     std::function<void()> on_clear;
     std::function<void()> on_prev_slide;
     std::function<void()> on_next_slide;
+    std::function<void()> on_new_slide;
+    std::function<void()> on_new_page;
     std::function<void()> on_snapshot;
     std::function<void()> on_timer_toggle_start_pause;
     std::function<void()> on_timer_reset;
@@ -72,6 +74,7 @@ private:
     GtkWidget* btn_color_{nullptr};
     GtkWidget* btn_black_{nullptr};
     GtkWidget* btn_white_{nullptr};
+    GtkWidget* btn_new_page_{nullptr};
     GtkWidget* timer_box_{nullptr};
     GtkWidget* btn_timer_display_{nullptr};
     GtkWidget* btn_timer_play_{nullptr};
@@ -100,6 +103,7 @@ private:
     void apply_css();
     void rebuild_ui();
     void build_color_popover();
+    void open_new_page_menu(GtkWidget* anchor, GdkEventButton* event);
     void commit_color_from_chooser();
     void update_color_button_css();
     GtkWidget* make_btn(const char* label, const char* tooltip, GCallback cb, gpointer data);

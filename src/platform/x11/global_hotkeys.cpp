@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <sstream>
+#include <vector>
 
 namespace mint_ink {
 
@@ -57,6 +58,14 @@ bool parse_combo(Display* dpy, const std::string& combo, KeyCode& out_code, unsi
     }
     out_code = XKeysymToKeycode(dpy, sym);
     return out_code != 0;
+}
+
+bool xtest_available(Display* dpy) {
+    int ev = 0;
+    int err = 0;
+    int maj = 0;
+    int min = 0;
+    return XTestQueryExtension(dpy, &ev, &err, &maj, &min);
 }
 
 }  // namespace
@@ -140,14 +149,7 @@ bool GlobalHotkeys::handle_key_event(const XKeyEvent& key_ev) const {
 }
 
 bool GlobalHotkeys::send_key_xtest(Display* dpy, KeySym keysym) {
-    if (!dpy) {
-        return false;
-    }
-    int ev = 0;
-    int err = 0;
-    int maj = 0;
-    int min = 0;
-    if (!XTestQueryExtension(dpy, &ev, &err, &maj, &min)) {
+    if (!dpy || !xtest_available(dpy)) {
         return false;
     }
     const KeyCode code = XKeysymToKeycode(dpy, keysym);
@@ -156,6 +158,54 @@ bool GlobalHotkeys::send_key_xtest(Display* dpy, KeySym keysym) {
     }
     XTestFakeKeyEvent(dpy, code, True, CurrentTime);
     XTestFakeKeyEvent(dpy, code, False, CurrentTime);
+    XFlush(dpy);
+    return true;
+}
+
+bool GlobalHotkeys::send_combo_xtest(Display* dpy, const std::string& combo) {
+    if (!dpy || !xtest_available(dpy)) {
+        return false;
+    }
+
+    KeyCode key_code = 0;
+    unsigned int mods = 0;
+    if (!parse_combo(dpy, combo, key_code, mods) || key_code == 0) {
+        return false;
+    }
+
+    struct ModifierKey {
+        unsigned int mask;
+        KeySym keysym;
+    };
+    constexpr ModifierKey kModifiers[] = {
+        {ControlMask, XK_Control_L},
+        {ShiftMask, XK_Shift_L},
+        {Mod1Mask, XK_Alt_L},
+        {Mod4Mask, XK_Super_L},
+    };
+
+    // Resolve every keycode before emitting events so a partial shortcut is
+    // never sent if one modifier is missing from the active keymap.
+    std::vector<KeyCode> pressed;
+    for (const auto& mod : kModifiers) {
+        if ((mods & mod.mask) == 0) {
+            continue;
+        }
+        const KeyCode code = XKeysymToKeycode(dpy, mod.keysym);
+        if (code == 0) {
+            return false;
+        }
+        pressed.push_back(code);
+    }
+
+    for (const KeyCode code : pressed) {
+        XTestFakeKeyEvent(dpy, code, True, CurrentTime);
+    }
+    XTestFakeKeyEvent(dpy, key_code, True, CurrentTime);
+    XTestFakeKeyEvent(dpy, key_code, False, CurrentTime);
+    for (auto it = pressed.rbegin(); it != pressed.rend(); ++it) {
+        XTestFakeKeyEvent(dpy, *it, False, CurrentTime);
+    }
     XFlush(dpy);
     return true;
 }
