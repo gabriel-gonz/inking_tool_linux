@@ -91,6 +91,7 @@ struct LaserPoint {
 
 struct HotkeyConfig {
     std::string toggle_overlay{"Control+Alt+D"};
+    std::string tool_passthrough{"Control+Alt+P"};
     std::string tool_pen{"Control+P"};
     std::string tool_highlighter{"Control+I"};
     std::string tool_laser{"Control+L"};

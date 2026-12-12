@@ -161,6 +161,7 @@ void GlobalHotkeys::register_from_config(Display* dpy, const HotkeyConfig& cfg, 
 
     // Only modifier-based hotkeys are grabbed globally so plain keys like "E" never hijack typing.
     try_grab(HotkeyAction::TOGGLE_OVERLAY, cfg.toggle_overlay);
+    try_grab(HotkeyAction::TOOL_PASSTHROUGH, cfg.tool_passthrough);
     try_grab(HotkeyAction::TOOL_PEN, cfg.tool_pen);
     try_grab(HotkeyAction::TOOL_HIGHLIGHTER, cfg.tool_highlighter);
     try_grab(HotkeyAction::TOOL_LASER, cfg.tool_laser);

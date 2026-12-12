@@ -12,6 +12,7 @@ namespace mint_ink {
 
 enum class HotkeyAction {
     TOGGLE_OVERLAY,
+    TOOL_PASSTHROUGH,
     TOOL_PEN,
     TOOL_HIGHLIGHTER,
     TOOL_LASER,

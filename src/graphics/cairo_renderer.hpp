@@ -41,6 +41,16 @@ public:
 
     void render(const CanvasState& state, bool compositor_active, int64_t now_ms);
 
+    /**
+     * @brief Repaints only the given rectangle.
+     *
+     * Drawing at pointer speed otherwise forces a full-surface transfer on every
+     * motion event. Passing the damage rectangle keeps the native surface update
+     * proportional to the newly drawn area.
+     */
+    void render_region(const CanvasState& state, bool compositor_active, int64_t now_ms,
+                       int x, int y, int width, int height);
+
     [[nodiscard]] static bool export_annotated_png(
         cairo_surface_t* desktop_snapshot,
         const CanvasState& state,

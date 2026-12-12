@@ -71,6 +71,9 @@ public:
 
     // Eraser & history operations
     std::size_t erase_strokes_along_segment(double x1, double y1, double x2, double y2);
+    [[nodiscard]] const BoundingBox& last_erase_bounding_box() const noexcept {
+        return last_erase_bounding_box_;
+    }
     bool clear_canvas();
     bool undo();
     bool redo();
@@ -97,6 +100,7 @@ private:
     std::vector<HistoryAction> undo_stack_;
     std::vector<HistoryAction> redo_stack_;
     std::vector<LaserPoint> laser_points_;
+    BoundingBox last_erase_bounding_box_{};
 
     void push_undo_action(HistoryAction action);
     void remove_strokes_by_ids(const std::vector<VectorStroke>& targets);

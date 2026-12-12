@@ -288,16 +288,35 @@ void CairoRenderer::render_scene(cairo_t* cr,
     (void)width;
     (void)height;
 
+    // Recorta el recorrido de trazos al área que realmente se repinta. Sin esto
+    // cada evento de movimiento recorrería todos los trazos y sus puntos.
+    double clip_x0 = 0.0;
+    double clip_y0 = 0.0;
+    double clip_x1 = 0.0;
+    double clip_y1 = 0.0;
+    cairo_clip_extents(cr, &clip_x0, &clip_y0, &clip_x1, &clip_y1);
+    const BoundingBox clip_box{clip_x0, clip_y0, clip_x1, clip_y1};
+    auto stroke_visible = [&clip_box](const VectorStroke& stroke) {
+        const double margin = std::max(stroke.base_width_px, 1.0) + 3.0;
+        return stroke.bounding_box.intersects_expanded(clip_box, margin);
+    };
+
     for (const auto& stroke : state.strokes()) {
-        draw_stroke(cr, stroke);
+        if (stroke_visible(stroke)) {
+            draw_stroke(cr, stroke);
+        }
     }
-    if (state.active_stroke().has_value()) {
+    if (state.active_stroke().has_value() && stroke_visible(*state.active_stroke())) {
         draw_stroke(cr, *state.active_stroke());
     }
     draw_laser(cr, state.laser_points(), now_ms);
 }
 
 void CairoRenderer::render(const CanvasState& state, bool compositor_active, int64_t now_ms) {
+#ifndef _WIN32
+    render_region(state, compositor_active, now_ms, 0, 0, width_, height_);
+    return;
+#else
     if (!backbuffer_) {
         return;
     }
@@ -310,7 +329,6 @@ void CairoRenderer::render(const CanvasState& state, bool compositor_active, int
     render_scene(back_cr, state, width_, height_, bg, now_ms);
     cairo_destroy(back_cr);
 
-#ifdef _WIN32
     if (!canvas_win_ || !mem_dc_ || !dib_bitmap_ || !dib_bits_) {
         return;
     }
@@ -339,12 +357,45 @@ void CairoRenderer::render(const CanvasState& state, bool compositor_active, int
 
     UpdateLayeredWindow(canvas_win_, nullptr, nullptr, &wnd_size, mem_dc_, &pt_src, 0, &blend, ULW_ALPHA);
     SelectObject(mem_dc_, old_bmp);
+#endif
+}
+
+void CairoRenderer::render_region(const CanvasState& state, bool compositor_active,
+                                  int64_t now_ms, int x, int y, int width, int height) {
+#ifdef _WIN32
+    // UpdateLayeredWindow siempre reemplaza el mapa completo; la ruta Win32
+    // mantiene el repintado íntegro.
+    (void)x;
+    (void)y;
+    (void)width;
+    (void)height;
+    render(state, compositor_active, now_ms);
 #else
-    if (!xlib_surface_) {
+    if (!backbuffer_ || !xlib_surface_) {
         return;
     }
 
+    const int x0 = std::clamp(x, 0, width_);
+    const int y0 = std::clamp(y, 0, height_);
+    const int x1 = std::clamp(x + width, 0, width_);
+    const int y1 = std::clamp(y + height, 0, height_);
+    if (x1 <= x0 || y1 <= y0) {
+        return;
+    }
+
+    cairo_surface_t* bg = (!compositor_active && state.backdrop_mode() == BackdropMode::TRANSPARENT)
+                              ? static_snapshot_
+                              : nullptr;
+
+    cairo_t* back_cr = cairo_create(backbuffer_);
+    cairo_rectangle(back_cr, x0, y0, x1 - x0, y1 - y0);
+    cairo_clip(back_cr);
+    render_scene(back_cr, state, width_, height_, bg, now_ms);
+    cairo_destroy(back_cr);
+
     cairo_t* front_cr = cairo_create(xlib_surface_);
+    cairo_rectangle(front_cr, x0, y0, x1 - x0, y1 - y0);
+    cairo_clip(front_cr);
     cairo_set_operator(front_cr, CAIRO_OPERATOR_SOURCE);
     cairo_set_source_surface(front_cr, backbuffer_, 0.0, 0.0);
     cairo_paint(front_cr);

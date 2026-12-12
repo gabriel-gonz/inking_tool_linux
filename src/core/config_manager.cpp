@@ -32,6 +32,7 @@ nlohmann::json to_json(const AppConfig& cfg) {
         {"version", cfg.version},
         {"hotkeys", {
             {"toggle_overlay", cfg.hotkeys.toggle_overlay},
+            {"tool_passthrough", cfg.hotkeys.tool_passthrough},
             {"tool_pen", cfg.hotkeys.tool_pen},
             {"tool_highlighter", cfg.hotkeys.tool_highlighter},
             {"tool_laser", cfg.hotkeys.tool_laser},
@@ -79,6 +80,7 @@ AppConfig parse_with_defaults(const nlohmann::json& j) {
     if (j.contains("hotkeys") && j["hotkeys"].is_object()) {
         const auto& hk = j["hotkeys"];
         read_string_if_valid(hk, "toggle_overlay", cfg.hotkeys.toggle_overlay);
+        read_string_if_valid(hk, "tool_passthrough", cfg.hotkeys.tool_passthrough);
         read_string_if_valid(hk, "tool_pen", cfg.hotkeys.tool_pen);
         read_string_if_valid(hk, "tool_highlighter", cfg.hotkeys.tool_highlighter);
         read_string_if_valid(hk, "tool_laser", cfg.hotkeys.tool_laser);

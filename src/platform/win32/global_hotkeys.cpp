@@ -111,6 +111,7 @@ void GlobalHotkeys::register_from_config(HWND target_hwnd, const HotkeyConfig& c
     }
 
     try_register(HotkeyAction::TOGGLE_OVERLAY, cfg.toggle_overlay);
+    try_register(HotkeyAction::TOOL_PASSTHROUGH, cfg.tool_passthrough);
     try_register(HotkeyAction::TOOL_PEN, cfg.tool_pen);
     try_register(HotkeyAction::TOOL_HIGHLIGHTER, cfg.tool_highlighter);
     try_register(HotkeyAction::TOOL_LASER, cfg.tool_laser);

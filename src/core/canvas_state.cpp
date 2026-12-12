@@ -125,6 +125,7 @@ void CanvasState::prune_laser_points(int64_t now_ms) {
 }
 
 std::size_t CanvasState::erase_strokes_along_segment(double x1, double y1, double x2, double y2) {
+    last_erase_bounding_box_ = BoundingBox{0.0, 0.0, 0.0, 0.0};
     auto matched_indices = find_intersected_stroke_indices(strokes_, x1, y1, x2, y2, kEraserHitDistancePx);
     if (matched_indices.empty()) {
         return 0;
@@ -135,6 +136,19 @@ std::size_t CanvasState::erase_strokes_along_segment(double x1, double y1, doubl
     for (std::size_t idx : matched_indices) {
         erased.push_back(strokes_[idx]);
     }
+
+    // Los trazos se eliminan completos, así que la zona a repintar es la unión
+    // de sus cajas, no sólo el tramo recorrido por el borrador.
+    BoundingBox erased_box = erased.front().bounding_box;
+    for (std::size_t i = 1; i < erased.size(); ++i) {
+        const auto& bb = erased[i].bounding_box;
+        erased_box.min_x = std::min(erased_box.min_x, bb.min_x);
+        erased_box.min_y = std::min(erased_box.min_y, bb.min_y);
+        erased_box.max_x = std::max(erased_box.max_x, bb.max_x);
+        erased_box.max_y = std::max(erased_box.max_y, bb.max_y);
+    }
+    last_erase_bounding_box_ = erased_box;
+
     remove_strokes_by_ids(erased);
     push_undo_action(HistoryAction{HistoryAction::Kind::ERASE_STROKES, std::move(erased)});
     redo_stack_.clear();

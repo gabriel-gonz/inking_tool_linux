@@ -32,7 +32,9 @@
 #include <libnotify/notify.h>
 #endif
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -81,6 +83,43 @@ gboolean x11_src_dispatch(GSource* source, GSourceFunc, gpointer) {
     return G_SOURCE_CONTINUE;
 }
 #endif
+
+/**
+ * @brief Región pendiente de repintado, en coordenadas del monitor.
+ */
+struct DamageRect {
+    bool valid{false};
+    double min_x{0.0};
+    double min_y{0.0};
+    double max_x{0.0};
+    double max_y{0.0};
+
+    void add(double cx, double cy, double radius) {
+        add_box(cx - radius, cy - radius, cx + radius, cy + radius);
+    }
+
+    void add_box(const mint_ink::BoundingBox& box, double margin = 0.0) {
+        add_box(box.min_x - margin, box.min_y - margin,
+                box.max_x + margin, box.max_y + margin);
+    }
+
+    void add_box(double x0, double y0, double x1, double y1) {
+        if (!valid) {
+            min_x = x0;
+            min_y = y0;
+            max_x = x1;
+            max_y = y1;
+            valid = true;
+            return;
+        }
+        min_x = std::min(min_x, x0);
+        min_y = std::min(min_y, y0);
+        max_x = std::max(max_x, x1);
+        max_y = std::max(max_y, y1);
+    }
+
+    void clear() { valid = false; }
+};
 
 }  // namespace
 
@@ -138,14 +177,87 @@ int main(int argc, char** argv) {
 
     guint timer_ui_source_id = 0;
     guint laser_anim_source_id = 0;
+    guint redraw_source_id = 0;
     bool pointer_is_down = false;
+    double last_pen_x = 0.0;
+    double last_pen_y = 0.0;
     double last_eraser_x = 0.0;
     double last_eraser_y = 0.0;
     bool quitting = false;
     bool last_snapshot_copied = false;
+    DamageRect pending_damage;
+    mint_ink::BoundingBox laser_prev_damage{};
+    bool laser_prev_damage_valid = false;
+
+    auto flush_pending_redraw = [&]() {
+        if (!pending_damage.valid) {
+            return;
+        }
+        const auto mon = platform_session.current_monitor();
+        const int x0 = std::clamp(static_cast<int>(std::floor(pending_damage.min_x)), 0, mon.width);
+        const int y0 = std::clamp(static_cast<int>(std::floor(pending_damage.min_y)), 0, mon.height);
+        const int x1 = std::clamp(static_cast<int>(std::ceil(pending_damage.max_x)), 0, mon.width);
+        const int y1 = std::clamp(static_cast<int>(std::ceil(pending_damage.max_y)), 0, mon.height);
+        pending_damage.clear();
+        if (x1 <= x0 || y1 <= y0) {
+            return;
+        }
+        renderer.render_region(canvas, platform_session.compositor_active(),
+                               mint_ink::TimerEngine::monotonic_now_ms(),
+                               x0, y0, x1 - x0, y1 - y0);
+    };
+
+    // Agrupa los eventos de puntero y repinta como mucho una vez cada pocos
+    // milisegundos. Así el dibujo no acumula retraso si el dispositivo envía
+    // eventos más rápido de lo que el servidor gráfico puede presentarlos.
+    auto schedule_redraw = [&]() {
+        if (!pending_damage.valid || redraw_source_id != 0) {
+            return;
+        }
+        redraw_source_id = g_timeout_add_full(
+            G_PRIORITY_DEFAULT, 6,
+            +[](gpointer data) -> gboolean {
+                return (*static_cast<std::function<gboolean()>*>(data))();
+            },
+            new std::function<gboolean()>([&]() -> gboolean {
+                redraw_source_id = 0;
+                flush_pending_redraw();
+                return G_SOURCE_REMOVE;
+            }),
+            +[](gpointer data) {
+                delete static_cast<std::function<gboolean()>*>(data);
+            });
+    };
 
     auto redraw_canvas = [&]() {
-        renderer.render(canvas, platform_session.compositor_active(), mint_ink::TimerEngine::monotonic_now_ms());
+        if (redraw_source_id != 0) {
+            g_source_remove(redraw_source_id);
+            redraw_source_id = 0;
+        }
+        pending_damage.clear();
+        renderer.render(canvas, platform_session.compositor_active(),
+                        mint_ink::TimerEngine::monotonic_now_ms());
+    };
+
+    auto laser_bounds = [&](bool& valid, mint_ink::BoundingBox& box) {
+        valid = false;
+        for (const auto& pt : canvas.laser_points()) {
+            if (!valid) {
+                box = mint_ink::BoundingBox{pt.x, pt.y, pt.x, pt.y};
+                valid = true;
+            } else {
+                box.min_x = std::min(box.min_x, pt.x);
+                box.min_y = std::min(box.min_y, pt.y);
+                box.max_x = std::max(box.max_x, pt.x);
+                box.max_y = std::max(box.max_y, pt.y);
+            }
+        }
+        if (valid) {
+            box.min_x -= 24.0;
+            box.min_y -= 24.0;
+            box.max_x += 24.0;
+            box.max_y += 24.0;
+        }
     };
 
     auto sync_overlay_interactivity = [&]() {
@@ -180,7 +292,18 @@ int main(int argc, char** argv) {
                 return (*fn)();
             }, new std::function<gboolean()>([&]() -> gboolean {
                 canvas.prune_laser_points(mint_ink::TimerEngine::monotonic_now_ms());
-                redraw_canvas();
+                bool current_valid = false;
+                mint_ink::BoundingBox current{};
+                laser_bounds(current_valid, current);
+                if (laser_prev_damage_valid) {
+                    pending_damage.add_box(laser_prev_damage);
+                }
+                if (current_valid) {
+                    pending_damage.add_box(current);
+                }
+                laser_prev_damage = current;
+                laser_prev_damage_valid = current_valid;
+                schedule_redraw();
                 if (canvas.laser_points().empty()) {
                     laser_anim_source_id = 0;
                     return G_SOURCE_REMOVE;
@@ -616,8 +739,9 @@ int main(int argc, char** argv) {
         const auto tool = canvas.active_tool();
         if (tool == mint_ink::ToolType::LASER) {
             canvas.add_laser_point(ev.x, ev.y, ev.timestamp_ms);
+            pending_damage.add(ev.x, ev.y, 24.0);
+            schedule_redraw();
             ensure_laser_loop();
-            redraw_canvas();
             return;
         }
 
@@ -627,11 +751,13 @@ int main(int argc, char** argv) {
                 last_eraser_x = ev.x;
                 last_eraser_y = ev.y;
                 if (canvas.erase_strokes_along_segment(ev.x, ev.y, ev.x, ev.y) > 0) {
-                    redraw_canvas();
+                    pending_damage.add_box(canvas.last_erase_bounding_box(), 2.0);
+                    schedule_redraw();
                 }
             } else if (ev.type == mint_ink::PointerEventType::MOVE && pointer_is_down) {
                 if (canvas.erase_strokes_along_segment(last_eraser_x, last_eraser_y, ev.x, ev.y) > 0) {
-                    redraw_canvas();
+                    pending_damage.add_box(canvas.last_erase_bounding_box(), 2.0);
+                    schedule_redraw();
                 }
                 last_eraser_x = ev.x;
                 last_eraser_y = ev.y;
@@ -642,17 +768,29 @@ int main(int argc, char** argv) {
         }
 
         if (tool == mint_ink::ToolType::PEN || tool == mint_ink::ToolType::HIGHLIGHTER) {
+            const double radius =
+                (tool == mint_ink::ToolType::HIGHLIGHTER ? canvas.highlighter_width()
+                                                         : canvas.pen_width()) *
+                    0.5 +
+                12.0;
             if (ev.type == mint_ink::PointerEventType::DOWN) {
                 pointer_is_down = true;
+                last_pen_x = ev.x;
+                last_pen_y = ev.y;
                 canvas.begin_stroke(ev.x, ev.y, ev.pressure, ev.timestamp_ms);
-                redraw_canvas();
+                pending_damage.add(ev.x, ev.y, radius);
+                schedule_redraw();
             } else if (ev.type == mint_ink::PointerEventType::MOVE && pointer_is_down) {
-                canvas.append_stroke_point(ev.x, ev.y, ev.pressure, ev.timestamp_ms);
-                redraw_canvas();
+                if (canvas.append_stroke_point(ev.x, ev.y, ev.pressure, ev.timestamp_ms)) {
+                    pending_damage.add(last_pen_x, last_pen_y, radius);
+                    pending_damage.add(ev.x, ev.y, radius);
+                    schedule_redraw();
+                }
+                last_pen_x = ev.x;
+                last_pen_y = ev.y;
             } else if (ev.type == mint_ink::PointerEventType::UP && pointer_is_down) {
                 pointer_is_down = false;
                 canvas.end_stroke();
-                redraw_canvas();
             }
         }
     };
@@ -663,6 +801,10 @@ int main(int argc, char** argv) {
                 canvas.set_tool(canvas.active_tool() == mint_ink::ToolType::PASSTHROUGH
                                     ? mint_ink::ToolType::PEN
                                     : mint_ink::ToolType::PASSTHROUGH);
+                sync_overlay_interactivity();
+                break;
+            case mint_ink::HotkeyAction::TOOL_PASSTHROUGH:
+                canvas.set_tool(mint_ink::ToolType::PASSTHROUGH);
                 sync_overlay_interactivity();
                 break;
             case mint_ink::HotkeyAction::TOOL_PEN:
