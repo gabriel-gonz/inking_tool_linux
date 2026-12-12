@@ -1,6 +1,8 @@
 #include "platform/x11/global_hotkeys.hpp"
 
 #include <X11/extensions/XTest.h>
+#include <X11/Xatom.h>
+#include <X11/Xutil.h>
 #include <X11/keysym.h>
 
 #include <algorithm>
@@ -66,6 +68,81 @@ bool xtest_available(Display* dpy) {
     int maj = 0;
     int min = 0;
     return XTestQueryExtension(dpy, &ev, &err, &maj, &min);
+}
+
+std::string to_lower_ascii(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return value;
+}
+
+FocusedApp classify_identity(const std::string& identity) {
+    const std::string lower = to_lower_ascii(identity);
+    if (lower.find("deckcraft") != std::string::npos) {
+        return FocusedApp::DECKCRAFT;
+    }
+    if (lower.find("wordcraft") != std::string::npos) {
+        return FocusedApp::WORDCRAFT;
+    }
+    return FocusedApp::OTHER;
+}
+
+Window active_window(Display* dpy) {
+    Window active = None;
+    const Atom net_active = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", True);
+    if (net_active != None) {
+        Atom actual_type = None;
+        int actual_format = 0;
+        unsigned long items = 0;
+        unsigned long bytes_after = 0;
+        unsigned char* data = nullptr;
+        if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), net_active, 0, 1, False,
+                               XA_WINDOW, &actual_type, &actual_format, &items,
+                               &bytes_after, &data) == Success &&
+            data != nullptr) {
+            active = *reinterpret_cast<Window*>(data);
+            XFree(data);
+        }
+    }
+
+    if (active == None) {
+        Window focus = None;
+        int revert = 0;
+        XGetInputFocus(dpy, &focus, &revert);
+        if (focus != None && focus != PointerRoot) {
+            active = focus;
+        }
+    }
+    return active;
+}
+
+std::string window_title(Display* dpy, Window win) {
+    std::string title;
+    const Atom net_name = XInternAtom(dpy, "_NET_WM_NAME", True);
+    const Atom utf8 = XInternAtom(dpy, "UTF8_STRING", True);
+    if (net_name != None && utf8 != None) {
+        Atom actual_type = None;
+        int actual_format = 0;
+        unsigned long items = 0;
+        unsigned long bytes_after = 0;
+        unsigned char* data = nullptr;
+        if (XGetWindowProperty(dpy, win, net_name, 0, 1024, False, utf8, &actual_type,
+                               &actual_format, &items, &bytes_after, &data) == Success &&
+            data != nullptr) {
+            title.assign(reinterpret_cast<const char*>(data), items);
+            XFree(data);
+        }
+    }
+
+    if (title.empty()) {
+        char* name = nullptr;
+        if (XFetchName(dpy, win, &name) && name != nullptr) {
+            title = name;
+            XFree(name);
+        }
+    }
+    return title;
 }
 
 }  // namespace
@@ -208,6 +285,61 @@ bool GlobalHotkeys::send_combo_xtest(Display* dpy, const std::string& combo) {
     }
     XFlush(dpy);
     return true;
+}
+
+FocusedApp GlobalHotkeys::detect_focused_app(Display* dpy) {
+    if (!dpy) {
+        return FocusedApp::OTHER;
+    }
+
+    const Window root = DefaultRootWindow(dpy);
+    Window current = active_window(dpy);
+    if (current == None) {
+        return FocusedApp::OTHER;
+    }
+
+    // La ventana activa puede ser un hijo; subimos hasta el toplevel que
+    // declara WM_CLASS (DeckCraft y WordCraft usan ai.storyteller.*).
+    std::string identity;
+    Window identity_window = current;
+    for (int depth = 0; depth < 8 && current != None && current != root; ++depth) {
+        identity_window = current;
+
+        XClassHint hint{};
+        if (XGetClassHint(dpy, current, &hint)) {
+            if (hint.res_name != nullptr) {
+                identity += hint.res_name;
+                identity += ' ';
+                XFree(hint.res_name);
+            }
+            if (hint.res_class != nullptr) {
+                identity += hint.res_class;
+                identity += ' ';
+                XFree(hint.res_class);
+            }
+            if (!identity.empty()) {
+                break;
+            }
+        }
+
+        Window query_root = None;
+        Window parent = None;
+        Window* children = nullptr;
+        unsigned int child_count = 0;
+        if (!XQueryTree(dpy, current, &query_root, &parent, &children, &child_count)) {
+            break;
+        }
+        if (children != nullptr) {
+            XFree(children);
+        }
+        if (parent == None || parent == current) {
+            break;
+        }
+        current = parent;
+    }
+
+    identity += window_title(dpy, identity_window);
+    return classify_identity(identity);
 }
 
 }  // namespace mint_ink

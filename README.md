@@ -142,12 +142,15 @@ La opción `ui.export_directory` de `config.json` permite fijar otra carpeta; si
 
 ## Nueva diapositiva y página
 
-El botón `＋` de la barra inserta contenido en la aplicación que tiene el foco:
+El botón `＋` de la barra inserta contenido en la aplicación que tiene el foco. El atajo se elige según la ventana activa:
 
-- **Clic izquierdo**: nueva diapositiva (`Ctrl+M`). Funciona en PowerPoint, LibreOffice Impress y Google Slides.
-- **Clic derecho**: menú con **Nueva diapositiva** (`Ctrl+M`) y **Nueva página** (`Ctrl+Enter`). El salto de página es el equivalente en Word, LibreOffice Writer y Google Docs.
+| Aplicación activa | Clic izquierdo (acción por defecto) | Menú → Nueva diapositiva | Menú → Nueva página |
+|---|---|---|---|
+| DeckCraft | `Ctrl+Shift+N` | `Ctrl+Shift+N` | No hace nada |
+| WordCraft | `Ctrl+Enter` | No hace nada | `Ctrl+Enter` |
+| Otras (PowerPoint, Impress, Word, Writer, Google Slides/Docs…) | `Ctrl+M` | `Ctrl+M` | `Ctrl+Enter` |
 
-La combinación se inyecta con `XTest` en Linux y `SendInput` en Windows. La aplicación de destino debe estar en modo edición y tener el foco; en una presentación a pantalla completa `Ctrl+M` puede no insertar la diapositiva. En Linux con Wayland nativo `XTest` no puede enviar teclas a aplicaciones Wayland (usa una sesión X11 o aplicaciones XWayland). En Windows, si la aplicación destino se ejecuta como administrador y Mint Ink no, `SendInput` puede ignorarse.
+La aplicación se reconoce por su clase de ventana o título (`ai.storyteller.deckcraft` / `ai.storyteller.wordcraft`). La combinación se inyecta con `XTest` en Linux y `SendInput` en Windows. La aplicación de destino debe estar en modo edición y tener el foco; en una presentación a pantalla completa `Ctrl+M` puede no insertar la diapositiva. En Linux con Wayland nativo `XTest` no puede enviar teclas a aplicaciones Wayland (usa una sesión X11 o aplicaciones XWayland). En Windows, si la aplicación destino se ejecuta como administrador y Mint Ink no, `SendInput` puede ignorarse.
 
 ## Ejecución
 

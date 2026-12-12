@@ -32,6 +32,7 @@ struct ToolbarCallbacks {
     std::function<void()> on_clear;
     std::function<void()> on_prev_slide;
     std::function<void()> on_next_slide;
+    std::function<void()> on_new_default;
     std::function<void()> on_new_slide;
     std::function<void()> on_new_page;
     std::function<void()> on_snapshot;

@@ -47,6 +47,11 @@ public:
      */
     static bool send_key_combo(const std::string& combo);
 
+    /**
+     * @brief Detects whether the foreground window belongs to DeckCraft or WordCraft.
+     */
+    static FocusedApp detect_focused_app();
+
 private:
     HWND hwnd_{nullptr};
     int next_id_{100};

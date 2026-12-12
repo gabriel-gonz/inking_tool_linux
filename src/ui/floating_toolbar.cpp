@@ -518,9 +518,9 @@ void FloatingToolbar::rebuild_ui() {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_next_slide) self->callbacks_.on_next_slide();
         }), this);
-        btn_new_page_ = make_icon_btn("icon-new-page.png", "＋", "Nueva diapositiva (Ctrl+M). Clic derecho: nueva página (Ctrl+Enter)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        btn_new_page_ = make_icon_btn("icon-new-page.png", "＋", "Nueva diapositiva o página según la aplicación activa. Clic derecho: más opciones", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
-            if (self->callbacks_.on_new_slide) self->callbacks_.on_new_slide();
+            if (self->callbacks_.on_new_default) self->callbacks_.on_new_default();
         }), this);
         g_signal_connect(btn_new_page_, "button-press-event", G_CALLBACK(+[](GtkWidget* widget, GdkEventButton* ev, gpointer d) -> gboolean {
             auto* self = static_cast<FloatingToolbar*>(d);

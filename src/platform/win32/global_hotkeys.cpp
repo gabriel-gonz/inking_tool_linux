@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cwctype>
 #include <sstream>
 #include <vector>
 
@@ -74,6 +75,24 @@ INPUT make_key_input(WORD vk, bool key_up) {
     input.ki.dwFlags = (key_up ? KEYEVENTF_KEYUP : 0) |
                        (is_extended_vk(vk) ? KEYEVENTF_EXTENDEDKEY : 0);
     return input;
+}
+
+std::wstring to_lower_wide(std::wstring value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](wchar_t c) {
+        return static_cast<wchar_t>(std::towlower(c));
+    });
+    return value;
+}
+
+FocusedApp classify_identity(const std::wstring& identity) {
+    const std::wstring lower = to_lower_wide(identity);
+    if (lower.find(L"deckcraft") != std::wstring::npos) {
+        return FocusedApp::DECKCRAFT;
+    }
+    if (lower.find(L"wordcraft") != std::wstring::npos) {
+        return FocusedApp::WORDCRAFT;
+    }
+    return FocusedApp::OTHER;
 }
 
 }  // namespace
@@ -235,6 +254,25 @@ bool GlobalHotkeys::send_key_combo(const std::string& combo) {
 
     return SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT)) ==
            static_cast<UINT>(inputs.size());
+}
+
+FocusedApp GlobalHotkeys::detect_focused_app() {
+    const HWND hwnd = GetForegroundWindow();
+    if (!hwnd) {
+        return FocusedApp::OTHER;
+    }
+
+    std::wstring identity;
+    wchar_t buffer[512]{};
+    if (GetWindowTextW(hwnd, buffer, 512) > 0) {
+        identity += buffer;
+        identity += L' ';
+    }
+    if (GetClassNameW(hwnd, buffer, 512) > 0) {
+        identity += buffer;
+    }
+
+    return classify_identity(identity);
 }
 
 }  // namespace mint_ink

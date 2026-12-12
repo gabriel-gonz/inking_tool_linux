@@ -47,6 +47,11 @@ public:
      */
     static bool send_combo_xtest(Display* dpy, const std::string& combo);
 
+    /**
+     * @brief Detects whether the focused window belongs to DeckCraft or WordCraft.
+     */
+    static FocusedApp detect_focused_app(Display* dpy);
+
 private:
     struct BoundHotkey {
         HotkeyAction action;
