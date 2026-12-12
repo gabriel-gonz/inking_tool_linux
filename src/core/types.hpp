@@ -45,6 +45,18 @@ enum class Orientation {
     VERTICAL
 };
 
+/**
+ * @brief Aplicaciones con atajos propios para crear diapositivas o páginas.
+ *
+ * La barra elige la combinación según la ventana que tiene el foco para no
+ * enviar Ctrl+M a una app que lo interpreta como otra acción.
+ */
+enum class FocusedApp {
+    OTHER,
+    DECKCRAFT,
+    WORDCRAFT
+};
+
 struct BoundingBox {
     double min_x{0.0};
     double min_y{0.0};

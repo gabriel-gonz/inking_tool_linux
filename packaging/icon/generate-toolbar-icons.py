@@ -78,6 +78,7 @@ ACCENTS = {
     "icon-clean-canvas.png": ORANGE,
     "icon-back-slide.png": SLATE,
     "icon-next-slide.png": SLATE,
+    "icon-new-page.png": GREEN,
     "icon-capture.png": CYAN,
     "icon-play-timer.png": GREEN,
     "icon-reset-timer.png": GREEN,
@@ -327,6 +328,14 @@ def next_slide(p: Pen, d) -> None:
     p.poly(d, [(5.0, 6.0), (5.0, 18.0), (14.6, 12.0)])
 
 
+def new_page(p: Pen, d) -> None:
+    # Hoja con esquina doblada y un signo + centrado.
+    p.poly(d, [(5.6, 2.4), (14.8, 2.4), (18.4, 6.0), (18.4, 21.6), (5.6, 21.6)])
+    p.poly(d, [(14.8, 2.4), (18.4, 6.0), (14.8, 6.0)], role="accent")
+    p.line(d, [(8.6, 12.0), (15.4, 12.0)], width=1.7, role="accent")
+    p.line(d, [(12.0, 8.6), (12.0, 15.4)], width=1.7, role="accent")
+
+
 def capture(p: Pen, d) -> None:
     p.rrect(d, (3.2, 7.2, 20.8, 20.0), radius=2.6)
     if p.style == "line":
@@ -391,6 +400,7 @@ ICONS = {
     "icon-clean-canvas.png": clean_canvas,
     "icon-back-slide.png": back_slide,
     "icon-next-slide.png": next_slide,
+    "icon-new-page.png": new_page,
     "icon-capture.png": capture,
     "icon-play-timer.png": play_timer,
     "icon-reset-timer.png": reset_timer,

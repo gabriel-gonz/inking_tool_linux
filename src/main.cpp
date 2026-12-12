@@ -436,6 +436,66 @@ int main(int argc, char** argv) {
         mint_ink::GlobalHotkeys::send_key_xtest(platform_session.display(), XK_Next);
 #endif
     };
+    auto focused_app = [&]() -> mint_ink::FocusedApp {
+#ifdef _WIN32
+        return mint_ink::GlobalHotkeys::detect_focused_app();
+#else
+        return mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display());
+#endif
+    };
+    auto send_shortcut = [&](const char* windows_combo, const char* x11_combo) {
+#ifdef _WIN32
+        (void)x11_combo;
+        mint_ink::GlobalHotkeys::send_key_combo(windows_combo);
+#else
+        (void)windows_combo;
+        mint_ink::GlobalHotkeys::send_combo_xtest(platform_session.display(), x11_combo);
+#endif
+    };
+    auto send_new_slide_shortcut = [&]() {
+        send_shortcut("Control+M", "Control+m");
+    };
+    auto send_new_page_shortcut = [&]() {
+        send_shortcut("Control+Return", "Control+Return");
+    };
+    auto send_deckcraft_new_page_shortcut = [&]() {
+        send_shortcut("Control+Shift+N", "Control+Shift+n");
+    };
+
+    ui_cbs.on_new_default = [&]() {
+        switch (focused_app()) {
+            case mint_ink::FocusedApp::DECKCRAFT:
+                send_deckcraft_new_page_shortcut();
+                break;
+            case mint_ink::FocusedApp::WORDCRAFT:
+                send_new_page_shortcut();
+                break;
+            default:
+                send_new_slide_shortcut();
+                break;
+        }
+    };
+    ui_cbs.on_new_slide = [&]() {
+        switch (focused_app()) {
+            case mint_ink::FocusedApp::DECKCRAFT:
+                send_deckcraft_new_page_shortcut();
+                break;
+            case mint_ink::FocusedApp::WORDCRAFT:
+                // WordCraft no tiene diapositivas: sólo funciona "Nueva página".
+                break;
+            default:
+                send_new_slide_shortcut();
+                break;
+        }
+    };
+    ui_cbs.on_new_page = [&]() {
+        if (focused_app() == mint_ink::FocusedApp::DECKCRAFT) {
+            // En DeckCraft la página se crea con Ctrl+Shift+N desde el botón
+            // principal; Ctrl+Enter no debe hacer nada.
+            return;
+        }
+        send_new_page_shortcut();
+    };
     ui_cbs.on_snapshot = [&]() {
         std::string en, em;
         const std::string saved = do_export_snapshot("", en, em);

@@ -4,8 +4,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -20,6 +22,45 @@ namespace {
 
 // Tamaño (en píxeles) al que se escalan los PNG de assets/ para los botones.
 constexpr int kToolbarIconPx = 28;
+
+struct DeferredAction {
+    std::function<void()> callback;
+};
+
+gboolean run_deferred_action(gpointer data) {
+    auto* action = static_cast<DeferredAction*>(data);
+    if (action->callback) {
+        action->callback();
+    }
+    delete action;
+    return G_SOURCE_REMOVE;
+}
+
+// El menú contextual todavía conserva el grab de entrada cuando se emite
+// "activate"; esperamos a que se cierre para que la combinación llegue a la
+// aplicación que tenía el foco.
+void run_after_menu_closes(std::function<void()> callback) {
+    auto* action = new DeferredAction{std::move(callback)};
+    g_timeout_add(80, run_deferred_action, action);
+}
+
+void avoid_activation(GtkWidget* widget) {
+#ifdef _WIN32
+    if (!widget || !gtk_widget_get_realized(widget)) {
+        return;
+    }
+    GdkWindow* gdk_window = gtk_widget_get_window(widget);
+    if (!gdk_window) {
+        return;
+    }
+    if (HWND hwnd = static_cast<HWND>(gdk_win32_window_get_handle(gdk_window))) {
+        LONG_PTR ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_NOACTIVATE);
+    }
+#else
+    (void)widget;
+#endif
+}
 
 std::filesystem::path assets_dir() {
     static const std::filesystem::path dir = [] {
@@ -477,6 +518,18 @@ void FloatingToolbar::rebuild_ui() {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_next_slide) self->callbacks_.on_next_slide();
         }), this);
+        btn_new_page_ = make_icon_btn("icon-new-page.png", "＋", "Nueva diapositiva o página según la aplicación activa. Clic derecho: más opciones", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_new_default) self->callbacks_.on_new_default();
+        }), this);
+        g_signal_connect(btn_new_page_, "button-press-event", G_CALLBACK(+[](GtkWidget* widget, GdkEventButton* ev, gpointer d) -> gboolean {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (ev->type == GDK_BUTTON_PRESS && ev->button == GDK_BUTTON_SECONDARY) {
+                self->open_new_page_menu(widget, ev);
+                return TRUE;
+            }
+            return FALSE;
+        }), this);
         GtkWidget* btn_snap = make_icon_btn("icon-capture.png", "📷", "Guardar captura en Imágenes y copiar al portapapeles", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_snapshot) self->callbacks_.on_snapshot();
@@ -554,7 +607,7 @@ void FloatingToolbar::rebuild_ui() {
         GtkWidget* items[] = {
             btn_passthrough_, btn_laser_, btn_pen_, btn_highlighter_, btn_eraser_,
             btn_color_, btn_undo, btn_redo, btn_clear,
-            btn_black_, btn_white_, btn_prev, btn_next, btn_snap,
+            btn_black_, btn_white_, btn_prev, btn_next, btn_new_page_, btn_snap,
             btn_timer_eye_, timer_box_, btn_rotate, btn_close
         };
         for (GtkWidget* item : items) {
@@ -569,6 +622,38 @@ void FloatingToolbar::rebuild_ui() {
     }
     gtk_window_resize(GTK_WINDOW(window_), 1, 1);
     sync_tool_state(current_tool_, current_backdrop_, current_color_);
+}
+
+void FloatingToolbar::open_new_page_menu(GtkWidget* anchor, GdkEventButton* event) {
+    GtkWidget* menu = gtk_menu_new();
+    gtk_menu_set_reserve_toggle_size(GTK_MENU(menu), FALSE);
+
+    GtkWidget* slide_item = gtk_menu_item_new_with_label("Nueva diapositiva (Ctrl+M)");
+    GtkWidget* page_item = gtk_menu_item_new_with_label("Nueva página (Ctrl+Enter)");
+
+    g_signal_connect(slide_item, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer data) {
+        auto* self = static_cast<FloatingToolbar*>(data);
+        run_after_menu_closes([self] {
+            if (self->callbacks_.on_new_slide) self->callbacks_.on_new_slide();
+        });
+    }), this);
+    g_signal_connect(page_item, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer data) {
+        auto* self = static_cast<FloatingToolbar*>(data);
+        run_after_menu_closes([self] {
+            if (self->callbacks_.on_new_page) self->callbacks_.on_new_page();
+        });
+    }), this);
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), slide_item);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), page_item);
+    gtk_menu_attach_to_widget(GTK_MENU(menu), anchor, nullptr);
+    g_signal_connect_swapped(menu, "selection-done", G_CALLBACK(gtk_widget_destroy), menu);
+    // Se realiza antes de mostrarse para poder marcar la ventana como no
+    // activable en Win32 y no robar el foco a la aplicación de destino.
+    gtk_widget_realize(menu);
+    avoid_activation(menu);
+    gtk_widget_show_all(menu);
+    gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent*>(event));
 }
 
 void FloatingToolbar::build_color_popover() {

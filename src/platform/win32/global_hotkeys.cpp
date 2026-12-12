@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cwctype>
 #include <sstream>
 #include <vector>
 
@@ -57,6 +58,41 @@ UINT parse_vk(const std::string& raw_token) {
         }
     }
     return 0;
+}
+
+bool is_extended_vk(WORD vk) {
+    return vk == VK_PRIOR || vk == VK_NEXT || vk == VK_HOME || vk == VK_END ||
+           vk == VK_INSERT || vk == VK_DELETE || vk == VK_UP || vk == VK_DOWN ||
+           vk == VK_LEFT || vk == VK_RIGHT || vk == VK_NUMLOCK ||
+           vk == VK_DIVIDE || vk == VK_LWIN || vk == VK_RWIN || vk == VK_APPS;
+}
+
+INPUT make_key_input(WORD vk, bool key_up) {
+    INPUT input{};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wVk = vk;
+    input.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+    input.ki.dwFlags = (key_up ? KEYEVENTF_KEYUP : 0) |
+                       (is_extended_vk(vk) ? KEYEVENTF_EXTENDEDKEY : 0);
+    return input;
+}
+
+std::wstring to_lower_wide(std::wstring value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](wchar_t c) {
+        return static_cast<wchar_t>(std::towlower(c));
+    });
+    return value;
+}
+
+FocusedApp classify_identity(const std::wstring& identity) {
+    const std::wstring lower = to_lower_wide(identity);
+    if (lower.find(L"deckcraft") != std::wstring::npos) {
+        return FocusedApp::DECKCRAFT;
+    }
+    if (lower.find(L"wordcraft") != std::wstring::npos) {
+        return FocusedApp::WORDCRAFT;
+    }
+    return FocusedApp::OTHER;
 }
 
 }  // namespace
@@ -162,27 +198,81 @@ bool GlobalHotkeys::send_virtual_key(WORD virtual_key) {
     // PgUp/PgDn y las teclas de navegación son teclas extendidas (prefijo E0).
     // Enviar sólo wVk puede ser ignorado por aplicaciones que traducen el
     // scancode; replicamos el evento igual que una pulsación física.
-    const bool is_extended =
-        virtual_key == VK_PRIOR || virtual_key == VK_NEXT ||
-        virtual_key == VK_HOME || virtual_key == VK_END ||
-        virtual_key == VK_INSERT || virtual_key == VK_DELETE ||
-        virtual_key == VK_UP || virtual_key == VK_DOWN ||
-        virtual_key == VK_LEFT || virtual_key == VK_RIGHT;
-
-    const UINT scan_code = MapVirtualKeyW(virtual_key, MAPVK_VK_TO_VSC);
-
-    INPUT inputs[2]{};
-    inputs[0].type = INPUT_KEYBOARD;
-    inputs[0].ki.wVk = virtual_key;
-    inputs[0].ki.wScan = static_cast<WORD>(scan_code);
-    inputs[0].ki.dwFlags = is_extended ? KEYEVENTF_EXTENDEDKEY : 0;
-
-    inputs[1].type = INPUT_KEYBOARD;
-    inputs[1].ki.wVk = virtual_key;
-    inputs[1].ki.wScan = static_cast<WORD>(scan_code);
-    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP | (is_extended ? KEYEVENTF_EXTENDEDKEY : 0);
-
+    INPUT inputs[2]{make_key_input(virtual_key, false), make_key_input(virtual_key, true)};
     return SendInput(2, inputs, sizeof(INPUT)) == 2;
+}
+
+bool GlobalHotkeys::send_key_combo(const std::string& combo) {
+    std::string normalized = combo;
+    for (char& c : normalized) {
+        if (c == '<' || c == '>' || c == '-') c = '+';
+    }
+
+    std::stringstream ss(normalized);
+    std::string part;
+    std::vector<std::string> tokens;
+    while (std::getline(ss, part, '+')) {
+        std::string cleaned = to_lower(trim(part));
+        if (!cleaned.empty()) {
+            tokens.push_back(std::move(cleaned));
+        }
+    }
+
+    if (tokens.empty()) {
+        return false;
+    }
+
+    const WORD vk = static_cast<WORD>(parse_vk(tokens.back()));
+    if (vk == 0) {
+        return false;
+    }
+
+    std::vector<WORD> modifiers;
+    for (size_t i = 0; i + 1 < tokens.size(); ++i) {
+        const auto& m = tokens[i];
+        if (m == "ctrl" || m == "control") {
+            modifiers.push_back(VK_CONTROL);
+        } else if (m == "alt" || m == "mod1") {
+            modifiers.push_back(VK_MENU);
+        } else if (m == "shift") {
+            modifiers.push_back(VK_SHIFT);
+        } else if (m == "super" || m == "win" || m == "mod4") {
+            modifiers.push_back(VK_LWIN);
+        }
+    }
+
+    std::vector<INPUT> inputs;
+    inputs.reserve(modifiers.size() * 2 + 2);
+    for (const WORD modifier : modifiers) {
+        inputs.push_back(make_key_input(modifier, false));
+    }
+    inputs.push_back(make_key_input(vk, false));
+    inputs.push_back(make_key_input(vk, true));
+    for (auto it = modifiers.rbegin(); it != modifiers.rend(); ++it) {
+        inputs.push_back(make_key_input(*it, true));
+    }
+
+    return SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT)) ==
+           static_cast<UINT>(inputs.size());
+}
+
+FocusedApp GlobalHotkeys::detect_focused_app() {
+    const HWND hwnd = GetForegroundWindow();
+    if (!hwnd) {
+        return FocusedApp::OTHER;
+    }
+
+    std::wstring identity;
+    wchar_t buffer[512]{};
+    if (GetWindowTextW(hwnd, buffer, 512) > 0) {
+        identity += buffer;
+        identity += L' ';
+    }
+    if (GetClassNameW(hwnd, buffer, 512) > 0) {
+        identity += buffer;
+    }
+
+    return classify_identity(identity);
 }
 
 }  // namespace mint_ink
