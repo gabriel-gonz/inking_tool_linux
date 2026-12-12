@@ -181,13 +181,16 @@ Los directorios de compilación (`build/`, `build-linux/`, `build-win/`) y los r
 
 Los iconos de `assets/` se regeneran con `python3 packaging/icon/generate-icons.py` (requiere Pillow; el SVG es la fuente del diseño).
 
-Los iconos de los botones de la barra viven en `assets/icons/` (64x64, contenido recortado y encajado al 92 % del lienzo, ~87 KB en total). La variante activa es la **mixta**: v2 para los nueve iconos de herramientas (tienen la base completa) y v3 para flechas, cronómetro, rotar y cerrar. Si reemplazas alguna ilustración de origen, regenera las versiones ligeras con:
+Los iconos de los botones de la barra viven en `assets/icons/` (17 PNG de 64x64 generados sobre una rejilla de 24, ~35 KB en total). El set activo es el **plano sólido**: silueta blanca rellena con acentos de color semánticos, pensado para leerse sobre el fondo normal (`#31363b`), el hover (`#42484f`) y el azul de herramienta activa (`#2563eb`). Para regenerarlos o comparar los tres tratamientos disponibles:
 
 ```bash
-python3 packaging/icon/optimize-toolbar-icons.py            # mixta v2 + v3 (por defecto)
-python3 packaging/icon/optimize-toolbar-icons.py --variant 3  # variante 3
-python3 packaging/icon/optimize-toolbar-icons.py --variant 2  # variante 2
-python3 packaging/icon/optimize-toolbar-icons.py --variant 1  # variante 1
+python3 packaging/icon/generate-toolbar-icons.py                 # set activo (sólido)
+python3 packaging/icon/generate-toolbar-icons.py --style line    # contorno blanco + acentos
+python3 packaging/icon/generate-toolbar-icons.py --style color   # cuerpo de color + halo blanco
+
+# las tres propuestas y sus hojas de contactos
+python3 packaging/icon/generate-toolbar-icons.py --style all \
+    --out /tmp/propuestas --preview /tmp/propuestas
 ```
 
-La aplicación carga siempre `assets/icons/`; las ilustraciones originales no se incluyen en el `.deb` ni en el ZIP de Windows.
+El generador solo necesita Pillow. La aplicación carga siempre `assets/icons/`; las ilustraciones originales no se incluyen en el `.deb` ni en el ZIP de Windows.
