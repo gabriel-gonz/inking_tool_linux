@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <utility>
@@ -474,13 +475,65 @@ bool CairoRenderer::render_transparent_strokes_png(const std::vector<VectorStrok
                                                    int ref_w,
                                                    int ref_h,
                                                    const std::filesystem::path& output_png,
+                                                   RenderedStrokesPng* out_info,
                                                    std::string* error_out) {
     if (ref_w <= 0 || ref_h <= 0) {
         if (error_out) *error_out = "Dimensiones de referencia inválidas.";
         return false;
     }
 
-    cairo_surface_t* out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ref_w, ref_h);
+    // Recortar al área real de los trazos para no cubrir toda la diapositiva.
+    bool has_bounds = false;
+    double min_x = 0.0;
+    double min_y = 0.0;
+    double max_x = 0.0;
+    double max_y = 0.0;
+    for (const auto& s : strokes) {
+        if (s.points.empty()) continue;
+        const auto& b = s.bounding_box;
+        const double pad = std::max(8.0, s.base_width_px * 0.75 + 6.0);
+        const double bx0 = b.min_x - pad;
+        const double by0 = b.min_y - pad;
+        const double bx1 = b.max_x + pad;
+        const double by1 = b.max_y + pad;
+        if (!has_bounds) {
+            min_x = bx0; min_y = by0; max_x = bx1; max_y = by1; has_bounds = true;
+        } else {
+            min_x = std::min(min_x, bx0);
+            min_y = std::min(min_y, by0);
+            max_x = std::max(max_x, bx1);
+            max_y = std::max(max_y, by1);
+        }
+    }
+
+    const double ref_x0 = static_cast<double>(ref_x);
+    const double ref_y0 = static_cast<double>(ref_y);
+    const double ref_x1 = ref_x0 + static_cast<double>(ref_w);
+    const double ref_y1 = ref_y0 + static_cast<double>(ref_h);
+
+    if (!has_bounds) {
+        // Nada que dibujar; no debe generar overlay.
+        if (error_out) *error_out = "No hay trazos para renderizar.";
+        return false;
+    }
+
+    min_x = std::max(min_x, ref_x0);
+    min_y = std::max(min_y, ref_y0);
+    max_x = std::min(max_x, ref_x1);
+    max_y = std::min(max_y, ref_y1);
+    if (max_x <= min_x || max_y <= min_y) {
+        if (error_out) *error_out = "Los trazos quedan fuera del área de la diapositiva.";
+        return false;
+    }
+
+    const int img_x = static_cast<int>(std::floor(min_x - ref_x0));
+    const int img_y = static_cast<int>(std::floor(min_y - ref_y0));
+    const int img_x2 = static_cast<int>(std::ceil(max_x - ref_x0));
+    const int img_y2 = static_cast<int>(std::ceil(max_y - ref_y0));
+    const int img_w = std::clamp(img_x2 - img_x, 1, ref_w);
+    const int img_h = std::clamp(img_y2 - img_y, 1, ref_h);
+
+    cairo_surface_t* out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, img_w, img_h);
     if (cairo_surface_status(out) != CAIRO_STATUS_SUCCESS) {
         if (error_out) *error_out = "No se pudo crear superficie transparente.";
         cairo_surface_destroy(out);
@@ -494,7 +547,8 @@ bool CairoRenderer::render_transparent_strokes_png(const std::vector<VectorStrok
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 
     render_strokes_to_context(cr, strokes,
-                              static_cast<double>(ref_x), static_cast<double>(ref_y),
+                              ref_x0 + static_cast<double>(img_x),
+                              ref_y0 + static_cast<double>(img_y),
                               1.0, 1.0);
     cairo_destroy(cr);
 
@@ -512,7 +566,18 @@ bool CairoRenderer::render_transparent_strokes_png(const std::vector<VectorStrok
         return false;
     }
     file.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
-    return file.good();
+    if (!file.good()) {
+        if (error_out) *error_out = "No se pudo escribir PNG de anotación.";
+        return false;
+    }
+
+    if (out_info) {
+        out_info->image_x = img_x;
+        out_info->image_y = img_y;
+        out_info->image_w = img_w;
+        out_info->image_h = img_h;
+    }
+    return true;
 }
 
 }  // namespace mint_ink

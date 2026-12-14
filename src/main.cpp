@@ -467,7 +467,8 @@ int main(int argc, char** argv) {
             return false;
         }
         sync_presentation_canvas();
-        if (!presentation.has_any_annotations()) {
+        const bool has_touched_pages = !presentation.pages().empty();
+        if (!has_touched_pages) {
             show_desktop_notification("Sin trazos", "No hay trazos para guardar en este documento.", "dialog-warning");
             return false;
         }

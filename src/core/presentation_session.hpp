@@ -41,6 +41,7 @@ struct PageAnnotations {
     int ref_y{0};
     int ref_w{0};
     int ref_h{0};
+    bool touched{false}; // true = el usuario modificó esta página en esta sesión
     std::vector<VectorStroke> strokes;
 };
 

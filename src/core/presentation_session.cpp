@@ -62,10 +62,8 @@ void PresentationSession::sync_current_page(const CanvasState& canvas,
                                               int canvas_w, int canvas_h,
                                               int ref_x, int ref_y, int ref_w, int ref_h) {
     if (!document_.valid()) return;
-    if (canvas.strokes().empty()) {
-        pages_.erase(current_page_);
-        return;
-    }
+    // Guardar siempre la entrada de la página (aunque esté vacía) para poder
+    // distinguir "página tocada y limpiada" de "página no tocada" al exportar.
     PageAnnotations entry;
     entry.page_number = current_page_;
     entry.canvas_width = std::max(1, canvas_w);

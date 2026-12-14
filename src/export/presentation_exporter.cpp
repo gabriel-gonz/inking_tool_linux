@@ -81,16 +81,25 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
     skip_names = set()
     injected = {}
 
-    # Remove previous MintInk media (idempotent re-save).
+    touched = set(int(k) for k in pages.keys())
+
+    # Remove previous MintInk media only for pages touched by this session.
+    # (No tocar páginas no modificadas: conserva trazos guardados anteriormente.)
     for name in zin.namelist():
         base = os.path.basename(name)
         if base.startswith("mint_ink_slide_") and base.lower().endswith(".png"):
-            skip_names.add(name)
+            try:
+                n = int(base[len("mint_ink_slide_"):-len(".png")])
+            except Exception:
+                continue
+            if n in touched:
+                skip_names.add(name)
 
-    # Clean all slides/rels of previous MintInk overlays (handles removed pages too).
-    for name in zin.namelist():
-        if name.startswith("ppt/slides/_rels/slide") and name.endswith(".xml.rels"):
-            rels_root = ET.fromstring(zin.read(name))
+    # Clean only touched slides/rels of previous MintInk overlays.
+    for page_num in touched:
+        rels_name = f"ppt/slides/_rels/slide{page_num}.xml.rels"
+        if rels_name in zin.namelist():
+            rels_root = ET.fromstring(zin.read(rels_name))
             removed_ids = set()
             changed = False
             for rel in list(rels_root):
@@ -101,30 +110,53 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
                     rels_root.remove(rel)
                     changed = True
             if changed:
-                injected[name] = ET.tostring(rels_root, encoding="utf-8", xml_declaration=True)
-                skip_names.add(name)
-            # store removed ids for paired slide cleanup below
-            injected.setdefault("__removed_ids__" + name, removed_ids)
+                injected[rels_name] = ET.tostring(rels_root, encoding="utf-8", xml_declaration=True)
+                skip_names.add(rels_name)
 
-        if name.startswith("ppt/slides/slide") and name.endswith(".xml"):
-            slide_root = ET.fromstring(zin.read(name))
+        slide_xml_name = f"ppt/slides/slide{page_num}.xml"
+        if slide_xml_name in zin.namelist():
+            slide_root = ET.fromstring(zin.read(slide_xml_name))
             sp_tree = slide_root.find(f".//{{{NS_P}}}spTree")
-            if sp_tree is None:
-                continue
-            changed = False
-            for pic in list(sp_tree.findall(f"{{{NS_P}}}pic")):
-                if is_mint_ink_pic(pic):
-                    sp_tree.remove(pic)
-                    changed = True
-            if changed:
-                injected[name] = ET.tostring(slide_root, encoding="utf-8", xml_declaration=True)
-                skip_names.add(name)
+            if sp_tree is not None:
+                changed = False
+                for pic in list(sp_tree.findall(f"{{{NS_P}}}pic")):
+                    if is_mint_ink_pic(pic):
+                        sp_tree.remove(pic)
+                        changed = True
+                if changed:
+                    injected[slide_xml_name] = ET.tostring(slide_root, encoding="utf-8", xml_declaration=True)
+                    skip_names.add(slide_xml_name)
 
     # Drop helper keys from injected map.
     for k in [k for k in injected.keys() if k.startswith("__removed_ids__")]:
         del injected[k]
 
-    for page_num, png_path in pages.items():
+    for page_num, page_info in pages.items():
+        # Compat: formato antiguo {"page":"path.png"}
+        if isinstance(page_info, str):
+            page_info = {"png": page_info, "x": 0, "y": 0, "w": 0, "h": 0, "ref_w": 0, "ref_h": 0}
+        if page_info.get("empty") or not page_info.get("png"):
+            # Página tocada pero sin trazos: ya se limpió el overlay previo arriba.
+            continue
+        png_path = page_info["png"]
+        off_x = int(page_info.get("x", 0))
+        off_y = int(page_info.get("y", 0))
+        img_w = int(page_info.get("w", 0))
+        img_h = int(page_info.get("h", 0))
+        ref_w = int(page_info.get("ref_w", 0)) or 1
+        ref_h = int(page_info.get("ref_h", 0)) or 1
+
+        # Mapear recorte (px en coordenadas de referencia) a EMUs de la diapositiva.
+        slide_cx = int(float(cx))
+        slide_cy = int(float(cy))
+        if img_w > 0 and img_h > 0:
+            x_emu = int(round(off_x * slide_cx / ref_w))
+            y_emu = int(round(off_y * slide_cy / ref_h))
+            cx_emu = max(1, int(round(img_w * slide_cx / ref_w)))
+            cy_emu = max(1, int(round(img_h * slide_cy / ref_h)))
+        else:
+            x_emu, y_emu, cx_emu, cy_emu = 0, 0, slide_cx, slide_cy
+
         slide_xml_name = f"ppt/slides/slide{page_num}.xml"
         rels_name = f"ppt/slides/_rels/slide{page_num}.xml.rels"
         media_name = f"ppt/media/mint_ink_slide_{page_num}.png"
@@ -168,8 +200,8 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
 
             sp_pr = ET.SubElement(pic, f"{{{NS_P}}}spPr")
             xfrm = ET.SubElement(sp_pr, f"{{{NS_A}}}xfrm")
-            ET.SubElement(xfrm, f"{{{NS_A}}}off", x="0", y="0")
-            ET.SubElement(xfrm, f"{{{NS_A}}}ext", cx=str(cx), cy=str(cy))
+            ET.SubElement(xfrm, f"{{{NS_A}}}off", x=str(x_emu), y=str(y_emu))
+            ET.SubElement(xfrm, f"{{{NS_A}}}ext", cx=str(cx_emu), cy=str(cy_emu))
             prst_geom = ET.SubElement(sp_pr, f"{{{NS_A}}}prstGeom", prst="rect")
             ET.SubElement(prst_geom, f"{{{NS_A}}}avLst")
 
@@ -218,14 +250,39 @@ bool export_pptx(const PresentationSession& session,
     manifest["pages"] = nlohmann::json::object();
 
     for (const auto& [page_num, ann] : session.pages()) {
-        if (ann.strokes.empty()) continue;
-        const std::filesystem::path png_path = tmp_dir / ("slide_" + std::to_string(page_num) + ".png");
+        const std::string key = std::to_string(page_num);
+        // Página tocada pero sin trazos: incluirla para que el script elimine
+        // cualquier overlay previo de esa página (y no toque las demás).
+        if (ann.strokes.empty()) {
+            manifest["pages"][key] = {{"empty", true}};
+            continue;
+        }
+
+        const std::filesystem::path png_path = tmp_dir / ("slide_" + key + ".png");
+        CairoRenderer::RenderedStrokesPng info{};
+        std::string render_err;
         if (!CairoRenderer::render_transparent_strokes_png(
-                ann.strokes, ann.ref_x, ann.ref_y, ann.ref_w, ann.ref_h, png_path, error_out)) {
+                ann.strokes, ann.ref_x, ann.ref_y, ann.ref_w, ann.ref_h,
+                png_path, &info, &render_err)) {
+            // Si no hay nada renderizable, tratar como página vacía tocada.
+            if (render_err.find("No hay trazos") != std::string::npos ||
+                render_err.find("fuera del área") != std::string::npos) {
+                manifest["pages"][key] = {{"empty", true}};
+                continue;
+            }
+            if (error_out) *error_out = render_err;
             cleanup();
             return false;
         }
-        manifest["pages"][std::to_string(page_num)] = png_path.string();
+        manifest["pages"][key] = {
+            {"png", png_path.string()},
+            {"x", info.image_x},
+            {"y", info.image_y},
+            {"w", info.image_w},
+            {"h", info.image_h},
+            {"ref_w", ann.ref_w},
+            {"ref_h", ann.ref_h}
+        };
     }
 
     const std::filesystem::path manifest_path = tmp_dir / "manifest.json";
@@ -323,7 +380,8 @@ bool PresentationExporter::export_annotated(const PresentationSession& session,
         if (error_out) *error_out = "No hay ningún documento detectado.";
         return false;
     }
-    if (!session.has_any_annotations()) {
+    const bool has_touched_pages = !session.pages().empty();
+    if (!has_touched_pages) {
         if (error_out) *error_out = "No hay trazos dibujados para guardar.";
         return false;
     }
