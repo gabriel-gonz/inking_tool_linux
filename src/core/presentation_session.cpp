@@ -21,11 +21,13 @@ bool PresentationSession::set_document(const DetectedDocument& doc, CanvasState&
     if (!doc.valid()) return false;
 
     if (document_.file_path == doc.file_path) {
-        // Same document: update window geometry in case it moved/resized.
+        // Same document: update window geometry/state in case it moved/resized
+        // or switched to/from fullscreen presentation mode.
         document_.win_x = doc.win_x;
         document_.win_y = doc.win_y;
         document_.win_w = doc.win_w;
         document_.win_h = doc.win_h;
+        document_.is_fullscreen = doc.is_fullscreen;
         document_.window_title = doc.window_title;
         return false;
     }
@@ -114,11 +116,7 @@ bool PresentationSession::has_any_annotations() const noexcept {
 
 std::filesystem::path PresentationSession::annotated_output_path() const {
     if (!document_.valid()) return {};
-    std::filesystem::path orig(document_.file_path);
-    std::filesystem::path dir = orig.parent_path();
-    std::string stem = orig.stem().string();
-    std::string ext = orig.extension().string();
-    return dir / (stem + "_anotado" + ext);
+    return std::filesystem::path(document_.file_path);
 }
 
 }  // namespace mint_ink

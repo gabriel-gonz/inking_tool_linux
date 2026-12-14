@@ -63,6 +63,15 @@ ET.register_namespace("p", NS_P)
 ET.register_namespace("a", NS_A)
 ET.register_namespace("r", NS_R)
 
+
+def is_mint_ink_pic(pic):
+    for cNvPr in pic.iter(f"{{{NS_P}}}cNvPr"):
+        name = cNvPr.attrib.get("name", "")
+        if name.startswith("MintInk_"):
+            return True
+    return False
+
+
 with zipfile.ZipFile(src_pptx, "r") as zin:
     pres_xml = ET.fromstring(zin.read("ppt/presentation.xml"))
     sld_sz = pres_xml.find(f".//{{{NS_P}}}sldSz")
@@ -72,6 +81,49 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
     skip_names = set()
     injected = {}
 
+    # Remove previous MintInk media (idempotent re-save).
+    for name in zin.namelist():
+        base = os.path.basename(name)
+        if base.startswith("mint_ink_slide_") and base.lower().endswith(".png"):
+            skip_names.add(name)
+
+    # Clean all slides/rels of previous MintInk overlays (handles removed pages too).
+    for name in zin.namelist():
+        if name.startswith("ppt/slides/_rels/slide") and name.endswith(".xml.rels"):
+            rels_root = ET.fromstring(zin.read(name))
+            removed_ids = set()
+            changed = False
+            for rel in list(rels_root):
+                target = rel.attrib.get("Target", "")
+                rid = rel.attrib.get("Id", "")
+                if "mint_ink_slide_" in target:
+                    removed_ids.add(rid)
+                    rels_root.remove(rel)
+                    changed = True
+            if changed:
+                injected[name] = ET.tostring(rels_root, encoding="utf-8", xml_declaration=True)
+                skip_names.add(name)
+            # store removed ids for paired slide cleanup below
+            injected.setdefault("__removed_ids__" + name, removed_ids)
+
+        if name.startswith("ppt/slides/slide") and name.endswith(".xml"):
+            slide_root = ET.fromstring(zin.read(name))
+            sp_tree = slide_root.find(f".//{{{NS_P}}}spTree")
+            if sp_tree is None:
+                continue
+            changed = False
+            for pic in list(sp_tree.findall(f"{{{NS_P}}}pic")):
+                if is_mint_ink_pic(pic):
+                    sp_tree.remove(pic)
+                    changed = True
+            if changed:
+                injected[name] = ET.tostring(slide_root, encoding="utf-8", xml_declaration=True)
+                skip_names.add(name)
+
+    # Drop helper keys from injected map.
+    for k in [k for k in injected.keys() if k.startswith("__removed_ids__")]:
+        del injected[k]
+
     for page_num, png_path in pages.items():
         slide_xml_name = f"ppt/slides/slide{page_num}.xml"
         rels_name = f"ppt/slides/_rels/slide{page_num}.xml.rels"
@@ -80,7 +132,9 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
             continue
 
         # Update .rels
-        if rels_name in zin.namelist():
+        if rels_name in injected:
+            rels_root = ET.fromstring(injected[rels_name])
+        elif rels_name in zin.namelist():
             rels_root = ET.fromstring(zin.read(rels_name))
         else:
             rels_root = ET.Element("Relationships", xmlns="http://schemas.openxmlformats.org/package/2006/relationships")
@@ -94,7 +148,10 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
         injected[rels_name] = ET.tostring(rels_root, encoding="utf-8", xml_declaration=True)
 
         # Update slide XML
-        slide_root = ET.fromstring(zin.read(slide_xml_name))
+        if slide_xml_name in injected:
+            slide_root = ET.fromstring(injected[slide_xml_name])
+        else:
+            slide_root = ET.fromstring(zin.read(slide_xml_name))
         sp_tree = slide_root.find(f".//{{{NS_P}}}spTree")
         if sp_tree is not None:
             pic = ET.SubElement(sp_tree, f"{{{NS_P}}}pic")
@@ -125,7 +182,10 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
 
     # Ensure png ContentType exists
     ct_name = "[Content_Types].xml"
-    ct_root = ET.fromstring(zin.read(ct_name))
+    if ct_name in injected:
+        ct_root = ET.fromstring(injected[ct_name])
+    else:
+        ct_root = ET.fromstring(zin.read(ct_name))
     has_png = any(el.attrib.get("Extension", "").lower() == "png" for el in ct_root)
     if not has_png:
         ET.SubElement(ct_root, "Default", Extension="png", ContentType="image/png")
@@ -138,6 +198,8 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
                 continue
             zout.writestr(item, zin.read(item.filename))
         for name, data in injected.items():
+            if isinstance(data, set):
+                continue
             zout.writestr(name, data)
 )PY";
 
@@ -267,20 +329,54 @@ bool PresentationExporter::export_annotated(const PresentationSession& session,
     }
 
     const std::filesystem::path target = session.annotated_output_path();
+    std::error_code ec;
+    const std::filesystem::path parent = target.parent_path().empty()
+        ? std::filesystem::current_path(ec)
+        : target.parent_path();
+    if (!parent.empty()) {
+        std::filesystem::create_directories(parent, ec);
+    }
+
+    const auto nonce = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::filesystem::path tmp_target = parent / (target.filename().string() + ".mintink_tmp_" + nonce + target.extension().string());
+
     bool ok = false;
     if (session.document().format == DocumentFormat::PPTX) {
-        ok = export_pptx(session, target, error_out);
+        ok = export_pptx(session, tmp_target, error_out);
     } else if (session.document().format == DocumentFormat::PDF) {
-        ok = export_pdf(session, target, error_out);
+        ok = export_pdf(session, tmp_target, error_out);
     } else {
         if (error_out) *error_out = "Formato de documento no soportado.";
         return false;
     }
 
-    if (ok && out_path) {
+    if (!ok) {
+        std::filesystem::remove(tmp_target, ec);
+        return false;
+    }
+
+    std::filesystem::rename(tmp_target, target, ec);
+    if (ec) {
+        // rename() no reemplaza en todos los casos (p. ej. Windows o FS distintos).
+        std::filesystem::remove(target, ec);
+        ec.clear();
+        std::filesystem::rename(tmp_target, target, ec);
+    }
+    if (ec) {
+        std::error_code ec2;
+        std::filesystem::copy_file(tmp_target, target,
+                                   std::filesystem::copy_options::overwrite_existing, ec2);
+        std::filesystem::remove(tmp_target, ec2);
+        if (ec2) {
+            if (error_out) *error_out = "No se pudo reemplazar el archivo original con las anotaciones.";
+            return false;
+        }
+    }
+
+    if (out_path) {
         *out_path = target;
     }
-    return ok;
+    return true;
 }
 
 }  // namespace mint_ink

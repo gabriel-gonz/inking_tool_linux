@@ -43,6 +43,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <vector>
 
@@ -440,12 +441,121 @@ int main(int argc, char** argv) {
         return mint_ink::path_to_utf8(sanitized.resolved_path);
     };
 
+    std::function<void(bool)> detect_and_sync_presentation;
+    bool presentation_dirty = false;
+    bool presentation_prompt_open = false;
+    bool pending_quit_after_prompt = false;
+    bool last_detected_pptx_fullscreen = false;
+    std::string last_detected_doc_path;
+    bool last_detected_doc_valid = false;
+    mint_ink::DocumentFormat last_detected_doc_format = mint_ink::DocumentFormat::UNKNOWN;
+
+    auto sync_presentation_canvas = [&]() {
+        if (!presentation.has_document()) return;
+        const auto mon = platform_session.current_monitor();
+        const auto& doc = presentation.document();
+        const int rx = std::max(0, doc.win_x - mon.x);
+        const int ry = std::max(0, doc.win_y - mon.y);
+        const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
+        const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+        presentation.sync_current_page(canvas, mon.width, mon.height, rx, ry, rw, rh);
+    };
+
+    std::function<bool(bool)> save_presentation_now = [&](bool show_success_notice) -> bool {
+        if (!presentation.has_document()) {
+            show_desktop_notification("Sin documento", "No se detectó ningún PDF o PPTX en pantalla.", "dialog-warning");
+            return false;
+        }
+        sync_presentation_canvas();
+        if (!presentation.has_any_annotations()) {
+            show_desktop_notification("Sin trazos", "No hay trazos para guardar en este documento.", "dialog-warning");
+            return false;
+        }
+        std::filesystem::path saved_path;
+        std::string err;
+        if (mint_ink::PresentationExporter::export_annotated(presentation, &saved_path, &err)) {
+            presentation_dirty = false;
+            if (show_success_notice) {
+                show_desktop_notification("Trazos guardados", saved_path.string().c_str(), "document-save");
+            }
+            return true;
+        }
+        show_desktop_notification("Error al guardar", err.c_str(), "dialog-error");
+        return false;
+    };
+
     auto quit_cleanly = [&]() {
         if (quitting) return;
         quitting = true;
         hotkeys.ungrab_all();
         (void)config_mgr.save(cfg);
         gtk_main_quit();
+    };
+
+    // Devuelve true si se puede continuar (guardado o descartado). false si el usuario canceló.
+    std::function<bool(bool)> maybe_prompt_save_presentation = [&](bool because_quit) -> bool {
+        if (presentation_prompt_open) return false;
+        if (!presentation_dirty || !presentation.has_document()) {
+            if (because_quit && !quitting) {
+                quit_cleanly();
+            }
+            return true;
+        }
+        sync_presentation_canvas();
+        if (!presentation.has_any_annotations()) {
+            presentation_dirty = false;
+            if (because_quit && !quitting) {
+                quit_cleanly();
+            }
+            return true;
+        }
+
+        presentation_prompt_open = true;
+        pending_quit_after_prompt = because_quit;
+
+        GtkWidget* dlg = gtk_message_dialog_new(
+            nullptr,
+            GTK_DIALOG_MODAL,
+            GTK_MESSAGE_QUESTION,
+            GTK_BUTTONS_NONE,
+            "Hay trazos sin guardar en esta presentación. ¿Quieres guardarlos en el archivo original?");
+        gtk_window_set_title(GTK_WINDOW(dlg), "Guardar trazos");
+        gtk_dialog_add_button(GTK_DIALOG(dlg), "No guardar", GTK_RESPONSE_NO);
+        gtk_dialog_add_button(GTK_DIALOG(dlg), "Cancelar", GTK_RESPONSE_CANCEL);
+        gtk_dialog_add_button(GTK_DIALOG(dlg), "Guardar", GTK_RESPONSE_YES);
+        gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_YES);
+
+        const gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
+        gtk_widget_destroy(dlg);
+        presentation_prompt_open = false;
+
+        if (resp == GTK_RESPONSE_YES) {
+            const bool saved = save_presentation_now(false);
+            if (saved && pending_quit_after_prompt && !quitting) {
+                pending_quit_after_prompt = false;
+                quit_cleanly();
+                return true;
+            }
+            if (!saved) {
+                pending_quit_after_prompt = false;
+                return false; // error al guardar: no continuar/cerrar
+            }
+            pending_quit_after_prompt = false;
+            return true;
+        }
+
+        if (resp == GTK_RESPONSE_NO) {
+            presentation_dirty = false;
+            if (pending_quit_after_prompt && !quitting) {
+                pending_quit_after_prompt = false;
+                quit_cleanly();
+            }
+            return true;
+        }
+
+        // Cancelar: mantener trazos y no cerrar.
+        pending_quit_after_prompt = false;
+        return false;
     };
 
     mint_ink::DBusHandlers ipc_handlers{};
@@ -541,18 +651,25 @@ int main(int argc, char** argv) {
         toolbar.sync_tool_state(canvas.active_tool(), canvas.backdrop_mode(), canvas.selected_color());
     };
     ui_cbs.on_undo = [&]() {
-        canvas.undo();
-        redraw_canvas();
+        if (canvas.undo()) {
+            if (presentation.has_document()) presentation_dirty = true;
+            redraw_canvas();
+        }
     };
     ui_cbs.on_redo = [&]() {
-        canvas.redo();
-        redraw_canvas();
+        if (canvas.redo()) {
+            if (presentation.has_document()) presentation_dirty = true;
+            redraw_canvas();
+        }
     };
     ui_cbs.on_clear = [&]() {
-        canvas.clear_canvas();
-        redraw_canvas();
+        if (canvas.clear_canvas()) {
+            if (presentation.has_document()) presentation_dirty = true;
+            redraw_canvas();
+        }
     };
-    auto detect_and_sync_presentation = [&](bool run_visual_match) {
+
+    detect_and_sync_presentation = [&](bool run_visual_match) {
 #ifdef _WIN32
         auto detected = mint_ink::DocumentDetector::detect_visible_document(
             platform_session.canvas_window(), toolbar.native_window_id());
@@ -560,12 +677,32 @@ int main(int argc, char** argv) {
         auto detected = mint_ink::DocumentDetector::detect_visible_document(
             platform_session.display(), platform_session.canvas_window(), toolbar.native_window_id());
 #endif
+        const bool detected_valid = detected.has_value();
+        const std::string detected_path = detected_valid ? detected->file_path : std::string{};
+        const auto detected_format = detected_valid ? detected->format : mint_ink::DocumentFormat::UNKNOWN;
+        const bool detected_pptx_fullscreen = detected_valid &&
+            detected->format == mint_ink::DocumentFormat::PPTX && detected->is_fullscreen;
+
+        const bool pptx_left_fullscreen = last_detected_pptx_fullscreen && !detected_pptx_fullscreen;
+        const bool doc_changed = last_detected_doc_valid && detected_valid && last_detected_doc_path != detected_path;
+        const bool doc_closed = last_detected_doc_valid && !detected_valid;
+
+        if ((pptx_left_fullscreen || doc_changed || doc_closed) && presentation_dirty) {
+            // Sincronizar con la última geometría conocida antes de preguntar.
+            sync_presentation_canvas();
+            (void)maybe_prompt_save_presentation(false);
+        }
+
         if (!detected.has_value()) {
             toolbar.sync_presentation_status(
                 presentation.has_document(),
                 presentation.document().display_name,
                 presentation.current_page(),
                 presentation.total_pages());
+            last_detected_doc_valid = false;
+            last_detected_doc_path.clear();
+            last_detected_doc_format = mint_ink::DocumentFormat::UNKNOWN;
+            last_detected_pptx_fullscreen = false;
             return;
         }
 
@@ -578,6 +715,7 @@ int main(int argc, char** argv) {
         const bool is_new_doc = presentation.set_document(
             *detected, canvas, mon.width, mon.height, rx, ry, rw, rh);
         if (is_new_doc) {
+            presentation_dirty = false;
             std::vector<mint_ink::GrayThumbnail> thumbs;
             if (mint_ink::ThumbnailLoader::load_thumbnails(*detected, thumbs)) {
                 page_matcher.set_thumbnails(std::move(thumbs));
@@ -610,6 +748,11 @@ int main(int argc, char** argv) {
         toolbar.sync_presentation_status(
             true, presentation.document().display_name,
             presentation.current_page(), presentation.total_pages());
+
+        last_detected_doc_valid = detected_valid;
+        last_detected_doc_path = detected_path;
+        last_detected_doc_format = detected_format;
+        last_detected_pptx_fullscreen = detected_pptx_fullscreen;
     };
 
     auto schedule_presentation_resync = [&]() {
@@ -748,25 +891,7 @@ int main(int argc, char** argv) {
     };
     ui_cbs.on_save_presentation = [&]() {
         detect_and_sync_presentation(true);
-        if (!presentation.has_document()) {
-            show_desktop_notification("Sin documento", "No se detectó ningún PDF o PPTX en pantalla.", "dialog-warning");
-            return;
-        }
-        const auto mon = platform_session.current_monitor();
-        const auto& doc = presentation.document();
-        const int rx = std::max(0, doc.win_x - mon.x);
-        const int ry = std::max(0, doc.win_y - mon.y);
-        const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-        const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
-        presentation.sync_current_page(canvas, mon.width, mon.height, rx, ry, rw, rh);
-
-        std::filesystem::path saved_path;
-        std::string err;
-        if (mint_ink::PresentationExporter::export_annotated(presentation, &saved_path, &err)) {
-            show_desktop_notification("Presentación guardada", saved_path.string().c_str(), "document-save");
-        } else {
-            show_desktop_notification("Error al guardar", err.c_str(), "dialog-error");
-        }
+        (void)save_presentation_now(true);
     };
     ui_cbs.on_adjust_page = [&](int delta) {
         if (!presentation.has_document()) return;
@@ -832,7 +957,13 @@ int main(int argc, char** argv) {
         sync_overlay_interactivity();
         sync_timer_ui();
     };
-    ui_cbs.on_quit = quit_cleanly;
+    ui_cbs.on_quit = [&]() {
+        if (presentation_dirty && presentation.has_document()) {
+            (void)maybe_prompt_save_presentation(true);
+            return;
+        }
+        quit_cleanly();
+    };
 
     toolbar.init(cfg, ui_cbs);
     timer_hud.init();

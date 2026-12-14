@@ -220,6 +220,19 @@ std::optional<std::string> resolve_recent_by_stem(const std::string& stem, Docum
     return match;
 }
 
+bool rect_covers_monitor(const RECT& rc) {
+    const HMONITOR mon = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(mon, &mi)) return false;
+    const RECT& mr = mi.rcMonitor;
+    const LONG tol = 40;
+    return std::abs(rc.left - mr.left) <= tol &&
+           std::abs(rc.top - mr.top) <= tol &&
+           std::abs(rc.right - mr.right) <= tol &&
+           std::abs(rc.bottom - mr.bottom) <= tol;
+}
+
 }  // namespace
 
 std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
@@ -297,6 +310,7 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         doc.win_y = rc.top;
         doc.win_w = ww;
         doc.win_h = wh;
+        doc.is_fullscreen = rect_covers_monitor(rc);
         doc.window_title = title;
         return doc;
     }
