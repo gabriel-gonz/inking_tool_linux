@@ -1,10 +1,13 @@
 #include "core/canvas_state.hpp"
 #include "core/config_manager.hpp"
+#include "core/document_title_parser.hpp"
 #include "core/eraser.hpp"
 #include "core/path_sanitizer.hpp"
+#include "core/presentation_session.hpp"
 #include "core/timer_engine.hpp"
 #include "core/types.hpp"
 #include "core/utf8_paths.hpp"
+#include "core/visual_page_matcher.hpp"
 #include "ui/toolbar_layout.hpp"
 
 #include <gtest/gtest.h>
@@ -299,5 +302,84 @@ TEST(ToolbarLayoutTest, AdaptsToScreenDimensionsAndRotation) {
     EXPECT_GT(uhd.icon_px, 28);
 }
 
+TEST(DocumentTitleParserTest, ExtractsPptxAndPdfFromCommonTitles) {
+    const auto onlyoffice = extract_document_candidate_from_title("Clase_01.pptx - ONLYOFFICE");
+    ASSERT_TRUE(onlyoffice.has_value());
+    EXPECT_EQ(onlyoffice->filename, "Clase_01.pptx");
+    EXPECT_EQ(onlyoffice->format, DocumentFormat::PPTX);
+
+    const auto okular = extract_document_candidate_from_title("Apuntes Finales.pdf \xE2\x80\x94 Okular");
+    ASSERT_TRUE(okular.has_value());
+    EXPECT_EQ(okular->filename, "Apuntes Finales.pdf");
+    EXPECT_EQ(okular->format, DocumentFormat::PDF);
+
+    const auto chrome = extract_document_candidate_from_title("*informe.pdf - Google Chrome");
+    ASSERT_TRUE(chrome.has_value());
+    EXPECT_EQ(chrome->filename, "informe.pdf");
+    EXPECT_EQ(chrome->format, DocumentFormat::PDF);
+
+    EXPECT_FALSE(extract_document_candidate_from_title("Terminal - bash").has_value());
+}
+
+TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {
+    CanvasState canvas;
+    PresentationSession session;
+
+    DetectedDocument doc;
+    doc.file_path = "/tmp/demo_slides.pptx";
+    doc.display_name = "demo_slides.pptx";
+    doc.format = DocumentFormat::PPTX;
+    doc.win_w = 1280;
+    doc.win_h = 720;
+
+    EXPECT_TRUE(session.set_document(doc, canvas, 1920, 1080, 100, 50, 1280, 720));
+    EXPECT_EQ(session.current_page(), 1);
+    EXPECT_EQ(session.annotated_output_path().string(), "/tmp/demo_slides.pptx");
+
+    canvas.set_tool(ToolType::PEN);
+    ASSERT_TRUE(canvas.begin_stroke(150.0, 150.0, 1.0, 10));
+    ASSERT_TRUE(canvas.append_stroke_point(250.0, 250.0, 1.0, 20));
+    ASSERT_TRUE(canvas.end_stroke());
+
+    session.switch_page(3, canvas, 1920, 1080, 100, 50, 1280, 720);
+    EXPECT_EQ(session.current_page(), 3);
+    EXPECT_TRUE(canvas.strokes().empty());
+
+    session.switch_page(1, canvas, 1920, 1080, 100, 50, 1280, 720);
+    EXPECT_EQ(session.current_page(), 1);
+    EXPECT_EQ(canvas.strokes().size(), 1u);
+}
+
+TEST(VisualPageMatcherTest, MatchesClosestPageThumbnail) {
+    GrayThumbnail t1{4, 4, {
+        10, 10, 200, 200,
+        10, 10, 200, 200,
+        10, 10, 200, 200,
+        10, 10, 200, 200
+    }};
+    GrayThumbnail t2{4, 4, {
+        220, 220, 20, 20,
+        220, 220, 20, 20,
+        20, 20, 220, 220,
+        20, 20, 220, 220
+    }};
+
+    VisualPageMatcher matcher;
+    matcher.set_thumbnails({t1, t2});
+
+    // Slightly dimmed version of page 2
+    GrayThumbnail capture{4, 4, {
+        200, 200, 30, 30,
+        200, 200, 30, 30,
+        30, 30, 200, 200,
+        30, 30, 200, 200
+    }};
+
+    const auto matched = matcher.match_page(capture, 0.7);
+    ASSERT_TRUE(matched.has_value());
+    EXPECT_EQ(*matched, 2);
+}
+
 }  // namespace
 }  // namespace mint_ink
+

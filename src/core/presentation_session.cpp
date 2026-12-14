@@ -1,0 +1,122 @@
+#include "core/presentation_session.hpp"
+
+#include <algorithm>
+#include <cctype>
+
+namespace mint_ink {
+
+DocumentFormat detect_format_from_path(const std::string& path) {
+    std::filesystem::path p(path);
+    std::string ext = p.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (ext == ".pdf") return DocumentFormat::PDF;
+    if (ext == ".pptx") return DocumentFormat::PPTX;
+    return DocumentFormat::UNKNOWN;
+}
+
+bool PresentationSession::set_document(const DetectedDocument& doc, CanvasState& canvas,
+                                       int canvas_w, int canvas_h,
+                                       int ref_x, int ref_y, int ref_w, int ref_h) {
+    if (!doc.valid()) return false;
+
+    if (document_.file_path == doc.file_path) {
+        // Same document: update window geometry/state in case it moved/resized
+        // or switched to/from fullscreen presentation mode.
+        document_.win_x = doc.win_x;
+        document_.win_y = doc.win_y;
+        document_.win_w = doc.win_w;
+        document_.win_h = doc.win_h;
+        document_.is_fullscreen = doc.is_fullscreen;
+        document_.window_title = doc.window_title;
+        return false;
+    }
+
+    if (document_.valid()) {
+        sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
+    }
+
+    document_ = doc;
+    if (document_.display_name.empty()) {
+        document_.display_name = std::filesystem::path(document_.file_path).filename().string();
+    }
+    pages_.clear();
+    current_page_ = 1;
+    total_pages_ = 0;
+
+    // Preserve any strokes drawn right before detection attached to page 1.
+    if (!canvas.strokes().empty()) {
+        sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
+    }
+    return true;
+}
+
+void PresentationSession::clear_document() {
+    document_ = DetectedDocument{};
+    current_page_ = 1;
+    total_pages_ = 0;
+    pages_.clear();
+}
+
+void PresentationSession::sync_current_page(const CanvasState& canvas,
+                                              int canvas_w, int canvas_h,
+                                              int ref_x, int ref_y, int ref_w, int ref_h) {
+    if (!document_.valid()) return;
+    if (canvas.strokes().empty()) {
+        pages_.erase(current_page_);
+        return;
+    }
+    PageAnnotations entry;
+    entry.page_number = current_page_;
+    entry.canvas_width = std::max(1, canvas_w);
+    entry.canvas_height = std::max(1, canvas_h);
+    entry.ref_x = ref_x;
+    entry.ref_y = ref_y;
+    entry.ref_w = ref_w > 0 ? ref_w : entry.canvas_width;
+    entry.ref_h = ref_h > 0 ? ref_h : entry.canvas_height;
+    entry.strokes = canvas.strokes();
+    pages_[current_page_] = std::move(entry);
+}
+
+void PresentationSession::switch_page(int new_page, CanvasState& canvas,
+                                      int canvas_w, int canvas_h,
+                                      int ref_x, int ref_y, int ref_w, int ref_h) {
+    if (!document_.valid()) return;
+    int clamped = std::max(1, new_page);
+    if (total_pages_ > 0) {
+        clamped = std::min(clamped, total_pages_);
+    }
+    if (clamped == current_page_) return;
+
+    sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
+    current_page_ = clamped;
+
+    auto it = pages_.find(current_page_);
+    if (it != pages_.end()) {
+        canvas.replace_strokes(it->second.strokes);
+    } else {
+        canvas.replace_strokes({});
+    }
+}
+
+void PresentationSession::set_total_pages(int total_pages) {
+    total_pages_ = std::max(0, total_pages);
+    if (total_pages_ > 0 && current_page_ > total_pages_) {
+        current_page_ = total_pages_;
+    }
+}
+
+bool PresentationSession::has_any_annotations() const noexcept {
+    for (const auto& [page, ann] : pages_) {
+        (void)page;
+        if (!ann.strokes.empty()) return true;
+    }
+    return false;
+}
+
+std::filesystem::path PresentationSession::annotated_output_path() const {
+    if (!document_.valid()) return {};
+    return std::filesystem::path(document_.file_path);
+}
+
+}  // namespace mint_ink

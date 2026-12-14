@@ -23,6 +23,9 @@ add_library(mint_ink_core STATIC
     src/core/canvas_state.cpp
     src/core/eraser.cpp
     src/core/timer_engine.cpp
+    src/core/presentation_session.cpp
+    src/core/visual_page_matcher.cpp
+    src/core/document_title_parser.cpp
 )
 target_include_directories(mint_ink_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(mint_ink_core PUBLIC nlohmann_json::nlohmann_json)
@@ -42,6 +45,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
     add_executable(mint-ink-toolbar
         src/main.cpp
         src/graphics/cairo_renderer.cpp
+        src/export/thumbnail_loader.cpp
+        src/export/presentation_exporter.cpp
         src/ui/floating_toolbar.cpp
         src/ui/timer_popover.cpp
         src/ui/popup_window.cpp
@@ -68,6 +73,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
             src/platform/win32/win32_monitor.cpp
             src/platform/win32/global_hotkeys.cpp
             src/platform/win32/user_dirs.cpp
+            src/platform/win32/win32_document_detector.cpp
             src/ipc/win32_ipc_controller.cpp
         )
         target_link_libraries(mint-ink-toolbar PRIVATE
@@ -94,6 +100,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
             src/platform/x11/xrandr_monitor.cpp
             src/platform/x11/global_hotkeys.cpp
             src/platform/x11/user_dirs.cpp
+            src/platform/x11/x11_document_detector.cpp
             src/ipc/dbus_controller.cpp
         )
         target_link_libraries(mint-ink-toolbar PRIVATE

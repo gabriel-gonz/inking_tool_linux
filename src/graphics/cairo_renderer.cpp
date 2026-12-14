@@ -452,4 +452,67 @@ bool CairoRenderer::export_annotated_png(cairo_surface_t* desktop_snapshot,
     return true;
 }
 
+void CairoRenderer::render_strokes_to_context(cairo_t* cr,
+                                              const std::vector<VectorStroke>& strokes,
+                                              double offset_x,
+                                              double offset_y,
+                                              double scale_x,
+                                              double scale_y) {
+    if (!cr || strokes.empty()) return;
+    cairo_save(cr);
+    cairo_scale(cr, scale_x, scale_y);
+    cairo_translate(cr, -offset_x, -offset_y);
+    for (const auto& stroke : strokes) {
+        draw_stroke(cr, stroke);
+    }
+    cairo_restore(cr);
+}
+
+bool CairoRenderer::render_transparent_strokes_png(const std::vector<VectorStroke>& strokes,
+                                                   int ref_x,
+                                                   int ref_y,
+                                                   int ref_w,
+                                                   int ref_h,
+                                                   const std::filesystem::path& output_png,
+                                                   std::string* error_out) {
+    if (ref_w <= 0 || ref_h <= 0) {
+        if (error_out) *error_out = "Dimensiones de referencia inválidas.";
+        return false;
+    }
+
+    cairo_surface_t* out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ref_w, ref_h);
+    if (cairo_surface_status(out) != CAIRO_STATUS_SUCCESS) {
+        if (error_out) *error_out = "No se pudo crear superficie transparente.";
+        cairo_surface_destroy(out);
+        return false;
+    }
+
+    cairo_t* cr = cairo_create(out);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+    cairo_paint(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+
+    render_strokes_to_context(cr, strokes,
+                              static_cast<double>(ref_x), static_cast<double>(ref_y),
+                              1.0, 1.0);
+    cairo_destroy(cr);
+
+    std::vector<unsigned char> png;
+    const cairo_status_t status = cairo_surface_write_to_png_stream(out, append_png_bytes, &png);
+    cairo_surface_destroy(out);
+    if (status != CAIRO_STATUS_SUCCESS) {
+        if (error_out) *error_out = cairo_status_to_string(status);
+        return false;
+    }
+
+    std::ofstream file(output_png, std::ios::binary | std::ios::trunc);
+    if (!file.is_open()) {
+        if (error_out) *error_out = "No se pudo escribir PNG de anotación.";
+        return false;
+    }
+    file.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    return file.good();
+}
+
 }  // namespace mint_ink

@@ -1,0 +1,321 @@
+#include "platform/document_detector.hpp"
+#include "core/document_title_parser.hpp"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace mint_ink {
+
+namespace {
+
+std::string wide_to_utf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()),
+                                         nullptr, 0, nullptr, nullptr);
+    if (size <= 0) return {};
+    std::string out(static_cast<std::size_t>(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()),
+                        out.data(), size, nullptr, nullptr);
+    return out;
+}
+
+std::string to_lower_ascii(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
+std::optional<std::string> resolve_from_windows_recent(const std::string& target_filename) {
+    PWSTR recent_dir_w = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Recent, 0, nullptr, &recent_dir_w)) || !recent_dir_w) {
+        return std::nullopt;
+    }
+    std::filesystem::path recent_dir(recent_dir_w);
+    CoTaskMemFree(recent_dir_w);
+
+    const std::string target_lower = to_lower_ascii(
+        std::filesystem::path(target_filename).filename().string());
+
+    std::error_code ec;
+    if (!std::filesystem::exists(recent_dir, ec)) return std::nullopt;
+
+    IShellLinkW* psl = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_IShellLinkW, reinterpret_cast<void**>(&psl))) || !psl) {
+        return std::nullopt;
+    }
+    IPersistFile* ppf = nullptr;
+    if (FAILED(psl->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&ppf))) || !ppf) {
+        psl->Release();
+        return std::nullopt;
+    }
+
+    std::optional<std::string> match;
+    for (const auto& entry : std::filesystem::directory_iterator(recent_dir, ec)) {
+        if (ec) break;
+        if (entry.path().extension() != L".lnk") continue;
+
+        if (SUCCEEDED(ppf->Load(entry.path().c_str(), STGM_READ))) {
+            wchar_t resolved_w[MAX_PATH]{};
+            if (SUCCEEDED(psl->GetPath(resolved_w, MAX_PATH, nullptr, SLGP_RAWPATH)) && resolved_w[0] != L'\0') {
+                std::filesystem::path p(resolved_w);
+                if (to_lower_ascii(p.filename().string()) == target_lower &&
+                    std::filesystem::exists(p, ec)) {
+                    match = wide_to_utf8(p.wstring());
+                    break;
+                }
+            }
+        }
+    }
+
+    ppf->Release();
+    psl->Release();
+    return match;
+}
+
+std::optional<std::string> resolve_from_common_win_dirs(const std::string& target_filename) {
+    const std::string target_lower = to_lower_ascii(
+        std::filesystem::path(target_filename).filename().string());
+
+    const KNOWNFOLDERID folders[] = {FOLDERID_Documents, FOLDERID_Desktop, FOLDERID_Downloads};
+    std::error_code ec;
+    for (const auto& fid : folders) {
+        PWSTR dir_w = nullptr;
+        if (FAILED(SHGetKnownFolderPath(fid, 0, nullptr, &dir_w)) || !dir_w) continue;
+        std::filesystem::path root(dir_w);
+        CoTaskMemFree(dir_w);
+
+        if (!std::filesystem::exists(root, ec)) continue;
+        for (auto it = std::filesystem::recursive_directory_iterator(
+                 root, std::filesystem::directory_options::skip_permission_denied, ec);
+             it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+            if (ec) continue;
+            if (it.depth() > 2) {
+                it.disable_recursion_pending();
+                continue;
+            }
+            if (!it->is_regular_file(ec)) continue;
+            if (to_lower_ascii(it->path().filename().string()) == target_lower) {
+                return wide_to_utf8(it->path().wstring());
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> resolve_common_win_dirs_by_stem(const std::string& stem,
+                                                           DocumentFormat fmt) {
+    if (stem.empty()) return std::nullopt;
+    const std::string stem_lower = to_lower_ascii(stem);
+    const KNOWNFOLDERID folders[] = {FOLDERID_Documents, FOLDERID_Desktop, FOLDERID_Downloads};
+    std::error_code ec;
+    std::optional<std::string> best;
+    std::filesystem::file_time_type best_time{};
+
+    for (const auto& fid : folders) {
+        PWSTR dir_w = nullptr;
+        if (FAILED(SHGetKnownFolderPath(fid, 0, nullptr, &dir_w)) || !dir_w) continue;
+        std::filesystem::path root(dir_w);
+        CoTaskMemFree(dir_w);
+
+        if (!std::filesystem::exists(root, ec)) continue;
+        for (auto it = std::filesystem::recursive_directory_iterator(
+                 root, std::filesystem::directory_options::skip_permission_denied, ec);
+             it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+            if (ec) continue;
+            if (it.depth() > 3) {
+                it.disable_recursion_pending();
+                continue;
+            }
+            if (!it->is_regular_file(ec)) continue;
+            const auto& p = it->path();
+            if (detect_format_from_path(wide_to_utf8(p.wstring())) != fmt) continue;
+            if (to_lower_ascii(p.stem().string()) != stem_lower) continue;
+            const auto t = std::filesystem::last_write_time(p, ec);
+            if (!best || t > best_time) {
+                best = wide_to_utf8(p.wstring());
+                best_time = t;
+            }
+        }
+    }
+    return best;
+}
+
+std::string probable_stem_from_title(const std::string& title) {
+    const std::vector<std::string> seps = {" - ", " \xE2\x80\x94 ", " \xE2\x80\x93 ", " | "};
+    std::vector<std::string> parts{title};
+    for (const auto& sep : seps) {
+        std::vector<std::string> next_parts;
+        for (const auto& p : parts) {
+            std::size_t start = 0;
+            while (true) {
+                const std::size_t idx = p.find(sep, start);
+                if (idx == std::string::npos) { next_parts.push_back(p.substr(start)); break; }
+                next_parts.push_back(p.substr(start, idx - start));
+                start = idx + sep.size();
+            }
+        }
+        parts = std::move(next_parts);
+    }
+    for (auto part : parts) {
+        while (!part.empty() && std::isspace(static_cast<unsigned char>(part.front()))) part.erase(part.begin());
+        while (!part.empty() && std::isspace(static_cast<unsigned char>(part.back()))) part.pop_back();
+        if (part.empty()) continue;
+        std::string lower = to_lower_ascii(part);
+        if (lower == "onlyoffice" || lower == "onlyoffice desktop editors" || lower == "desktop editors") continue;
+        if (part.front() == '*') part.erase(part.begin());
+        while (!part.empty() && std::isspace(static_cast<unsigned char>(part.front()))) part.erase(part.begin());
+        if (!part.empty()) return part;
+    }
+    return {};
+}
+
+std::optional<std::string> resolve_recent_by_stem(const std::string& stem, DocumentFormat fmt) {
+    if (stem.empty()) return std::nullopt;
+    PWSTR recent_dir_w = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Recent, 0, nullptr, &recent_dir_w)) || !recent_dir_w) return std::nullopt;
+    std::filesystem::path recent_dir(recent_dir_w);
+    CoTaskMemFree(recent_dir_w);
+
+    const std::string stem_lower = to_lower_ascii(stem);
+    std::error_code ec;
+    if (!std::filesystem::exists(recent_dir, ec)) return std::nullopt;
+
+    IShellLinkW* psl = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_IShellLinkW, reinterpret_cast<void**>(&psl))) || !psl) return std::nullopt;
+    IPersistFile* ppf = nullptr;
+    if (FAILED(psl->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&ppf))) || !ppf) { psl->Release(); return std::nullopt; }
+
+    std::optional<std::string> match;
+    std::filesystem::file_time_type best_time{};
+    for (const auto& entry : std::filesystem::directory_iterator(recent_dir, ec)) {
+        if (ec) break;
+        if (entry.path().extension() != L".lnk") continue;
+        if (SUCCEEDED(ppf->Load(entry.path().c_str(), STGM_READ))) {
+            wchar_t resolved_w[MAX_PATH]{};
+            if (SUCCEEDED(psl->GetPath(resolved_w, MAX_PATH, nullptr, SLGP_RAWPATH)) && resolved_w[0] != L'\0') {
+                std::filesystem::path p(resolved_w);
+                if (detect_format_from_path(wide_to_utf8(p.wstring())) != fmt) continue;
+                if (!std::filesystem::exists(p, ec)) continue;
+                if (to_lower_ascii(p.stem().string()) != stem_lower) continue;
+                const auto t = std::filesystem::last_write_time(entry.path(), ec);
+                if (!match || t > best_time) { match = wide_to_utf8(p.wstring()); best_time = t; }
+            }
+        }
+    }
+    ppf->Release();
+    psl->Release();
+    return match;
+}
+
+bool rect_covers_monitor(const RECT& rc) {
+    const HMONITOR mon = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(mon, &mi)) return false;
+    const RECT& mr = mi.rcMonitor;
+    const LONG tol = 40;
+    return std::abs(rc.left - mr.left) <= tol &&
+           std::abs(rc.top - mr.top) <= tol &&
+           std::abs(rc.right - mr.right) <= tol &&
+           std::abs(rc.bottom - mr.bottom) <= tol;
+}
+
+}  // namespace
+
+std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
+    HWND own_canvas_win, HWND own_toolbar_win) {
+    for (HWND hwnd = GetTopWindow(nullptr); hwnd != nullptr; hwnd = GetWindow(hwnd, GW_HWNDNEXT)) {
+        if (hwnd == own_canvas_win || hwnd == own_toolbar_win) continue;
+        if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) continue;
+
+        const LONG ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        if ((ex_style & WS_EX_TOOLWINDOW) != 0) continue;
+
+        RECT rc{};
+        if (!GetWindowRect(hwnd, &rc)) continue;
+        const int ww = rc.right - rc.left;
+        const int wh = rc.bottom - rc.top;
+        if (ww <= 10 || wh <= 10) continue;
+
+        wchar_t title_w[512]{};
+        const int len = GetWindowTextW(hwnd, title_w, 512);
+        if (len <= 0) continue;
+
+        const std::string title = wide_to_utf8(std::wstring(title_w, static_cast<std::size_t>(len)));
+        auto cand = extract_document_candidate_from_title(title);
+
+        wchar_t class_w[256]{};
+        const int class_len = GetClassNameW(hwnd, class_w, 256);
+        const std::string class_name = class_len > 0
+            ? wide_to_utf8(std::wstring(class_w, static_cast<std::size_t>(class_len)))
+            : std::string{};
+        const std::string lower_title = to_lower_ascii(title);
+        const std::string lower_class = to_lower_ascii(class_name);
+        const bool onlyoffice_window =
+            lower_title.find("onlyoffice") != std::string::npos ||
+            lower_title.find("desktopeditors") != std::string::npos ||
+            lower_class.find("onlyoffice") != std::string::npos ||
+            lower_class.find("desktopeditors") != std::string::npos;
+
+        std::error_code ec;
+        std::optional<std::string> resolved;
+        DocumentFormat fmt = cand ? cand->format : DocumentFormat::UNKNOWN;
+
+        if (cand) {
+            std::filesystem::path direct_p(cand->filename);
+            if (direct_p.is_absolute() && std::filesystem::exists(direct_p, ec)) {
+                resolved = cand->filename;
+            }
+            if (!resolved) resolved = resolve_from_windows_recent(cand->filename);
+            if (!resolved) resolved = resolve_from_common_win_dirs(cand->filename);
+        }
+
+        // Fallback para OnlyOffice cuando el título no trae extensión.
+        if (!resolved && onlyoffice_window) {
+            std::string stem = cand ? std::filesystem::path(cand->filename).stem().string()
+                                    : probable_stem_from_title(title);
+            if (stem.empty()) stem = probable_stem_from_title(title);
+            if (!stem.empty()) {
+                resolved = resolve_recent_by_stem(stem, DocumentFormat::PPTX);
+                if (!resolved) resolved = resolve_common_win_dirs_by_stem(stem, DocumentFormat::PPTX);
+                if (resolved) fmt = DocumentFormat::PPTX;
+
+                if (!resolved) {
+                    resolved = resolve_recent_by_stem(stem, DocumentFormat::PDF);
+                    if (!resolved) resolved = resolve_common_win_dirs_by_stem(stem, DocumentFormat::PDF);
+                    if (resolved) fmt = DocumentFormat::PDF;
+                }
+            }
+        }
+        if (!resolved || fmt == DocumentFormat::UNKNOWN) continue;
+
+        DetectedDocument doc;
+        doc.file_path = *resolved;
+        doc.display_name = std::filesystem::path(*resolved).filename().string();
+        doc.format = fmt;
+        doc.win_x = rc.left;
+        doc.win_y = rc.top;
+        doc.win_w = ww;
+        doc.win_h = wh;
+        doc.is_fullscreen = rect_covers_monitor(rc);
+        doc.window_title = title;
+        return doc;
+    }
+
+    return std::nullopt;
+}
+
+}  // namespace mint_ink

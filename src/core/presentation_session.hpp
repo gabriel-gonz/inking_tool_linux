@@ -1,0 +1,86 @@
+#pragma once
+
+#include "core/canvas_state.hpp"
+#include "core/types.hpp"
+
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace mint_ink {
+
+enum class DocumentFormat {
+    UNKNOWN,
+    PDF,
+    PPTX
+};
+
+struct DetectedDocument {
+    std::string file_path;
+    std::string display_name;
+    DocumentFormat format{DocumentFormat::UNKNOWN};
+    int win_x{0};
+    int win_y{0};
+    int win_w{0};
+    int win_h{0};
+    bool is_fullscreen{false};
+    std::string window_title;
+
+    [[nodiscard]] bool valid() const noexcept {
+        return !file_path.empty() && format != DocumentFormat::UNKNOWN;
+    }
+};
+
+struct PageAnnotations {
+    int page_number{1};
+    int canvas_width{1};
+    int canvas_height{1};
+    int ref_x{0};
+    int ref_y{0};
+    int ref_w{0};
+    int ref_h{0};
+    std::vector<VectorStroke> strokes;
+};
+
+/**
+ * @brief Tracks the automatically detected presentation/PDF and stores per-page ink strokes.
+ */
+class PresentationSession {
+public:
+    bool set_document(const DetectedDocument& doc, CanvasState& canvas,
+                      int canvas_w, int canvas_h,
+                      int ref_x, int ref_y, int ref_w, int ref_h);
+
+    void clear_document();
+
+    void switch_page(int new_page, CanvasState& canvas,
+                     int canvas_w, int canvas_h,
+                     int ref_x, int ref_y, int ref_w, int ref_h);
+
+    void sync_current_page(const CanvasState& canvas,
+                           int canvas_w, int canvas_h,
+                           int ref_x, int ref_y, int ref_w, int ref_h);
+
+    void set_total_pages(int total_pages);
+
+    [[nodiscard]] bool has_document() const noexcept { return document_.valid(); }
+    [[nodiscard]] const DetectedDocument& document() const noexcept { return document_; }
+    [[nodiscard]] int current_page() const noexcept { return current_page_; }
+    [[nodiscard]] int total_pages() const noexcept { return total_pages_; }
+    [[nodiscard]] const std::map<int, PageAnnotations>& pages() const noexcept { return pages_; }
+    [[nodiscard]] bool has_any_annotations() const noexcept;
+
+    [[nodiscard]] std::filesystem::path annotated_output_path() const;
+
+private:
+    DetectedDocument document_{};
+    int current_page_{1};
+    int total_pages_{0};
+    std::map<int, PageAnnotations> pages_;
+};
+
+[[nodiscard]] DocumentFormat detect_format_from_path(const std::string& path);
+
+}  // namespace mint_ink

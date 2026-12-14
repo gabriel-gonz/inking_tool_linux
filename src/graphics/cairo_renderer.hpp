@@ -60,6 +60,23 @@ public:
         std::vector<unsigned char>* png_out = nullptr,
         std::string* error_out = nullptr);
 
+    static void render_strokes_to_context(
+        cairo_t* cr,
+        const std::vector<VectorStroke>& strokes,
+        double offset_x,
+        double offset_y,
+        double scale_x,
+        double scale_y);
+
+    [[nodiscard]] static bool render_transparent_strokes_png(
+        const std::vector<VectorStroke>& strokes,
+        int ref_x,
+        int ref_y,
+        int ref_w,
+        int ref_h,
+        const std::filesystem::path& output_png,
+        std::string* error_out = nullptr);
+
 private:
 #ifdef _WIN32
     HWND canvas_win_{nullptr};

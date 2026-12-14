@@ -37,6 +37,8 @@ struct ToolbarCallbacks {
     std::function<void()> on_new_slide;
     std::function<void()> on_new_page;
     std::function<void()> on_snapshot;
+    std::function<void()> on_save_presentation;
+    std::function<void(int delta)> on_adjust_page;
     std::function<void()> on_timer_toggle_start_pause;
     std::function<void()> on_timer_reset;
     std::function<void(TimerMode, uint32_t)> on_timer_configured;
@@ -60,6 +62,7 @@ public:
     void handle_screen_changed();
 
     void sync_tool_state(ToolType tool, BackdropMode backdrop, const std::string& color_hex);
+    void sync_presentation_status(bool detected, const std::string& doc_name, int current_page, int total_pages);
     void sync_timer_display(const std::string& text, TimerStatus status, bool is_running, bool is_visible);
     void set_timer_config_values(TimerMode mode, uint32_t duration_sec);
 
@@ -78,6 +81,7 @@ private:
     GtkWidget* btn_black_{nullptr};
     GtkWidget* btn_white_{nullptr};
     GtkWidget* btn_new_page_{nullptr};
+    GtkWidget* btn_save_presentation_{nullptr};
     GtkWidget* timer_box_{nullptr};
     GtkWidget* btn_timer_display_{nullptr};
     GtkWidget* btn_timer_play_{nullptr};
@@ -121,6 +125,7 @@ private:
     void clamp_current_position();
     void build_color_popover();
     void open_new_page_menu(GtkWidget* anchor, GdkEventButton* event);
+    void open_presentation_menu(GtkWidget* anchor, GdkEventButton* event);
     void commit_color_from_chooser();
     void update_color_button_css();
     GtkWidget* make_btn(const char* label, const char* tooltip, GCallback cb, gpointer data);
