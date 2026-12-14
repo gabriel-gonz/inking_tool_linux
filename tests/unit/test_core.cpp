@@ -5,6 +5,7 @@
 #include "core/timer_engine.hpp"
 #include "core/types.hpp"
 #include "core/utf8_paths.hpp"
+#include "ui/toolbar_layout.hpp"
 
 #include <gtest/gtest.h>
 #include <sys/stat.h>
@@ -245,6 +246,57 @@ TEST(TimerEngineTest, CountdownTransitionsWarningAndOvertime) {
     EXPECT_EQ(timer.tick(), TimerThresholdEvent::EXPIRED);
     EXPECT_EQ(timer.status(), TimerStatus::EXPIRED_OVERTIME);
     EXPECT_EQ(timer.formatted_display(), "+00:05");
+}
+
+TEST(ToolbarLayoutTest, AdaptsToScreenDimensionsAndRotation) {
+    struct ScreenCase {
+        int w;
+        int h;
+        Orientation ori;
+    };
+    const ScreenCase cases[] = {
+        {1920, 1080, Orientation::HORIZONTAL},
+        {1920, 1080, Orientation::VERTICAL},
+        {1366, 768, Orientation::HORIZONTAL},
+        {1366, 768, Orientation::VERTICAL},
+        {1280, 720, Orientation::VERTICAL},
+        {768, 1024, Orientation::HORIZONTAL},
+        {768, 1024, Orientation::VERTICAL},
+        {640, 480, Orientation::HORIZONTAL},
+        {640, 480, Orientation::VERTICAL},
+        {3840, 2160, Orientation::HORIZONTAL},
+        {3840, 2160, Orientation::VERTICAL},
+    };
+
+    for (const auto& c : cases) {
+        const auto m = compute_toolbar_layout(c.w, c.h, c.ori, true, false);
+        int est_main = 0;
+        int est_cross = 0;
+        detail::estimate_toolbar_size(m, c.ori, true, false, est_main, est_cross);
+
+        const int est_w = (c.ori == Orientation::HORIZONTAL) ? est_main : est_cross;
+        const int est_h = (c.ori == Orientation::HORIZONTAL) ? est_cross : est_main;
+        EXPECT_LE(est_w, c.w) << "Overflow width for " << c.w << "x" << c.h;
+        EXPECT_LE(est_h, c.h) << "Overflow height for " << c.w << "x" << c.h;
+        EXPECT_GE(m.icon_px, 14);
+        EXPECT_LE(m.icon_px, 36);
+    }
+
+    // On 1366x768, horizontal fits at default 28px while vertical scales down to fit 768px height.
+    const auto h_1366 = compute_toolbar_layout(1366, 768, Orientation::HORIZONTAL, true, false);
+    const auto v_1366 = compute_toolbar_layout(1366, 768, Orientation::VERTICAL, true, false);
+    EXPECT_EQ(h_1366.icon_px, 28);
+    EXPECT_EQ(h_1366.lanes, 1);
+    EXPECT_LT(v_1366.icon_px, h_1366.icon_px);
+    EXPECT_EQ(v_1366.lanes, 1);
+
+    // On 640x480 vertical, toolbar wraps into multiple columns instead of overflowing.
+    const auto v_640 = compute_toolbar_layout(640, 480, Orientation::VERTICAL, true, false);
+    EXPECT_GT(v_640.lanes, 1);
+
+    // On 4K, icons scale up moderately while staying within bounds.
+    const auto uhd = compute_toolbar_layout(3840, 2160, Orientation::HORIZONTAL, true, false);
+    EXPECT_GT(uhd.icon_px, 28);
 }
 
 }  // namespace

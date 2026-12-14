@@ -21,9 +21,6 @@ namespace mint_ink {
 
 namespace {
 
-// Tamaño (en píxeles) al que se escalan los PNG de assets/ para los botones.
-constexpr int kToolbarIconPx = 28;
-
 struct DeferredAction {
     std::function<void()> callback;
 };
@@ -157,65 +154,7 @@ GdkPixbuf* load_icon(const char* file_name, int size) {
     return pixbuf;
 }
 
-constexpr const char* kToolbarCss = R"CSS(
-window.mint-toolbar {
-    background-color: #232629;
-    border: 1px solid #3d4247;
-    border-radius: 8px;
-}
-button.tool-btn {
-    background: #31363b;
-    color: #eff0f1;
-    border: 1px solid #454a50;
-    border-radius: 5px;
-    padding: 4px 6px;
-    min-width: 28px;
-    min-height: 28px;
-    font-size: 20px;
-}
-button.tool-btn:hover {
-    background: #42484f;
-}
-button.tool-btn.active-tool {
-    background: #2563eb;
-    border-color: #60a5fa;
-    color: #ffffff;
-}
-button.close-btn {
-    background: #7f1d1d;
-    color: #ffffff;
-    border: 1px solid #991b1b;
-    border-radius: 5px;
-    padding: 4px 6px;
-    min-width: 28px;
-    min-height: 28px;
-}
-button.timer-display {
-    background: #181a1c;
-    color: #f8fafc;
-    border: 1px solid #3f3f46;
-    border-radius: 5px;
-    padding: 3px 8px;
-    font-family: monospace;
-    font-weight: bold;
-    font-size: 13px;
-}
-button.timer-display.timer-warning {
-    color: #f59e0b;
-    border-color: #f59e0b;
-}
-button.timer-display.timer-overtime {
-    color: #ef4444;
-    border-color: #ef4444;
-    background: #3b0d0d;
-}
-label.grip-lbl {
-    background: #181a1c;
-    color: #9ca3af;
-    border-radius: 5px;
-    padding: 4px 6px;
-    font-weight: bold;
-}
+constexpr const char* kStaticPopupCss = R"CSS(
 window.mint-popup {
     background-color: #232629;
     border: 1px solid #3d4247;
@@ -284,13 +223,123 @@ void set_class(GtkWidget* w, const char* cls, bool enabled) {
 }  // namespace
 
 void FloatingToolbar::apply_css() {
-    GtkCssProvider* provider = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(provider, kToolbarCss, -1, nullptr);
-    gtk_style_context_add_provider_for_screen(
-        gdk_screen_get_default(),
-        GTK_STYLE_PROVIDER(provider),
-        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    g_object_unref(provider);
+    if (!css_provider_) {
+        css_provider_ = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_screen(
+            gdk_screen_get_default(),
+            GTK_STYLE_PROVIDER(css_provider_),
+            GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    apply_responsive_css(layout_metrics_);
+}
+
+void FloatingToolbar::apply_responsive_css(const ToolbarLayoutMetrics& m) {
+    if (!css_provider_) {
+        return;
+    }
+    char dyn[2048]{};
+    std::snprintf(
+        dyn, sizeof(dyn),
+        "window.mint-toolbar {\n"
+        "    background-color: #232629;\n"
+        "    border: 1px solid #3d4247;\n"
+        "    border-radius: %dpx;\n"
+        "}\n"
+        "button.tool-btn {\n"
+        "    background: #31363b;\n"
+        "    color: #eff0f1;\n"
+        "    border: 1px solid #454a50;\n"
+        "    border-radius: %dpx;\n"
+        "    padding: %dpx %dpx;\n"
+        "    min-width: %dpx;\n"
+        "    min-height: %dpx;\n"
+        "    font-size: %dpx;\n"
+        "}\n"
+        "button.tool-btn:hover {\n"
+        "    background: #42484f;\n"
+        "}\n"
+        "button.tool-btn.active-tool {\n"
+        "    background: #2563eb;\n"
+        "    border-color: #60a5fa;\n"
+        "    color: #ffffff;\n"
+        "}\n"
+        "button.close-btn {\n"
+        "    background: #7f1d1d;\n"
+        "    color: #ffffff;\n"
+        "    border: 1px solid #991b1b;\n"
+        "    border-radius: %dpx;\n"
+        "    padding: %dpx %dpx;\n"
+        "    min-width: %dpx;\n"
+        "    min-height: %dpx;\n"
+        "}\n"
+        "button.timer-display {\n"
+        "    background: #181a1c;\n"
+        "    color: #f8fafc;\n"
+        "    border: 1px solid #3f3f46;\n"
+        "    border-radius: %dpx;\n"
+        "    padding: %dpx %dpx;\n"
+        "    font-family: monospace;\n"
+        "    font-weight: bold;\n"
+        "    font-size: %dpx;\n"
+        "}\n"
+        "button.timer-display.timer-warning {\n"
+        "    color: #f59e0b;\n"
+        "    border-color: #f59e0b;\n"
+        "}\n"
+        "button.timer-display.timer-overtime {\n"
+        "    color: #ef4444;\n"
+        "    border-color: #ef4444;\n"
+        "    background: #3b0d0d;\n"
+        "}\n"
+        "label.grip-lbl {\n"
+        "    background: #181a1c;\n"
+        "    color: #9ca3af;\n"
+        "    border-radius: %dpx;\n"
+        "    padding: %dpx %dpx;\n"
+        "    font-size: %dpx;\n"
+        "    font-weight: bold;\n"
+        "}\n",
+        m.border_radius,
+        m.btn_radius, m.pad_v, m.pad_h, m.btn_min_px, m.btn_min_px, m.btn_font_px,
+        m.btn_radius, m.pad_v, m.pad_h, m.btn_min_px, m.btn_min_px,
+        m.btn_radius, m.timer_pad_v, m.timer_pad_h, m.timer_font_px,
+        m.btn_radius, m.grip_pad_v, m.grip_pad_h, m.btn_font_px);
+
+    std::string full_css(dyn);
+    full_css += kStaticPopupCss;
+    gtk_css_provider_load_from_data(css_provider_, full_css.c_str(), -1, nullptr);
+}
+
+GdkRectangle FloatingToolbar::monitor_geometry_for_point(int x, int y) const {
+    GdkRectangle geom{0, 0, 1920, 1080};
+    GdkDisplay* display = window_ ? gtk_widget_get_display(window_) : gdk_display_get_default();
+    if (!display) {
+        return geom;
+    }
+    GdkMonitor* monitor = gdk_display_get_monitor_at_point(display, x, y);
+    if (!monitor && gdk_display_get_n_monitors(display) > 0) {
+        monitor = gdk_display_get_primary_monitor(display);
+        if (!monitor) {
+            monitor = gdk_display_get_monitor(display, 0);
+        }
+    }
+    if (monitor) {
+        gdk_monitor_get_geometry(monitor, &geom);
+    }
+    return geom;
+}
+
+GdkRectangle FloatingToolbar::current_monitor_geometry() const {
+    if (!window_) {
+        return monitor_geometry_for_point(0, 0);
+    }
+    int x = 0;
+    int y = 0;
+    gtk_window_get_position(GTK_WINDOW(window_), &x, &y);
+    int w = 0;
+    int h = 0;
+    gtk_window_get_size(GTK_WINDOW(window_), &w, &h);
+    return monitor_geometry_for_point(x + w / 2, y + h / 2);
 }
 
 void FloatingToolbar::init(const AppConfig& cfg, ToolbarCallbacks callbacks) {
@@ -302,6 +351,9 @@ void FloatingToolbar::init(const AppConfig& cfg, ToolbarCallbacks callbacks) {
     current_countdown_sec_ = cfg.timer.default_countdown_sec;
     current_color_ = cfg.tools.palette.empty() ? "#FF0000" : cfg.tools.palette.front();
 
+    last_monitor_geom_ = monitor_geometry_for_point(cfg.ui.toolbar_x, cfg.ui.toolbar_y);
+    layout_metrics_ = compute_toolbar_layout(
+        last_monitor_geom_.width, last_monitor_geom_.height, orientation_, timer_visible_, collapsed_);
     apply_css();
 
     window_ = gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -327,8 +379,30 @@ void FloatingToolbar::init(const AppConfig& cfg, ToolbarCallbacks callbacks) {
 
     gtk_window_move(GTK_WINDOW(window_), cfg.ui.toolbar_x, cfg.ui.toolbar_y);
 
-    g_signal_connect(window_, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer data) {
+    if (GdkScreen* screen = gtk_widget_get_screen(window_)) {
+        auto on_screen_signal = G_CALLBACK(+[](GdkScreen*, gpointer data) {
+            static_cast<FloatingToolbar*>(data)->handle_screen_changed();
+        });
+        screen_size_changed_id_ = g_signal_connect(screen, "size-changed", on_screen_signal, this);
+        screen_monitors_changed_id_ = g_signal_connect(screen, "monitors-changed", on_screen_signal, this);
+    }
+
+    g_signal_connect(window_, "destroy", G_CALLBACK(+[](GtkWidget* w, gpointer data) {
         auto* self = static_cast<FloatingToolbar*>(data);
+        if (GdkScreen* screen = gtk_widget_get_screen(w)) {
+            if (self->screen_size_changed_id_ != 0) {
+                g_signal_handler_disconnect(screen, self->screen_size_changed_id_);
+                self->screen_size_changed_id_ = 0;
+            }
+            if (self->screen_monitors_changed_id_ != 0) {
+                g_signal_handler_disconnect(screen, self->screen_monitors_changed_id_);
+                self->screen_monitors_changed_id_ = 0;
+            }
+        }
+        if (self->css_provider_) {
+            g_object_unref(self->css_provider_);
+            self->css_provider_ = nullptr;
+        }
         if (self->callbacks_.on_quit) self->callbacks_.on_quit();
     }), this);
 
@@ -414,7 +488,7 @@ GtkWidget* FloatingToolbar::make_icon_btn(const char* icon_file,
     gtk_widget_set_tooltip_text(btn, tooltip);
     gtk_style_context_add_class(gtk_widget_get_style_context(btn), css_class);
 
-    if (GdkPixbuf* pixbuf = load_icon(icon_file, kToolbarIconPx)) {
+    if (GdkPixbuf* pixbuf = load_icon(icon_file, layout_metrics_.icon_px)) {
         gtk_button_set_image(GTK_BUTTON(btn), gtk_image_new_from_pixbuf(pixbuf));
         gtk_button_set_always_show_image(GTK_BUTTON(btn), TRUE);
     } else if (fallback_label && *fallback_label) {
@@ -426,6 +500,19 @@ GtkWidget* FloatingToolbar::make_icon_btn(const char* icon_file,
 }
 
 void FloatingToolbar::rebuild_ui() {
+    const GdkRectangle mon = current_monitor_geometry();
+    last_monitor_geom_ = mon;
+    const ToolbarLayoutMetrics metrics = compute_toolbar_layout(
+        mon.width, mon.height, orientation_, timer_visible_, collapsed_);
+    rebuild_ui_with_metrics(metrics, mon, true);
+}
+
+void FloatingToolbar::rebuild_ui_with_metrics(const ToolbarLayoutMetrics& metrics,
+                                              const GdkRectangle& monitor_geom,
+                                              bool allow_overflow_retry) {
+    layout_metrics_ = metrics;
+    apply_responsive_css(layout_metrics_);
+
     timer_popover_.reset();
     color_popup_.destroy();
     color_chooser_ = nullptr;
@@ -436,8 +523,15 @@ void FloatingToolbar::rebuild_ui() {
 
     const GtkOrientation gtk_ori =
         (orientation_ == Orientation::VERTICAL) ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL;
-    container_ = gtk_box_new(gtk_ori, 3);
-    gtk_container_set_border_width(GTK_CONTAINER(container_), 4);
+    const GtkOrientation cross_ori =
+        (orientation_ == Orientation::VERTICAL) ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL;
+
+    if (collapsed_ || layout_metrics_.lanes <= 1) {
+        container_ = gtk_box_new(gtk_ori, layout_metrics_.spacing);
+    } else {
+        container_ = gtk_box_new(cross_ori, layout_metrics_.spacing);
+    }
+    gtk_container_set_border_width(GTK_CONTAINER(container_), layout_metrics_.border_width);
 
     // Grip event box for dragging & double-click collapse
     GtkWidget* grip_box = gtk_event_box_new();
@@ -480,6 +574,11 @@ void FloatingToolbar::rebuild_ui() {
         auto* self = static_cast<FloatingToolbar*>(data);
         if (self->dragging_) {
             self->dragging_ = false;
+            const GdkRectangle mon = self->current_monitor_geometry();
+            if (mon.width != self->last_monitor_geom_.width ||
+                mon.height != self->last_monitor_geom_.height) {
+                self->rebuild_ui();
+            }
             int x = 0;
             int y = 0;
             int cx = 0;
@@ -494,7 +593,9 @@ void FloatingToolbar::rebuild_ui() {
     };
     g_signal_connect(grip_box, "button-release-event", G_CALLBACK(on_grip_release), this);
 
-    gtk_box_pack_start(GTK_BOX(container_), grip_box, FALSE, FALSE, 0);
+    if (collapsed_) {
+        gtk_box_pack_start(GTK_BOX(container_), grip_box, FALSE, FALSE, 0);
+    }
 
     if (!collapsed_) {
         btn_passthrough_ = make_icon_btn("normal-pointer.png", "↖", "Puntero normal (Ctrl+Alt+L)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
@@ -582,7 +683,7 @@ void FloatingToolbar::rebuild_ui() {
         }), this);
 
         // Timer controls
-        timer_box_ = gtk_box_new(gtk_ori, 2);
+        timer_box_ = gtk_box_new(gtk_ori, layout_metrics_.timer_spacing);
         btn_timer_display_ = gtk_button_new_with_label("00:00:00");
         gtk_widget_set_can_focus(btn_timer_display_, FALSE);
         gtk_widget_set_tooltip_text(btn_timer_display_, "Clic para configurar modo/duración del cronómetro");
@@ -627,9 +728,16 @@ void FloatingToolbar::rebuild_ui() {
         btn_timer_eye_ = make_icon_btn("icon-timer.png", "⏱", "Mostrar/Ocultar cronómetro", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             self->timer_visible_ = !self->timer_visible_;
-            gtk_widget_set_visible(self->timer_box_, self->timer_visible_ ? TRUE : FALSE);
-            gtk_window_resize(GTK_WINDOW(self->window_), 1, 1);
-            self->clamp_current_position();
+            const GdkRectangle mon = self->current_monitor_geometry();
+            const ToolbarLayoutMetrics next_metrics = compute_toolbar_layout(
+                mon.width, mon.height, self->orientation_, self->timer_visible_, self->collapsed_);
+            if (next_metrics != self->layout_metrics_) {
+                self->rebuild_ui();
+            } else {
+                gtk_widget_set_visible(self->timer_box_, self->timer_visible_ ? TRUE : FALSE);
+                gtk_window_resize(GTK_WINDOW(self->window_), 1, 1);
+                self->clamp_current_position();
+            }
             if (self->callbacks_.on_timer_visibility_changed) {
                 self->callbacks_.on_timer_visibility_changed(self->timer_visible_);
             }
@@ -651,14 +759,46 @@ void FloatingToolbar::rebuild_ui() {
             if (self->callbacks_.on_quit) self->callbacks_.on_quit();
         }), this, "close-btn");
 
-        GtkWidget* items[] = {
+        GtkWidget* all_items[] = {
+            grip_box,
             btn_passthrough_, btn_laser_, btn_pen_, btn_highlighter_, btn_eraser_,
             btn_color_, btn_undo, btn_redo, btn_clear,
             btn_black_, btn_white_, btn_prev, btn_next, btn_new_page_, btn_snap,
             btn_timer_eye_, timer_box_, btn_rotate, btn_close
         };
-        for (GtkWidget* item : items) {
-            gtk_box_pack_start(GTK_BOX(container_), item, FALSE, FALSE, 0);
+
+        if (layout_metrics_.lanes <= 1) {
+            for (GtkWidget* item : all_items) {
+                gtk_box_pack_start(GTK_BOX(container_), item, FALSE, FALSE, 0);
+            }
+        } else {
+            const int lanes = layout_metrics_.lanes;
+            std::vector<GtkWidget*> lane_boxes;
+            lane_boxes.reserve(static_cast<size_t>(lanes));
+            std::vector<int> lane_weights(static_cast<size_t>(lanes), 0);
+            for (int i = 0; i < lanes; ++i) {
+                GtkWidget* lane = gtk_box_new(gtk_ori, layout_metrics_.spacing);
+                gtk_box_pack_start(GTK_BOX(container_), lane, FALSE, FALSE, 0);
+                lane_boxes.push_back(lane);
+            }
+
+            int total_weight = 0;
+            for (GtkWidget* item : all_items) {
+                total_weight += (item == timer_box_) ? (timer_visible_ ? 3 : 0) : 1;
+            }
+            const int target_per_lane = std::max(1, (total_weight + lanes - 1) / lanes);
+
+            int current_lane = 0;
+            for (GtkWidget* item : all_items) {
+                const int w = (item == timer_box_) ? (timer_visible_ ? 3 : 0) : 1;
+                if (current_lane + 1 < lanes &&
+                    lane_weights[static_cast<size_t>(current_lane)] > 0 &&
+                    lane_weights[static_cast<size_t>(current_lane)] + w > target_per_lane) {
+                    ++current_lane;
+                }
+                gtk_box_pack_start(GTK_BOX(lane_boxes[static_cast<size_t>(current_lane)]), item, FALSE, FALSE, 0);
+                lane_weights[static_cast<size_t>(current_lane)] += w;
+            }
         }
     }
 
@@ -668,8 +808,44 @@ void FloatingToolbar::rebuild_ui() {
         gtk_widget_set_visible(timer_box_, timer_visible_ ? TRUE : FALSE);
     }
     gtk_window_resize(GTK_WINDOW(window_), 1, 1);
+
+    if (allow_overflow_retry && !collapsed_) {
+        GtkRequisition nat{};
+        gtk_widget_get_preferred_size(window_, nullptr, &nat);
+        const int max_w = std::max(120, monitor_geom.width - 8);
+        const int max_h = std::max(120, monitor_geom.height - 8);
+        if (nat.width > max_w || nat.height > max_h) {
+            const int next_lanes = (layout_metrics_.lanes < 4) ? (layout_metrics_.lanes + 1) : layout_metrics_.lanes;
+            const double shrink = std::min(0.85, std::min(static_cast<double>(max_w) / std::max(1, nat.width),
+                                                          static_cast<double>(max_h) / std::max(1, nat.height)));
+            const double cur_s = static_cast<double>(layout_metrics_.icon_px) / 28.0;
+            const double next_s = (next_lanes > layout_metrics_.lanes) ? cur_s : std::max(0.50, cur_s * shrink);
+            const ToolbarLayoutMetrics fallback = detail::metrics_for_scale(next_s, next_lanes);
+            if (fallback != layout_metrics_) {
+                rebuild_ui_with_metrics(fallback, monitor_geom, false);
+                return;
+            }
+        }
+    }
+
     clamp_current_position();
     sync_tool_state(current_tool_, current_backdrop_, current_color_);
+}
+
+void FloatingToolbar::handle_screen_changed() {
+    if (!window_) {
+        return;
+    }
+    const GdkRectangle mon = current_monitor_geometry();
+    const ToolbarLayoutMetrics next_metrics = compute_toolbar_layout(
+        mon.width, mon.height, orientation_, timer_visible_, collapsed_);
+    if (next_metrics != layout_metrics_ ||
+        mon.width != last_monitor_geom_.width ||
+        mon.height != last_monitor_geom_.height) {
+        rebuild_ui();
+    } else {
+        clamp_current_position();
+    }
 }
 
 void FloatingToolbar::open_new_page_menu(GtkWidget* anchor, GdkEventButton* event) {
@@ -831,7 +1007,7 @@ void FloatingToolbar::sync_timer_display(const std::string& text,
             gtk_button_set_label(GTK_BUTTON(btn_timer_play_), "⏸");
         } else {
             gtk_button_set_label(GTK_BUTTON(btn_timer_play_), "");
-            if (GdkPixbuf* pixbuf = load_icon("icon-play-timer.png", kToolbarIconPx)) {
+            if (GdkPixbuf* pixbuf = load_icon("icon-play-timer.png", layout_metrics_.icon_px)) {
                 gtk_button_set_image(GTK_BUTTON(btn_timer_play_),
                                      gtk_image_new_from_pixbuf(pixbuf));
             } else {

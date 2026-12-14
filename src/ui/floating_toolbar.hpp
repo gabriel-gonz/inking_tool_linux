@@ -3,6 +3,7 @@
 #include "core/types.hpp"
 #include "ui/popup_window.hpp"
 #include "ui/timer_popover.hpp"
+#include "ui/toolbar_layout.hpp"
 
 #ifdef _WIN32
 #include "platform/win32/win32_types.hpp"
@@ -56,6 +57,7 @@ public:
     void show();
     void raise_window();
     void hide_for_snapshot(bool hide);
+    void handle_screen_changed();
 
     void sync_tool_state(ToolType tool, BackdropMode backdrop, const std::string& color_hex);
     void sync_timer_display(const std::string& text, TimerStatus status, bool is_running, bool is_visible);
@@ -101,8 +103,20 @@ private:
     int win_start_x_{0};
     int win_start_y_{0};
 
+    GtkCssProvider* css_provider_{nullptr};
+    ToolbarLayoutMetrics layout_metrics_{};
+    GdkRectangle last_monitor_geom_{0, 0, 0, 0};
+    gulong screen_size_changed_id_{0};
+    gulong screen_monitors_changed_id_{0};
+
     void apply_css();
+    void apply_responsive_css(const ToolbarLayoutMetrics& m);
+    GdkRectangle monitor_geometry_for_point(int x, int y) const;
+    GdkRectangle current_monitor_geometry() const;
     void rebuild_ui();
+    void rebuild_ui_with_metrics(const ToolbarLayoutMetrics& metrics,
+                                 const GdkRectangle& monitor_geom,
+                                 bool allow_overflow_retry);
     void clamp_to_monitor(int target_x, int target_y);
     void clamp_current_position();
     void build_color_popover();
