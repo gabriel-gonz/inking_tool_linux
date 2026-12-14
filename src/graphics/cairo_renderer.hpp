@@ -68,6 +68,13 @@ public:
         double scale_x,
         double scale_y);
 
+    struct RenderedStrokesPng {
+        int image_x{0};
+        int image_y{0};
+        int image_w{0};
+        int image_h{0};
+    };
+
     [[nodiscard]] static bool render_transparent_strokes_png(
         const std::vector<VectorStroke>& strokes,
         int ref_x,
@@ -75,6 +82,7 @@ public:
         int ref_w,
         int ref_h,
         const std::filesystem::path& output_png,
+        RenderedStrokesPng* out_info = nullptr,
         std::string* error_out = nullptr);
 
 private:
