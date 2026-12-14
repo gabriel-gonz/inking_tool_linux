@@ -166,6 +166,13 @@ bool CanvasState::clear_canvas() {
     return true;
 }
 
+void CanvasState::replace_strokes(std::vector<VectorStroke> strokes) {
+    active_stroke_.reset();
+    strokes_ = std::move(strokes);
+    undo_stack_.clear();
+    redo_stack_.clear();
+}
+
 bool CanvasState::undo() {
     if (undo_stack_.empty()) {
         return false;

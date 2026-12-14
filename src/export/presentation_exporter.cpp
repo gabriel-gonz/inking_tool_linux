@@ -1,0 +1,286 @@
+#include "export/presentation_exporter.hpp"
+#include "graphics/cairo_renderer.hpp"
+
+#include <cairo/cairo-pdf.h>
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+namespace mint_ink {
+
+namespace {
+
+std::string shell_quote(const std::string& s) {
+#ifdef _WIN32
+    std::string out = "\"";
+    for (char c : s) {
+        if (c == '"') out += "\\\"";
+        else out += c;
+    }
+    out += "\"";
+    return out;
+#else
+    std::string out = "'";
+    for (char c : s) {
+        if (c == '\'') out += "'\\''";
+        else out += c;
+    }
+    out += "'";
+    return out;
+#endif
+}
+
+std::filesystem::path make_export_temp_dir() {
+    const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+    std::filesystem::path dir = std::filesystem::temp_directory_path() /
+                                ("mint_ink_export_" + std::to_string(now));
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return dir;
+}
+
+const char* kPptxInjectPythonScript = R"PY(
+import json, os, sys, zipfile
+import xml.etree.ElementTree as ET
+
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    manifest = json.load(f)
+
+src_pptx = manifest["input"]
+dst_pptx = manifest["output"]
+pages = {int(k): v for k, v in manifest["pages"].items()}
+
+NS_P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+NS_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+REL_IMAGE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+
+ET.register_namespace("p", NS_P)
+ET.register_namespace("a", NS_A)
+ET.register_namespace("r", NS_R)
+
+with zipfile.ZipFile(src_pptx, "r") as zin:
+    pres_xml = ET.fromstring(zin.read("ppt/presentation.xml"))
+    sld_sz = pres_xml.find(f".//{{{NS_P}}}sldSz")
+    cx = sld_sz.attrib.get("cx", "12192000") if sld_sz is not None else "12192000"
+    cy = sld_sz.attrib.get("cy", "6858000") if sld_sz is not None else "6858000"
+
+    skip_names = set()
+    injected = {}
+
+    for page_num, png_path in pages.items():
+        slide_xml_name = f"ppt/slides/slide{page_num}.xml"
+        rels_name = f"ppt/slides/_rels/slide{page_num}.xml.rels"
+        media_name = f"ppt/media/mint_ink_slide_{page_num}.png"
+        if slide_xml_name not in zin.namelist():
+            continue
+
+        # Update .rels
+        if rels_name in zin.namelist():
+            rels_root = ET.fromstring(zin.read(rels_name))
+        else:
+            rels_root = ET.Element("Relationships", xmlns="http://schemas.openxmlformats.org/package/2006/relationships")
+        existing_ids = {el.attrib.get("Id", "") for el in rels_root}
+        idx = 1
+        while f"rIdMintInk{idx}" in existing_ids:
+            idx += 1
+        rid = f"rIdMintInk{idx}"
+        ET.SubElement(rels_root, "Relationship", Id=rid, Type=REL_IMAGE, Target=f"../media/mint_ink_slide_{page_num}.png")
+        skip_names.add(rels_name)
+        injected[rels_name] = ET.tostring(rels_root, encoding="utf-8", xml_declaration=True)
+
+        # Update slide XML
+        slide_root = ET.fromstring(zin.read(slide_xml_name))
+        sp_tree = slide_root.find(f".//{{{NS_P}}}spTree")
+        if sp_tree is not None:
+            pic = ET.SubElement(sp_tree, f"{{{NS_P}}}pic")
+            nv_pic_pr = ET.SubElement(pic, f"{{{NS_P}}}nvPicPr")
+            ET.SubElement(nv_pic_pr, f"{{{NS_P}}}cNvPr", id=str(90000 + page_num), name=f"MintInk_{page_num}")
+            c_nv_pic_pr = ET.SubElement(nv_pic_pr, f"{{{NS_P}}}cNvPicPr")
+            ET.SubElement(c_nv_pic_pr, f"{{{NS_A}}}picLocks", noChangeAspect="1")
+            ET.SubElement(nv_pic_pr, f"{{{NS_P}}}nvPr")
+
+            blip_fill = ET.SubElement(pic, f"{{{NS_P}}}blipFill")
+            ET.SubElement(blip_fill, f"{{{NS_A}}}blip", {f"{{{NS_R}}}embed": rid})
+            stretch = ET.SubElement(blip_fill, f"{{{NS_A}}}stretch")
+            ET.SubElement(stretch, f"{{{NS_A}}}fillRect")
+
+            sp_pr = ET.SubElement(pic, f"{{{NS_P}}}spPr")
+            xfrm = ET.SubElement(sp_pr, f"{{{NS_A}}}xfrm")
+            ET.SubElement(xfrm, f"{{{NS_A}}}off", x="0", y="0")
+            ET.SubElement(xfrm, f"{{{NS_A}}}ext", cx=str(cx), cy=str(cy))
+            prst_geom = ET.SubElement(sp_pr, f"{{{NS_A}}}prstGeom", prst="rect")
+            ET.SubElement(prst_geom, f"{{{NS_A}}}avLst")
+
+        skip_names.add(slide_xml_name)
+        injected[slide_xml_name] = ET.tostring(slide_root, encoding="utf-8", xml_declaration=True)
+
+        with open(png_path, "rb") as pf:
+            injected[media_name] = pf.read()
+        skip_names.add(media_name)
+
+    # Ensure png ContentType exists
+    ct_name = "[Content_Types].xml"
+    ct_root = ET.fromstring(zin.read(ct_name))
+    has_png = any(el.attrib.get("Extension", "").lower() == "png" for el in ct_root)
+    if not has_png:
+        ET.SubElement(ct_root, "Default", Extension="png", ContentType="image/png")
+    skip_names.add(ct_name)
+    injected[ct_name] = ET.tostring(ct_root, encoding="utf-8", xml_declaration=True)
+
+    with zipfile.ZipFile(dst_pptx, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            if item.filename in skip_names:
+                continue
+            zout.writestr(item, zin.read(item.filename))
+        for name, data in injected.items():
+            zout.writestr(name, data)
+)PY";
+
+bool export_pptx(const PresentationSession& session,
+                 const std::filesystem::path& output_path,
+                 std::string* error_out) {
+    const std::filesystem::path tmp_dir = make_export_temp_dir();
+    auto cleanup = [&tmp_dir]() {
+        std::error_code ec;
+        std::filesystem::remove_all(tmp_dir, ec);
+    };
+
+    nlohmann::json manifest;
+    manifest["input"] = session.document().file_path;
+    manifest["output"] = output_path.string();
+    manifest["pages"] = nlohmann::json::object();
+
+    for (const auto& [page_num, ann] : session.pages()) {
+        if (ann.strokes.empty()) continue;
+        const std::filesystem::path png_path = tmp_dir / ("slide_" + std::to_string(page_num) + ".png");
+        if (!CairoRenderer::render_transparent_strokes_png(
+                ann.strokes, ann.ref_x, ann.ref_y, ann.ref_w, ann.ref_h, png_path, error_out)) {
+            cleanup();
+            return false;
+        }
+        manifest["pages"][std::to_string(page_num)] = png_path.string();
+    }
+
+    const std::filesystem::path manifest_path = tmp_dir / "manifest.json";
+    const std::filesystem::path script_path = tmp_dir / "inject_pptx.py";
+    {
+        std::ofstream mf(manifest_path, std::ios::trunc);
+        mf << manifest.dump(2);
+    }
+    {
+        std::ofstream sf(script_path, std::ios::trunc);
+        sf << kPptxInjectPythonScript;
+    }
+
+#ifdef _WIN32
+    const std::string py_bin = "python";
+#else
+    const std::string py_bin = "python3";
+#endif
+    const std::string cmd = py_bin + " " + shell_quote(script_path.string()) + " " +
+                            shell_quote(manifest_path.string());
+    const int rc = std::system(cmd.c_str());
+    cleanup();
+    if (rc != 0) {
+        if (error_out) *error_out = "No se pudo incrustar las anotaciones en el archivo .pptx.";
+        return false;
+    }
+    return true;
+}
+
+bool export_pdf(const PresentationSession& session,
+                const std::filesystem::path& output_path,
+                std::string* error_out) {
+    const std::filesystem::path tmp_dir = make_export_temp_dir();
+    auto cleanup = [&tmp_dir]() {
+        std::error_code ec;
+        std::filesystem::remove_all(tmp_dir, ec);
+    };
+
+    const std::filesystem::path overlay_pdf = tmp_dir / "overlay.pdf";
+    int max_page = session.total_pages();
+    for (const auto& [page_num, _] : session.pages()) {
+        max_page = std::max(max_page, page_num);
+    }
+    if (max_page <= 0) max_page = 1;
+
+    // Standard 16:9 presentation points (960x540 pt) or scaled per page ref_w/ref_h
+    cairo_surface_t* pdf_surf = cairo_pdf_surface_create(overlay_pdf.string().c_str(), 960.0, 540.0);
+    if (cairo_surface_status(pdf_surf) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(pdf_surf);
+        cleanup();
+        if (error_out) *error_out = "No se pudo crear el PDF temporal de anotaciones.";
+        return false;
+    }
+
+    cairo_t* cr = cairo_create(pdf_surf);
+    for (int p = 1; p <= max_page; ++p) {
+        auto it = session.pages().find(p);
+        if (it != session.pages().end() && !it->second.strokes.empty()) {
+            const auto& ann = it->second;
+            const double w_pt = 960.0;
+            const double h_pt = 960.0 * (static_cast<double>(ann.ref_h) / static_cast<double>(std::max(1, ann.ref_w)));
+            cairo_pdf_surface_set_size(pdf_surf, w_pt, h_pt);
+            const double sx = w_pt / static_cast<double>(std::max(1, ann.ref_w));
+            const double sy = h_pt / static_cast<double>(std::max(1, ann.ref_h));
+            CairoRenderer::render_strokes_to_context(
+                cr, ann.strokes,
+                static_cast<double>(ann.ref_x), static_cast<double>(ann.ref_y),
+                sx, sy);
+        }
+        cairo_show_page(cr);
+    }
+    cairo_destroy(cr);
+    cairo_surface_destroy(pdf_surf);
+
+    const std::string qpdf_cmd = "qpdf " + shell_quote(session.document().file_path) +
+                                 " --overlay " + shell_quote(overlay_pdf.string()) +
+                                 " -- " + shell_quote(output_path.string());
+    int rc = std::system(qpdf_cmd.c_str());
+    cleanup();
+    if (rc != 0) {
+        if (error_out) {
+            *error_out = "Se requiere 'qpdf' instalado para combinar las anotaciones en el PDF.";
+        }
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool PresentationExporter::export_annotated(const PresentationSession& session,
+                                            std::filesystem::path* out_path,
+                                            std::string* error_out) {
+    if (!session.has_document()) {
+        if (error_out) *error_out = "No hay ningún documento detectado.";
+        return false;
+    }
+    if (!session.has_any_annotations()) {
+        if (error_out) *error_out = "No hay trazos dibujados para guardar.";
+        return false;
+    }
+
+    const std::filesystem::path target = session.annotated_output_path();
+    bool ok = false;
+    if (session.document().format == DocumentFormat::PPTX) {
+        ok = export_pptx(session, target, error_out);
+    } else if (session.document().format == DocumentFormat::PDF) {
+        ok = export_pdf(session, target, error_out);
+    } else {
+        if (error_out) *error_out = "Formato de documento no soportado.";
+        return false;
+    }
+
+    if (ok && out_path) {
+        *out_path = target;
+    }
+    return ok;
+}
+
+}  // namespace mint_ink

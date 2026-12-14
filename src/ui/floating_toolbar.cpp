@@ -681,6 +681,18 @@ void FloatingToolbar::rebuild_ui_with_metrics(const ToolbarLayoutMetrics& metric
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_snapshot) self->callbacks_.on_snapshot();
         }), this);
+        btn_save_presentation_ = make_btn("💾", "Guardar trazos en el documento (.pdf/.pptx) detectado. Clic derecho: ajustar página", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (self->callbacks_.on_save_presentation) self->callbacks_.on_save_presentation();
+        }), this);
+        g_signal_connect(btn_save_presentation_, "button-press-event", G_CALLBACK(+[](GtkWidget* widget, GdkEventButton* ev, gpointer d) -> gboolean {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (ev->type == GDK_BUTTON_PRESS && ev->button == GDK_BUTTON_SECONDARY) {
+                self->open_presentation_menu(widget, ev);
+                return TRUE;
+            }
+            return FALSE;
+        }), this);
 
         // Timer controls
         timer_box_ = gtk_box_new(gtk_ori, layout_metrics_.timer_spacing);
@@ -763,7 +775,7 @@ void FloatingToolbar::rebuild_ui_with_metrics(const ToolbarLayoutMetrics& metric
             grip_box,
             btn_passthrough_, btn_laser_, btn_pen_, btn_highlighter_, btn_eraser_,
             btn_color_, btn_undo, btn_redo, btn_clear,
-            btn_black_, btn_white_, btn_prev, btn_next, btn_new_page_, btn_snap,
+            btn_black_, btn_white_, btn_prev, btn_next, btn_new_page_, btn_snap, btn_save_presentation_,
             btn_timer_eye_, timer_box_, btn_rotate, btn_close
         };
 
@@ -878,6 +890,64 @@ void FloatingToolbar::open_new_page_menu(GtkWidget* anchor, GdkEventButton* even
     avoid_activation(menu);
     gtk_widget_show_all(menu);
     gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent*>(event));
+}
+
+void FloatingToolbar::open_presentation_menu(GtkWidget* anchor, GdkEventButton* event) {
+    GtkWidget* menu = gtk_menu_new();
+    gtk_menu_set_reserve_toggle_size(GTK_MENU(menu), FALSE);
+
+    GtkWidget* save_item = gtk_menu_item_new_with_label("Guardar trazos en copia anotada");
+    GtkWidget* prev_item = gtk_menu_item_new_with_label("Página / diapositiva anterior (-1)");
+    GtkWidget* next_item = gtk_menu_item_new_with_label("Página / diapositiva siguiente (+1)");
+
+    g_signal_connect(save_item, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer data) {
+        auto* self = static_cast<FloatingToolbar*>(data);
+        run_after_menu_closes([self] {
+            if (self->callbacks_.on_save_presentation) self->callbacks_.on_save_presentation();
+        });
+    }), this);
+    g_signal_connect(prev_item, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer data) {
+        auto* self = static_cast<FloatingToolbar*>(data);
+        run_after_menu_closes([self] {
+            if (self->callbacks_.on_adjust_page) self->callbacks_.on_adjust_page(-1);
+        });
+    }), this);
+    g_signal_connect(next_item, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer data) {
+        auto* self = static_cast<FloatingToolbar*>(data);
+        run_after_menu_closes([self] {
+            if (self->callbacks_.on_adjust_page) self->callbacks_.on_adjust_page(1);
+        });
+    }), this);
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), save_item);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), prev_item);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), next_item);
+    gtk_menu_attach_to_widget(GTK_MENU(menu), anchor, nullptr);
+    g_signal_connect_swapped(menu, "selection-done", G_CALLBACK(gtk_widget_destroy), menu);
+    gtk_widget_realize(menu);
+    avoid_activation(menu);
+    gtk_widget_show_all(menu);
+    gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent*>(event));
+}
+
+void FloatingToolbar::sync_presentation_status(bool detected,
+                                               const std::string& doc_name,
+                                               int current_page,
+                                               int total_pages) {
+    if (!btn_save_presentation_) return;
+    std::string tip;
+    if (detected) {
+        tip = "Guardar trazos en " + doc_name + " (pág. " + std::to_string(current_page);
+        if (total_pages > 0) {
+            tip += "/" + std::to_string(total_pages);
+        }
+        tip += "). Clic derecho: ajustar página";
+        gtk_style_context_add_class(gtk_widget_get_style_context(btn_save_presentation_), "active-tool");
+    } else {
+        tip = "Sin documento .pdf/.pptx detectado en pantalla";
+        gtk_style_context_remove_class(gtk_widget_get_style_context(btn_save_presentation_), "active-tool");
+    }
+    gtk_widget_set_tooltip_text(btn_save_presentation_, tip.c_str());
 }
 
 void FloatingToolbar::build_color_popover() {

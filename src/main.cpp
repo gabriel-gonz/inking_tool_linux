@@ -1,9 +1,14 @@
 #include "core/canvas_state.hpp"
 #include "core/config_manager.hpp"
 #include "core/path_sanitizer.hpp"
+#include "core/presentation_session.hpp"
 #include "core/timer_engine.hpp"
 #include "core/utf8_paths.hpp"
+#include "core/visual_page_matcher.hpp"
+#include "export/presentation_exporter.hpp"
+#include "export/thumbnail_loader.hpp"
 #include "graphics/cairo_renderer.hpp"
+#include "platform/document_detector.hpp"
 #include "platform/user_dirs.hpp"
 #include "ui/clipboard.hpp"
 #include "ui/floating_toolbar.hpp"
@@ -188,6 +193,8 @@ int main(int argc, char** argv) {
     DamageRect pending_damage;
     mint_ink::BoundingBox laser_prev_damage{};
     bool laser_prev_damage_valid = false;
+    mint_ink::PresentationSession presentation;
+    mint_ink::VisualPageMatcher page_matcher;
 
     auto flush_pending_redraw = [&]() {
         if (!pending_damage.valid) {
@@ -545,12 +552,103 @@ int main(int argc, char** argv) {
         canvas.clear_canvas();
         redraw_canvas();
     };
+    auto detect_and_sync_presentation = [&](bool run_visual_match) {
+#ifdef _WIN32
+        auto detected = mint_ink::DocumentDetector::detect_visible_document(
+            platform_session.canvas_window(), toolbar.native_window_id());
+#else
+        auto detected = mint_ink::DocumentDetector::detect_visible_document(
+            platform_session.display(), platform_session.canvas_window(), toolbar.native_window_id());
+#endif
+        if (!detected.has_value()) {
+            toolbar.sync_presentation_status(
+                presentation.has_document(),
+                presentation.document().display_name,
+                presentation.current_page(),
+                presentation.total_pages());
+            return;
+        }
+
+        const auto mon = platform_session.current_monitor();
+        const int rx = std::max(0, detected->win_x - mon.x);
+        const int ry = std::max(0, detected->win_y - mon.y);
+        const int rw = detected->win_w > 0 ? std::min(detected->win_w, mon.width - rx) : mon.width;
+        const int rh = detected->win_h > 0 ? std::min(detected->win_h, mon.height - ry) : mon.height;
+
+        const bool is_new_doc = presentation.set_document(
+            *detected, canvas, mon.width, mon.height, rx, ry, rw, rh);
+        if (is_new_doc) {
+            std::vector<mint_ink::GrayThumbnail> thumbs;
+            if (mint_ink::ThumbnailLoader::load_thumbnails(*detected, thumbs)) {
+                page_matcher.set_thumbnails(std::move(thumbs));
+                presentation.set_total_pages(page_matcher.page_count());
+            } else {
+                page_matcher.clear();
+            }
+        }
+
+        if (run_visual_match && page_matcher.page_count() > 0 && rw > 20 && rh > 20) {
+            mint_ink::MonitorRect cap_rect{mon.name, mon.x + rx, mon.y + ry, rw, rh, mon.primary};
+            cairo_surface_t* cap = platform_session.capture_root_rect(cap_rect);
+            if (cap) {
+                cairo_surface_flush(cap);
+                const auto thumb = mint_ink::VisualPageMatcher::downsample_bgra(
+                    cairo_image_surface_get_data(cap),
+                    cairo_image_surface_get_width(cap),
+                    cairo_image_surface_get_height(cap),
+                    cairo_image_surface_get_stride(cap));
+                cairo_surface_destroy(cap);
+                if (auto matched = page_matcher.match_page(thumb)) {
+                    if (*matched != presentation.current_page()) {
+                        presentation.switch_page(*matched, canvas, mon.width, mon.height, rx, ry, rw, rh);
+                        redraw_canvas();
+                    }
+                }
+            }
+        }
+
+        toolbar.sync_presentation_status(
+            true, presentation.document().display_name,
+            presentation.current_page(), presentation.total_pages());
+    };
+
+    auto schedule_presentation_resync = [&]() {
+        g_timeout_add(450, +[](gpointer data) -> gboolean {
+            auto* fn = static_cast<std::function<void()>*>(data);
+            (*fn)();
+            delete fn;
+            return G_SOURCE_REMOVE;
+        }, new std::function<void()>([&]() {
+            if (!canvas.active_stroke().has_value()) {
+                detect_and_sync_presentation(true);
+            }
+        }));
+    };
+
     ui_cbs.on_prev_slide = [&]() {
 #ifdef _WIN32
         mint_ink::GlobalHotkeys::send_virtual_key(VK_PRIOR);
 #else
         mint_ink::GlobalHotkeys::send_key_xtest(platform_session.display(), XK_Prior);
 #endif
+        if (presentation.has_document()) {
+            const auto mon = platform_session.current_monitor();
+            if (page_matcher.page_count() == 0) {
+                const auto& doc = presentation.document();
+                const int rx = std::max(0, doc.win_x - mon.x);
+                const int ry = std::max(0, doc.win_y - mon.y);
+                const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
+                const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+                presentation.switch_page(presentation.current_page() - 1, canvas,
+                                         mon.width, mon.height, rx, ry, rw, rh);
+                toolbar.sync_presentation_status(true, doc.display_name,
+                                                 presentation.current_page(),
+                                                 presentation.total_pages());
+                redraw_canvas();
+            } else {
+                schedule_presentation_resync();
+            }
+        }
     };
     ui_cbs.on_next_slide = [&]() {
 #ifdef _WIN32
@@ -558,6 +656,24 @@ int main(int argc, char** argv) {
 #else
         mint_ink::GlobalHotkeys::send_key_xtest(platform_session.display(), XK_Next);
 #endif
+        if (presentation.has_document()) {
+            const auto mon = platform_session.current_monitor();
+            if (page_matcher.page_count() == 0) {
+                const auto& doc = presentation.document();
+                const int rx = std::max(0, doc.win_x - mon.x);
+                const int ry = std::max(0, doc.win_y - mon.y);
+                const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
+                const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+                presentation.switch_page(presentation.current_page() + 1, canvas,
+                                         mon.width, mon.height, rx, ry, rw, rh);
+                toolbar.sync_presentation_status(true, doc.display_name,
+                                                 presentation.current_page(),
+                                                 presentation.total_pages());
+                redraw_canvas();
+            } else {
+                schedule_presentation_resync();
+            }
+        }
     };
     auto focused_app = [&]() -> mint_ink::FocusedApp {
 #ifdef _WIN32
@@ -630,6 +746,43 @@ int main(int argc, char** argv) {
             show_desktop_notification("Captura guardada", message.c_str(), "camera-photo");
         }
     };
+    ui_cbs.on_save_presentation = [&]() {
+        detect_and_sync_presentation(true);
+        if (!presentation.has_document()) {
+            show_desktop_notification("Sin documento", "No se detectó ningún PDF o PPTX en pantalla.", "dialog-warning");
+            return;
+        }
+        const auto mon = platform_session.current_monitor();
+        const auto& doc = presentation.document();
+        const int rx = std::max(0, doc.win_x - mon.x);
+        const int ry = std::max(0, doc.win_y - mon.y);
+        const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
+        const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+        presentation.sync_current_page(canvas, mon.width, mon.height, rx, ry, rw, rh);
+
+        std::filesystem::path saved_path;
+        std::string err;
+        if (mint_ink::PresentationExporter::export_annotated(presentation, &saved_path, &err)) {
+            show_desktop_notification("Presentación guardada", saved_path.string().c_str(), "document-save");
+        } else {
+            show_desktop_notification("Error al guardar", err.c_str(), "dialog-error");
+        }
+    };
+    ui_cbs.on_adjust_page = [&](int delta) {
+        if (!presentation.has_document()) return;
+        const auto mon = platform_session.current_monitor();
+        const auto& doc = presentation.document();
+        const int rx = std::max(0, doc.win_x - mon.x);
+        const int ry = std::max(0, doc.win_y - mon.y);
+        const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
+        const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+        presentation.switch_page(presentation.current_page() + delta, canvas,
+                                 mon.width, mon.height, rx, ry, rw, rh);
+        toolbar.sync_presentation_status(true, doc.display_name,
+                                         presentation.current_page(),
+                                         presentation.total_pages());
+        redraw_canvas();
+    };
     ui_cbs.on_timer_toggle_start_pause = [&]() {
         timer.toggle_start_pause();
         sync_timer_ui();
@@ -684,6 +837,15 @@ int main(int argc, char** argv) {
     toolbar.init(cfg, ui_cbs);
     timer_hud.init();
     toolbar.show();
+    g_timeout_add(1500, +[](gpointer data) -> gboolean {
+        auto* fn = static_cast<std::function<void()>*>(data);
+        (*fn)();
+        return G_SOURCE_CONTINUE;
+    }, new std::function<void()>([&]() {
+        if (!canvas.active_stroke().has_value()) {
+            detect_and_sync_presentation(true);
+        }
+    }));
 
     int cx = 0, cy = 0;
     toolbar.center_position(cx, cy);

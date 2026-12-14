@@ -75,6 +75,7 @@ public:
         return last_erase_bounding_box_;
     }
     bool clear_canvas();
+    void replace_strokes(std::vector<VectorStroke> strokes);
     bool undo();
     bool redo();
 
