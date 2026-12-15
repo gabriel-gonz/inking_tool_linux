@@ -45,6 +45,17 @@ public:
     [[nodiscard]] std::optional<int> match_page(const GrayThumbnail& capture,
                                                 double min_ncc = 0.65) const;
 
+    /**
+     * @brief Busca la página cuyo contenido coincide con alguna región de la captura.
+     *
+     * La captura puede incluir el marco de la aplicación (panel de diapositivas,
+     * barras de herramientas, etc.). Se busca la región con proporción de
+     * diapositiva y mejor correlación contra las miniaturas, usando búsqueda
+     * multirresolución para mantener el coste bajo.
+     */
+    [[nodiscard]] std::optional<int> match_page_in_capture(const GrayThumbnail& capture,
+                                                           double min_ncc = 0.65) const;
+
     [[nodiscard]] static double compute_ncc(const GrayThumbnail& a, const GrayThumbnail& b);
 
 private:

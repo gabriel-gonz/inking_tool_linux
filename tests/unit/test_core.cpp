@@ -433,6 +433,53 @@ TEST(PresentationSessionTest, UnresolvedDetectedPresentationIsNotAnnotatable) {
     EXPECT_FALSE(session.has_document());
 }
 
+TEST(VisualPageMatcherTest, MatchesSlideInsideEditorWindowCapture) {
+    // Miniaturas 96x54 con patrones geométricos distintos.
+    GrayThumbnail page1{96, 54, std::vector<uint8_t>(96 * 54)};
+    GrayThumbnail page2{96, 54, std::vector<uint8_t>(96 * 54)};
+    for (int y = 0; y < 54; ++y) {
+        for (int x = 0; x < 96; ++x) {
+            const std::size_t idx = static_cast<std::size_t>(y * 96 + x);
+            page1.pixels[idx] = ((x / 16 + y / 12) % 2 == 0) ? 230 : 35;
+            if (x < 34 && y < 24) {
+                page2.pixels[idx] = 240;
+            } else if (x > 60 && y > 28) {
+                page2.pixels[idx] = 45;
+            } else {
+                page2.pixels[idx] = 130;
+            }
+        }
+    }
+
+    // Captura simulada de una ventana de editor: fondo gris + panel lateral,
+    // con la diapositiva escalada y desplazada fuera de la rejilla gruesa
+    // (requiere el refinamiento local de posición).
+    GrayThumbnail capture{320, 180, std::vector<uint8_t>(320 * 180, 70)};
+    for (int y = 0; y < 180; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            capture.pixels[static_cast<std::size_t>(y * 320 + x)] = 20; // panel lateral
+        }
+    }
+    const int slide_x = 104;
+    const int slide_y = 40;
+    const int slide_w = 192;
+    const int slide_h = 108;
+    for (int y = 0; y < slide_h; ++y) {
+        const int sy = (y * 54) / slide_h;
+        for (int x = 0; x < slide_w; ++x) {
+            const int sx = (x * 96) / slide_w;
+            capture.pixels[static_cast<std::size_t>((slide_y + y) * 320 + (slide_x + x))] =
+                page2.pixels[static_cast<std::size_t>(sy * 96 + sx)];
+        }
+    }
+
+    VisualPageMatcher matcher;
+    matcher.set_thumbnails({page1, page2});
+    const auto matched = matcher.match_page_in_capture(capture);
+    ASSERT_TRUE(matched.has_value());
+    EXPECT_EQ(*matched, 2);
+}
+
 TEST(VisualPageMatcherTest, MatchesClosestPageThumbnail) {
     GrayThumbnail t1{4, 4, {
         10, 10, 200, 200,

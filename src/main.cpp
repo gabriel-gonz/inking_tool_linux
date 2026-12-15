@@ -778,13 +778,22 @@ int main(int argc, char** argv) {
             cairo_surface_t* cap = platform_session.capture_root_rect(cap_rect);
             if (cap) {
                 cairo_surface_flush(cap);
+                const int cap_w = cairo_image_surface_get_width(cap);
+                const int cap_h = cairo_image_surface_get_height(cap);
+                // Conservar proporción y resolución suficiente para localizar
+                // la diapositiva dentro de la ventana del editor (que incluye
+                // panel de miniaturas y barras de herramientas).
+                const double base_scale =
+                    std::min(1.0, 320.0 / static_cast<double>(std::max(cap_w, cap_h)));
+                const int base_w = std::max(1, static_cast<int>(std::lround(cap_w * base_scale)));
+                const int base_h = std::max(1, static_cast<int>(std::lround(cap_h * base_scale)));
                 const auto thumb = mint_ink::VisualPageMatcher::downsample_bgra(
                     cairo_image_surface_get_data(cap),
-                    cairo_image_surface_get_width(cap),
-                    cairo_image_surface_get_height(cap),
-                    cairo_image_surface_get_stride(cap));
+                    cap_w, cap_h,
+                    cairo_image_surface_get_stride(cap),
+                    base_w, base_h);
                 cairo_surface_destroy(cap);
-                if (auto matched = page_matcher.match_page(thumb)) {
+                if (auto matched = page_matcher.match_page_in_capture(thumb)) {
                     if (*matched != presentation.current_page()) {
                         presentation.switch_page(*matched, canvas, mon.width, mon.height, rx, ry, rw, rh);
                         redraw_canvas();
