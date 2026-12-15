@@ -522,6 +522,10 @@ int main(int argc, char** argv) {
         presentation_prompt_open = true;
         pending_quit_after_prompt = because_quit;
 
+        // Al mostrar el aviso, dejar el puntero normal para no seguir dibujando.
+        canvas.set_tool(mint_ink::ToolType::PASSTHROUGH);
+        sync_overlay_interactivity();
+
         GtkWidget* dlg = gtk_message_dialog_new(
             nullptr,
             GTK_DIALOG_MODAL,
@@ -716,6 +720,9 @@ int main(int argc, char** argv) {
         const bool doc_changed = last_detected_doc_valid && detected_valid && last_detected_doc_path != detected_path;
         const bool doc_closed = last_detected_doc_valid && !detected_valid;
 
+        if (pptx_left_fullscreen) {
+            reset_presentation_mode();
+        }
         if ((pptx_left_fullscreen || doc_changed || doc_closed) && presentation_dirty) {
             // Sincronizar con la última geometría conocida antes de preguntar.
             sync_presentation_canvas();
@@ -895,6 +902,12 @@ int main(int argc, char** argv) {
             return;
         }
         if (presentation_mode_active && app == presentation_mode_app) {
+            // Si hay trazos sin guardar, preguntar antes de salir de la presentación.
+            if (presentation_dirty && presentation.has_document()) {
+                if (!maybe_prompt_save_presentation(false)) {
+                    return;
+                }
+            }
             send_shortcut("Escape", "Escape");
             presentation_mode_active = false;
             presentation_mode_app = mint_ink::FocusedApp::OTHER;
