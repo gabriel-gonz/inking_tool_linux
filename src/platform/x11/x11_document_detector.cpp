@@ -80,6 +80,31 @@ bool looks_like_supported_doc_app(const std::string& title, const std::string& w
            t.find(".pptx") != std::string::npos;
 }
 
+bool is_deckcraft_identity(const std::string& title, const std::string& wm_class) {
+    const std::string t = to_lower_ascii(title);
+    const std::string c = to_lower_ascii(wm_class);
+    return t.find("deckcraft") != std::string::npos ||
+           c.find("deckcraft") != std::string::npos ||
+           c.find("ai.storyteller.deckcraft") != std::string::npos;
+}
+
+bool looks_like_known_document_editor(const std::string& title, const std::string& wm_class) {
+    const std::string t = to_lower_ascii(title);
+    const std::string c = to_lower_ascii(wm_class);
+    return t.find("onlyoffice") != std::string::npos ||
+           t.find("desktopeditors") != std::string::npos ||
+           c.find("onlyoffice") != std::string::npos ||
+           c.find("desktopeditors") != std::string::npos ||
+           t.find("libreoffice impress") != std::string::npos ||
+           c.find("libreoffice-impress") != std::string::npos ||
+           c.find("impress") != std::string::npos ||
+           t.find("powerpoint") != std::string::npos ||
+           t.find("powerpnt") != std::string::npos ||
+           c.find("powerpoint") != std::string::npos ||
+           c.find("powerpnt") != std::string::npos ||
+           is_deckcraft_identity(title, wm_class);
+}
+
 uint32_t get_window_pid(Display* dpy, Window win) {
     Atom pid_atom = XInternAtom(dpy, "_NET_WM_PID", False);
     if (pid_atom == None) return 0;
@@ -116,6 +141,67 @@ bool get_window_rect(Display* dpy, Window win, int& x, int& y, int& w, int& h) {
     w = attrs.width;
     h = attrs.height;
     return true;
+}
+
+uint32_t resolve_host_pid_for_window(uint32_t window_pid, const std::string& wm_class) {
+    if (window_pid == 0) return 0;
+
+    const std::string class_lower = to_lower_ascii(wm_class);
+    std::vector<std::string> class_tokens;
+    {
+        std::istringstream ss(class_lower);
+        std::string token;
+        while (ss >> token) {
+            if (!token.empty()) class_tokens.push_back(token);
+        }
+    }
+
+    uint32_t fallback = 0;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator("/proc", ec)) {
+        if (ec) break;
+        if (!entry.is_directory(ec)) continue;
+        const std::string name = entry.path().filename().string();
+        if (name.empty() || !std::all_of(name.begin(), name.end(), ::isdigit)) continue;
+
+        std::ifstream status(entry.path() / "status");
+        if (!status.is_open()) continue;
+        std::string line;
+        std::vector<uint32_t> nspids;
+        while (std::getline(status, line)) {
+            if (line.rfind("NSpid:", 0) != 0) continue;
+            std::istringstream values(line.substr(6));
+            uint32_t value = 0;
+            while (values >> value) nspids.push_back(value);
+            break;
+        }
+        if (nspids.size() < 2 || nspids.back() != window_pid) continue;
+
+        const uint32_t host_pid = nspids.front();
+        if (host_pid == 0) continue;
+
+        std::ifstream comm(entry.path() / "comm");
+        std::string comm_name;
+        std::getline(comm, comm_name);
+        const std::string comm_lower = to_lower_ascii(comm_name);
+        const bool class_matches_comm =
+            !comm_lower.empty() && class_lower.find(comm_lower) != std::string::npos;
+        const bool token_matches_comm = std::any_of(
+            class_tokens.begin(), class_tokens.end(), [&](const std::string& token) {
+                return comm_lower.find(token) != std::string::npos;
+            });
+        if (class_matches_comm || token_matches_comm) {
+            return host_pid;
+        }
+        if (fallback == 0) fallback = host_pid;
+    }
+
+    if (fallback != 0) return fallback;
+
+    // La ventana no está en un namespace de PID distinto (p. ej. app nativa).
+    const std::filesystem::path proc_dir = std::filesystem::path("/proc") / std::to_string(window_pid);
+    if (std::filesystem::exists(proc_dir, ec)) return window_pid;
+    return 0;
 }
 
 std::optional<std::string> resolve_from_proc_pid(uint32_t pid,
@@ -326,44 +412,6 @@ std::optional<std::string> find_recent_document_by_stem(const std::string& stem,
     return last;
 }
 
-std::string probable_document_stem_from_title(const std::string& title) {
-    // Remove common app suffixes and return first meaningful segment.
-    const std::vector<std::string> seps = {" - ", " â ", " â ", " | "};
-    std::vector<std::string> parts{title};
-    for (const auto& sep : seps) {
-        std::vector<std::string> next_parts;
-        for (const auto& p : parts) {
-            std::size_t start = 0;
-            while (true) {
-                const std::size_t idx = p.find(sep, start);
-                if (idx == std::string::npos) {
-                    next_parts.push_back(p.substr(start));
-                    break;
-                }
-                next_parts.push_back(p.substr(start, idx - start));
-                start = idx + sep.size();
-            }
-        }
-        parts = std::move(next_parts);
-    }
-    for (auto part : parts) {
-        // trim
-        while (!part.empty() && std::isspace(static_cast<unsigned char>(part.front()))) part.erase(part.begin());
-        while (!part.empty() && std::isspace(static_cast<unsigned char>(part.back()))) part.pop_back();
-        if (part.empty()) continue;
-        std::string lower = to_lower_ascii(part);
-        if (lower == "onlyoffice" || lower == "onlyoffice desktop editors" ||
-            lower == "desktop editors" || lower == "presentación" || lower == "presentation") {
-            continue;
-        }
-        // Strip modified marker
-        if (part.front() == '*') part.erase(part.begin());
-        while (!part.empty() && std::isspace(static_cast<unsigned char>(part.front()))) part.erase(part.begin());
-        if (!part.empty()) return part;
-    }
-    return {};
-}
-
 std::optional<std::string> resolve_from_common_dirs_by_stem(const std::string& stem,
                                                             DocumentFormat expected_fmt) {
     if (stem.empty()) return std::nullopt;
@@ -528,7 +576,8 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
 
         const std::string wm_class = get_window_class(dpy, win);
         auto cand = extract_document_candidate_from_title(title);
-        const uint32_t pid = get_window_pid(dpy, win);
+        const uint32_t window_pid = get_window_pid(dpy, win);
+        const uint32_t pid = resolve_host_pid_for_window(window_pid, wm_class);
 
         std::optional<std::string> resolved;
         DocumentFormat fmt = DocumentFormat::UNKNOWN;
@@ -536,19 +585,26 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         if (cand) {
             resolved = resolve_document_path(pid, *cand);
             fmt = cand->format;
+        } else if (is_deckcraft_identity(title, wm_class)) {
+            // DeckCraft es un editor de presentaciones: su ventana no
+            // incluye el nombre del archivo, por lo que se trata como PPTX.
+            fmt = DocumentFormat::PPTX;
         }
 
         // OnlyOffice a veces no incluye la extensión en el título; para evitar
         // falsos positivos sólo hacemos fallback si la ventana es de una app de
         // documentos conocida.
+        std::string title_stem;
         if (!resolved && looks_like_supported_doc_app(title, wm_class)) {
-            const std::string title_stem = probable_document_stem_from_title(title);
+            title_stem = document_stem_from_title(title);
 
-            fmt = (to_lower_ascii(wm_class).find("impress") != std::string::npos ||
-                   to_lower_ascii(title).find("presentación") != std::string::npos ||
-                   to_lower_ascii(title).find("presentation") != std::string::npos)
-                      ? DocumentFormat::PPTX
-                      : DocumentFormat::UNKNOWN;
+            if (fmt == DocumentFormat::UNKNOWN) {
+                fmt = (to_lower_ascii(wm_class).find("impress") != std::string::npos ||
+                       to_lower_ascii(title).find("presentación") != std::string::npos ||
+                       to_lower_ascii(title).find("presentation") != std::string::npos)
+                          ? DocumentFormat::PPTX
+                          : DocumentFormat::UNKNOWN;
+            }
 
             if (fmt == DocumentFormat::UNKNOWN) {
                 if (auto p = find_any_open_document_in_proc(pid, DocumentFormat::PPTX)) {
@@ -585,7 +641,27 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
             // daría lugar a anotar el archivo equivocado.
         }
 
-        if (!resolved || fmt == DocumentFormat::UNKNOWN) continue;
+        if (fmt == DocumentFormat::UNKNOWN) continue;
+
+        // Un .pptx/.pdf abierto en un editor conocido puede no tener ruta
+        // resoluble en el host (p. ej. una presentación nueva de OnlyOffice
+        // Flatpak o un archivo aún sin guardar). Se devuelve igualmente el
+        // formato detectado para funciones que solo dependen de él, como el
+        // botón de modo presentación; file_path queda vacío y valid() es false.
+        if (!resolved) {
+            if (!looks_like_known_document_editor(title, wm_class)) continue;
+            DetectedDocument doc;
+            doc.file_path.clear();
+            doc.display_name = cand ? cand->filename
+                                    : (title_stem.empty() ? title : title_stem);
+            doc.format = fmt;
+            doc.win_x = wx;
+            doc.win_y = wy;
+            doc.win_w = ww;
+            doc.win_h = wh;
+            doc.window_title = title;
+            return doc;
+        }
 
         DetectedDocument doc;
         doc.file_path = *resolved;
