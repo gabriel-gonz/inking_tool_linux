@@ -70,6 +70,18 @@ enum class FocusedApp {
            app == FocusedApp::LIBREOFFICE_IMPRESS;
 }
 
+/**
+ * @brief Devuelve el atajo de teclado para iniciar el modo presentación.
+ *
+ * OnlyOffice usa Ctrl+F5 para iniciar desde la primera diapositiva y no
+ * dispone de atajo para iniciar desde la diapositiva actual.
+ */
+[[nodiscard]] constexpr const char* presentation_start_shortcut(
+    FocusedApp app, bool from_current_slide) noexcept {
+    if (app == FocusedApp::ONLYOFFICE) return "Control+F5";
+    return from_current_slide ? "Shift+F5" : "F5";
+}
+
 struct BoundingBox {
     double min_x{0.0};
     double min_y{0.0};

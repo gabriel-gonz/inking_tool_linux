@@ -344,6 +344,15 @@ TEST(FocusedAppTest, OnlyPresentationAppsSupportPresentationMode) {
     EXPECT_TRUE(supports_presentation_mode(FocusedApp::LIBREOFFICE_IMPRESS));
     EXPECT_FALSE(supports_presentation_mode(FocusedApp::WORDCRAFT));
     EXPECT_FALSE(supports_presentation_mode(FocusedApp::OTHER));
+
+    EXPECT_STREQ(presentation_start_shortcut(FocusedApp::ONLYOFFICE, false), "Control+F5");
+    EXPECT_STREQ(presentation_start_shortcut(FocusedApp::ONLYOFFICE, true), "Control+F5");
+    EXPECT_STREQ(presentation_start_shortcut(FocusedApp::POWERPOINT, false), "F5");
+    EXPECT_STREQ(presentation_start_shortcut(FocusedApp::POWERPOINT, true), "Shift+F5");
+    EXPECT_STREQ(presentation_start_shortcut(FocusedApp::LIBREOFFICE_IMPRESS, false), "F5");
+    EXPECT_STREQ(presentation_start_shortcut(FocusedApp::LIBREOFFICE_IMPRESS, true), "Shift+F5");
+    EXPECT_STREQ(presentation_start_shortcut(FocusedApp::DECKCRAFT, false), "F5");
+    EXPECT_STREQ(presentation_start_shortcut(FocusedApp::DECKCRAFT, true), "Shift+F5");
 }
 
 TEST(DocumentTitleParserTest, ExtractsPptxAndPdfFromCommonTitles) {

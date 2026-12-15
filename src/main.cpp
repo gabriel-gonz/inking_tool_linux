@@ -756,11 +756,9 @@ int main(int argc, char** argv) {
         // Si el foco cambió de aplicación, se inicia la presentación en la nueva.
         presentation_mode_active = true;
         presentation_mode_app = app;
-        if (from_current_slide) {
-            send_shortcut("Shift+F5", "Shift+F5");
-        } else {
-            send_shortcut("F5", "F5");
-        }
+        const char* shortcut =
+            mint_ink::presentation_start_shortcut(app, from_current_slide);
+        send_shortcut(shortcut, shortcut);
         toolbar.sync_presentation_mode(true);
     };
 
