@@ -20,6 +20,11 @@ struct TitleDocumentCandidate {
     const std::string& window_title);
 
 /**
+ * @brief Extracts a probable document stem (without extension) from a window title.
+ */
+[[nodiscard]] std::string document_stem_from_title(const std::string& window_title);
+
+/**
  * @brief Decodes a file:// URI (percent-encoding) into a local path string.
  */
 [[nodiscard]] std::string decode_file_uri(const std::string& uri);

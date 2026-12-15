@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -89,6 +90,45 @@ std::optional<TitleDocumentCandidate> extract_document_candidate_from_title(
         }
     }
     return check_segment(window_title);
+}
+
+std::string document_stem_from_title(const std::string& window_title) {
+    if (auto cand = extract_document_candidate_from_title(window_title)) {
+        return std::filesystem::path(cand->filename).stem().string();
+    }
+    if (window_title.empty()) return {};
+
+    const std::vector<std::string> seps = {" - ", " \xE2\x80\x94 ", " \xE2\x80\x93 ", " | "};
+    std::vector<std::string> parts{window_title};
+    for (const auto& sep : seps) {
+        std::vector<std::string> next_parts;
+        for (const auto& p : parts) {
+            std::size_t start = 0;
+            while (true) {
+                const std::size_t idx = p.find(sep, start);
+                if (idx == std::string::npos) {
+                    next_parts.push_back(p.substr(start));
+                    break;
+                }
+                next_parts.push_back(p.substr(start, idx - start));
+                start = idx + sep.size();
+            }
+        }
+        parts = std::move(next_parts);
+    }
+    for (auto part : parts) {
+        part = trim_whitespace(part);
+        if (part.empty()) continue;
+        if (part.front() == '*') part = trim_whitespace(part.substr(1));
+        const std::string lower = to_lower_ascii(part);
+        if (lower == "onlyoffice" || lower == "onlyoffice desktop editors" ||
+            lower == "desktop editors" || lower == "presentación" || lower == "presentation" ||
+            lower == "libreoffice impress" || lower == "powerpoint") {
+            continue;
+        }
+        return part;
+    }
+    return {};
 }
 
 std::string decode_file_uri(const std::string& uri) {

@@ -363,6 +363,11 @@ TEST(DocumentTitleParserTest, ExtractsPptxAndPdfFromCommonTitles) {
     EXPECT_EQ(chrome->format, DocumentFormat::PDF);
 
     EXPECT_FALSE(extract_document_candidate_from_title("Terminal - bash").has_value());
+
+    EXPECT_EQ(document_stem_from_title("Presentación1.pptx — ONLYOFFICE"), "Presentación1");
+    EXPECT_EQ(document_stem_from_title("*mi.tema.pptx - PowerPoint"), "mi.tema");
+    EXPECT_EQ(document_stem_from_title("Apuntes Finales.pdf — Okular"), "Apuntes Finales");
+    EXPECT_EQ(document_stem_from_title("Clase 1 — Presentación"), "Clase 1");
 }
 
 TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {
