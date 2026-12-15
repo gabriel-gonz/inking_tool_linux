@@ -112,11 +112,7 @@ bool PresentationSession::has_any_annotations() const noexcept {
 
 std::filesystem::path PresentationSession::annotated_output_path() const {
     if (!document_.valid()) return {};
-    std::filesystem::path orig(document_.file_path);
-    std::filesystem::path dir = orig.parent_path();
-    std::string stem = orig.stem().string();
-    std::string ext = orig.extension().string();
-    return dir / (stem + "_anotado" + ext);
+    return std::filesystem::path(document_.file_path);
 }
 
 }  // namespace mint_ink

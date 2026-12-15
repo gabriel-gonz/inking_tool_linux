@@ -392,7 +392,7 @@ TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {
 
     EXPECT_TRUE(session.set_document(doc, canvas, 1920, 1080, 100, 50, 1280, 720));
     EXPECT_EQ(session.current_page(), 1);
-    EXPECT_EQ(session.annotated_output_path().string(), "/tmp/demo_slides_anotado.pptx");
+    EXPECT_EQ(session.annotated_output_path().string(), "/tmp/demo_slides.pptx");
 
     canvas.set_tool(ToolType::PEN);
     ASSERT_TRUE(canvas.begin_stroke(150.0, 150.0, 1.0, 10));
