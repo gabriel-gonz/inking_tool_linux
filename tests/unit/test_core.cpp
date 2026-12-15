@@ -399,6 +399,22 @@ TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {
     EXPECT_EQ(canvas.strokes().size(), 1u);
 }
 
+TEST(PresentationSessionTest, UnresolvedDetectedPresentationIsNotAnnotatable) {
+    // Un .pptx detectado solo por título (sin ruta accesible en el host) debe
+    // conservar su formato para la UI, pero no habilitar guardado/anotación.
+    DetectedDocument doc;
+    doc.display_name = "Presentación1.pptx";
+    doc.format = DocumentFormat::PPTX;
+    doc.window_title = "Presentación1.pptx \xE2\x80\x94 ONLYOFFICE";
+
+    EXPECT_FALSE(doc.valid());
+
+    CanvasState canvas;
+    PresentationSession session;
+    EXPECT_FALSE(session.set_document(doc, canvas, 1920, 1080, 0, 0, 1280, 720));
+    EXPECT_FALSE(session.has_document());
+}
+
 TEST(VisualPageMatcherTest, MatchesClosestPageThumbnail) {
     GrayThumbnail t1{4, 4, {
         10, 10, 200, 200,
