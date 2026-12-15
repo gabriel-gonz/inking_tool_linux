@@ -195,6 +195,9 @@ int main(int argc, char** argv) {
     bool laser_prev_damage_valid = false;
     mint_ink::PresentationSession presentation;
     mint_ink::VisualPageMatcher page_matcher;
+    bool detected_document_available = false;
+    mint_ink::DocumentFormat detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
+    std::string detected_document_name;
     bool presentation_mode_active = false;
     mint_ink::FocusedApp presentation_mode_app = mint_ink::FocusedApp::OTHER;
 
@@ -555,8 +558,17 @@ int main(int argc, char** argv) {
         redraw_canvas();
     };
     auto is_pptx_document = [&]() {
+        if (detected_document_available) {
+            return detected_document_format == mint_ink::DocumentFormat::PPTX;
+        }
         return presentation.has_document() &&
                presentation.document().format == mint_ink::DocumentFormat::PPTX;
+    };
+    auto current_document_name = [&]() {
+        if (detected_document_available && !detected_document_name.empty()) {
+            return detected_document_name;
+        }
+        return presentation.document().display_name;
     };
     auto reset_presentation_mode = [&]() {
         if (!presentation_mode_active) return;
@@ -573,17 +585,24 @@ int main(int argc, char** argv) {
             platform_session.display(), platform_session.canvas_window(), toolbar.native_window_id());
 #endif
         if (!detected.has_value()) {
+            detected_document_available = false;
+            detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
+            detected_document_name.clear();
             if (!presentation.has_document()) {
                 reset_presentation_mode();
             }
             toolbar.sync_presentation_status(
                 presentation.has_document(),
                 is_pptx_document(),
-                presentation.document().display_name,
+                current_document_name(),
                 presentation.current_page(),
                 presentation.total_pages());
             return;
         }
+
+        detected_document_available = true;
+        detected_document_format = detected->format;
+        detected_document_name = detected->display_name;
 
         const auto mon = platform_session.current_monitor();
         const int rx = std::max(0, detected->win_x - mon.x);
@@ -625,7 +644,7 @@ int main(int argc, char** argv) {
         }
 
         toolbar.sync_presentation_status(
-            true, is_pptx_document(), presentation.document().display_name,
+            true, is_pptx_document(), current_document_name(),
             presentation.current_page(), presentation.total_pages());
     };
 
