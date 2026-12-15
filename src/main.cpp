@@ -902,16 +902,16 @@ int main(int argc, char** argv) {
             return;
         }
         if (presentation_mode_active && app == presentation_mode_app) {
-            // Si hay trazos sin guardar, preguntar antes de salir de la presentación.
-            if (presentation_dirty && presentation.has_document()) {
-                if (!maybe_prompt_save_presentation(false)) {
-                    return;
-                }
-            }
+            // FIX: enviar Escape antes del diálogo para que la app conserva el foco
+            // y realmente salga del modo presentación; el diálogo luego solo decide
+            // si se guardan los trazos pendientes.
             send_shortcut("Escape", "Escape");
             presentation_mode_active = false;
             presentation_mode_app = mint_ink::FocusedApp::OTHER;
             toolbar.sync_presentation_mode(false);
+            if (presentation_dirty && presentation.has_document()) {
+                (void)maybe_prompt_save_presentation(false);
+            }
             return;
         }
         // Si el foco cambió de aplicación, se inicia la presentación en la nueva.
