@@ -25,6 +25,7 @@ struct DetectedDocument {
     int win_y{0};
     int win_w{0};
     int win_h{0};
+    bool is_fullscreen{false};
     std::string window_title;
 
     [[nodiscard]] bool valid() const noexcept {

@@ -21,11 +21,13 @@ bool PresentationSession::set_document(const DetectedDocument& doc, CanvasState&
     if (!doc.valid()) return false;
 
     if (document_.file_path == doc.file_path) {
-        // Same document: update window geometry in case it moved/resized.
+        // Same document: update window geometry/state in case it moved/resized
+        // or switched to/from fullscreen presentation mode.
         document_.win_x = doc.win_x;
         document_.win_y = doc.win_y;
         document_.win_w = doc.win_w;
         document_.win_h = doc.win_h;
+        document_.is_fullscreen = doc.is_fullscreen;
         document_.window_title = doc.window_title;
         return false;
     }

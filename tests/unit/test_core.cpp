@@ -406,6 +406,15 @@ TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {
     session.switch_page(1, canvas, 1920, 1080, 100, 50, 1280, 720);
     EXPECT_EQ(session.current_page(), 1);
     EXPECT_EQ(canvas.strokes().size(), 1u);
+
+    // El mismo documento actualiza el estado de pantalla completa sin perder
+    // las anotaciones ni reiniciar la página actual.
+    DetectedDocument fullscreen_doc = doc;
+    fullscreen_doc.is_fullscreen = true;
+    EXPECT_FALSE(session.set_document(fullscreen_doc, canvas, 1920, 1080, 100, 50, 1280, 720));
+    EXPECT_TRUE(session.document().is_fullscreen);
+    EXPECT_EQ(session.current_page(), 1);
+    EXPECT_EQ(session.pages().at(1).strokes.size(), 1u);
 }
 
 TEST(PresentationSessionTest, UnresolvedDetectedPresentationIsNotAnnotatable) {
