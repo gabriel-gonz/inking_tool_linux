@@ -143,69 +143,6 @@ bool get_window_rect(Display* dpy, Window win, int& x, int& y, int& w, int& h) {
     return true;
 }
 
-bool window_has_fullscreen_state(Display* dpy, Window win) {
-    Atom state_atom = XInternAtom(dpy, "_NET_WM_STATE", False);
-    Atom fs_atom = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
-    if (state_atom == None || fs_atom == None) return false;
-
-    Atom actual_type = None;
-    int actual_format = 0;
-    unsigned long nitems = 0;
-    unsigned long bytes_after = 0;
-    unsigned char* prop = nullptr;
-    if (XGetWindowProperty(dpy, win, state_atom, 0, 64, False, XA_ATOM,
-                           &actual_type, &actual_format, &nitems, &bytes_after, &prop) != Success ||
-        prop == nullptr) {
-        return false;
-    }
-    bool found = false;
-    auto* atoms = reinterpret_cast<Atom*>(prop);
-    for (unsigned long i = 0; i < nitems; ++i) {
-        if (atoms[i] == fs_atom) {
-            found = true;
-            break;
-        }
-    }
-    XFree(prop);
-    return found;
-}
-
-bool rect_covers_monitor(Display* dpy, int x, int y, int w, int h) {
-    const Window root = DefaultRootWindow(dpy);
-    XWindowAttributes root_attrs{};
-    if (!XGetWindowAttributes(dpy, root, &root_attrs)) return false;
-    const int root_w = root_attrs.width;
-    const int root_h = root_attrs.height;
-    const int tol = 40;
-    // Cubre la pantalla completa (caso común) o un monitor completo aproximado.
-    if (std::abs(x) <= tol && std::abs(y) <= tol &&
-        std::abs(w - root_w) <= tol && std::abs(h - root_h) <= tol) {
-        return true;
-    }
-    // Heurística para monitores individuales: ventana grande pegada a bordes.
-    return (w >= 800 && h >= 600 &&
-            x >= -tol && y >= -tol &&
-            (w >= root_w - tol || h >= root_h - tol));
-}
-
-Window top_level_for_window(Display* dpy, Window root, Window win) {
-    Window current = win;
-    Window root_ret = None;
-    Window parent = None;
-    Window* children = nullptr;
-    unsigned int count = 0;
-    for (int depth = 0; depth < 16; ++depth) {
-        if (XQueryTree(dpy, current, &root_ret, &parent, &children, &count) == 0) break;
-        if (children) XFree(children);
-        children = nullptr;
-        if (parent == None || parent == root_ret || parent == root) {
-            return current;
-        }
-        current = parent;
-    }
-    return current;
-}
-
 uint32_t resolve_host_pid_for_window(uint32_t window_pid, const std::string& wm_class) {
     if (window_pid == 0) return 0;
 
@@ -637,7 +574,6 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         const std::string title = get_utf8_window_title(dpy, win);
         if (title.empty()) continue;
 
-        const Window top_level = top_level_for_window(dpy, root, win);
         const std::string wm_class = get_window_class(dpy, win);
         auto cand = extract_document_candidate_from_title(title);
         const uint32_t window_pid = get_window_pid(dpy, win);
@@ -707,18 +643,6 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
 
         if (fmt == DocumentFormat::UNKNOWN) continue;
 
-        const Window state_win = top_level != None ? top_level : win;
-        const bool fs_state = window_has_fullscreen_state(dpy, state_win) ||
-                              window_has_fullscreen_state(dpy, win);
-        // Usar la geometría del toplevel para fullscreen (la ventana hija puede ser sólo el área de slide).
-        int fx = wx, fy = wy, fw = ww, fh = wh;
-        int tx = 0, ty = 0, tw = 0, th = 0;
-        if (state_win != win && get_window_rect(dpy, state_win, tx, ty, tw, th)) {
-            fx = tx; fy = ty; fw = tw; fh = th;
-        }
-        const bool fs_geom = rect_covers_monitor(dpy, fx, fy, fw, fh);
-        const bool is_fullscreen = fs_state || fs_geom;
-
         // Un .pptx/.pdf abierto en un editor conocido puede no tener ruta
         // resoluble en el host (p. ej. una presentación nueva de OnlyOffice
         // Flatpak o un archivo aún sin guardar). Se devuelve igualmente el
@@ -735,7 +659,6 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
             doc.win_y = wy;
             doc.win_w = ww;
             doc.win_h = wh;
-            doc.is_fullscreen = is_fullscreen;
             doc.window_title = title;
             return doc;
         }
@@ -748,7 +671,6 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         doc.win_y = wy;
         doc.win_w = ww;
         doc.win_h = wh;
-        doc.is_fullscreen = is_fullscreen;
         doc.window_title = title;
         return doc;
     }
