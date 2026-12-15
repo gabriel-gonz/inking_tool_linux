@@ -684,7 +684,7 @@ void FloatingToolbar::rebuild_ui_with_metrics(const ToolbarLayoutMetrics& metric
             if (self->callbacks_.on_snapshot) self->callbacks_.on_snapshot();
         }), this);
         if (presentation_button_available_) {
-            btn_start_presentation_ = make_icon_btn("icon-presentation.png", "▶", "Iniciar presentación (F5). Clic derecho: desde la diapositiva actual (Shift+F5)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            btn_start_presentation_ = make_icon_btn("icon-presentation.png", "▶", "Iniciar presentación (F5; Ctrl+F5 en OnlyOffice). Clic derecho: desde la diapositiva actual (Shift+F5)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
                 auto* self = static_cast<FloatingToolbar*>(d);
                 if (self->callbacks_.on_start_presentation) self->callbacks_.on_start_presentation(false);
             }), this);
@@ -993,7 +993,7 @@ void FloatingToolbar::sync_presentation_mode(bool active) {
     } else {
         gtk_style_context_remove_class(ctx, "active-tool");
         gtk_widget_set_tooltip_text(btn_start_presentation_,
-            "Iniciar presentación (F5). Clic derecho: desde la diapositiva actual (Shift+F5)");
+            "Iniciar presentación (F5; Ctrl+F5 en OnlyOffice). Clic derecho: desde la diapositiva actual (Shift+F5)");
     }
 }
 

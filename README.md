@@ -156,8 +156,8 @@ La aplicación se reconoce por su clase de ventana o título (`ai.storyteller.de
 
 El botón de presentación (icono de pantalla con triángulo) aparece en la barra únicamente cuando se detecta un documento `.pptx`; con un `.pdf` o sin documento permanece oculto.
 
-- **Clic izquierdo**: inicia la presentación desde la primera diapositiva (`F5`).
-- **Clic derecho**: inicia la presentación desde la diapositiva actual (`Shift+F5`).
+- **Clic izquierdo**: inicia la presentación desde la primera diapositiva (`F5`; en OnlyOffice `Ctrl+F5`).
+- **Clic derecho**: inicia la presentación desde la diapositiva actual (`Shift+F5`). En OnlyOffice también usa `Ctrl+F5` (inicia desde la primera diapositiva, ya que OnlyOffice no tiene atajo para la diapositiva actual).
 - **Segundo clic** (mientras está activo): sale del modo presentación (`Esc`).
 - Solo envía teclas si la ventana enfocada pertenece a **PowerPoint**, **OnlyOffice**, **LibreOffice Impress** o **DeckCraft**; en otro caso muestra un aviso. Al cambiar de documento se reinicia el estado del botón.
 
