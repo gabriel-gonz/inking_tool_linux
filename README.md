@@ -152,6 +152,15 @@ El botón `＋` de la barra inserta contenido en la aplicación que tiene el foc
 
 La aplicación se reconoce por su clase de ventana o título (`ai.storyteller.deckcraft` / `ai.storyteller.wordcraft`). La combinación se inyecta con `XTest` en Linux y `SendInput` en Windows. La aplicación de destino debe estar en modo edición y tener el foco; en una presentación a pantalla completa `Ctrl+M` puede no insertar la diapositiva. En Linux con Wayland nativo `XTest` no puede enviar teclas a aplicaciones Wayland (usa una sesión X11 o aplicaciones XWayland). En Windows, si la aplicación destino se ejecuta como administrador y Mint Ink no, `SendInput` puede ignorarse.
 
+## Modo presentación
+
+El botón de presentación (icono de pantalla con triángulo) aparece en la barra únicamente cuando se detecta un documento `.pptx`; con un `.pdf` o sin documento permanece oculto.
+
+- **Clic izquierdo**: inicia la presentación desde la primera diapositiva (`F5`).
+- **Clic derecho**: inicia la presentación desde la diapositiva actual (`Shift+F5`).
+- **Segundo clic** (mientras está activo): sale del modo presentación (`Esc`).
+- Solo envía teclas si la ventana enfocada pertenece a **PowerPoint**, **OnlyOffice**, **LibreOffice Impress** o **DeckCraft**; en otro caso muestra un aviso. Al cambiar de documento se reinicia el estado del botón.
+
 ## Ejecución
 
 ```bash

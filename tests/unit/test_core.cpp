@@ -302,6 +302,50 @@ TEST(ToolbarLayoutTest, AdaptsToScreenDimensionsAndRotation) {
     EXPECT_GT(uhd.icon_px, 28);
 }
 
+TEST(ToolbarLayoutTest, PresentationButtonDoesNotOverflow) {
+    struct ScreenCase {
+        int w;
+        int h;
+        Orientation ori;
+    };
+    const ScreenCase cases[] = {
+        {1920, 1080, Orientation::HORIZONTAL},
+        {1920, 1080, Orientation::VERTICAL},
+        {1366, 768, Orientation::HORIZONTAL},
+        {1366, 768, Orientation::VERTICAL},
+        {1280, 720, Orientation::VERTICAL},
+        {768, 1024, Orientation::HORIZONTAL},
+        {768, 1024, Orientation::VERTICAL},
+        {640, 480, Orientation::HORIZONTAL},
+        {640, 480, Orientation::VERTICAL},
+        {3840, 2160, Orientation::HORIZONTAL},
+        {3840, 2160, Orientation::VERTICAL},
+    };
+
+    for (const auto& c : cases) {
+        const auto m = compute_toolbar_layout(c.w, c.h, c.ori, true, false, true);
+        int est_main = 0;
+        int est_cross = 0;
+        detail::estimate_toolbar_size(m, c.ori, true, false, est_main, est_cross, true);
+
+        const int est_w = (c.ori == Orientation::HORIZONTAL) ? est_main : est_cross;
+        const int est_h = (c.ori == Orientation::HORIZONTAL) ? est_cross : est_main;
+        EXPECT_LE(est_w, c.w) << "Overflow width for " << c.w << "x" << c.h;
+        EXPECT_LE(est_h, c.h) << "Overflow height for " << c.w << "x" << c.h;
+        EXPECT_GE(m.icon_px, 14);
+        EXPECT_LE(m.icon_px, 36);
+    }
+}
+
+TEST(FocusedAppTest, OnlyPresentationAppsSupportPresentationMode) {
+    EXPECT_TRUE(supports_presentation_mode(FocusedApp::DECKCRAFT));
+    EXPECT_TRUE(supports_presentation_mode(FocusedApp::POWERPOINT));
+    EXPECT_TRUE(supports_presentation_mode(FocusedApp::ONLYOFFICE));
+    EXPECT_TRUE(supports_presentation_mode(FocusedApp::LIBREOFFICE_IMPRESS));
+    EXPECT_FALSE(supports_presentation_mode(FocusedApp::WORDCRAFT));
+    EXPECT_FALSE(supports_presentation_mode(FocusedApp::OTHER));
+}
+
 TEST(DocumentTitleParserTest, ExtractsPptxAndPdfFromCommonTitles) {
     const auto onlyoffice = extract_document_candidate_from_title("Clase_01.pptx - ONLYOFFICE");
     ASSERT_TRUE(onlyoffice.has_value());

@@ -195,6 +195,8 @@ int main(int argc, char** argv) {
     bool laser_prev_damage_valid = false;
     mint_ink::PresentationSession presentation;
     mint_ink::VisualPageMatcher page_matcher;
+    bool presentation_mode_active = false;
+    mint_ink::FocusedApp presentation_mode_app = mint_ink::FocusedApp::OTHER;
 
     auto flush_pending_redraw = [&]() {
         if (!pending_damage.valid) {
@@ -552,6 +554,16 @@ int main(int argc, char** argv) {
         canvas.clear_canvas();
         redraw_canvas();
     };
+    auto is_pptx_document = [&]() {
+        return presentation.has_document() &&
+               presentation.document().format == mint_ink::DocumentFormat::PPTX;
+    };
+    auto reset_presentation_mode = [&]() {
+        if (!presentation_mode_active) return;
+        presentation_mode_active = false;
+        presentation_mode_app = mint_ink::FocusedApp::OTHER;
+        toolbar.sync_presentation_mode(false);
+    };
     auto detect_and_sync_presentation = [&](bool run_visual_match) {
 #ifdef _WIN32
         auto detected = mint_ink::DocumentDetector::detect_visible_document(
@@ -561,8 +573,12 @@ int main(int argc, char** argv) {
             platform_session.display(), platform_session.canvas_window(), toolbar.native_window_id());
 #endif
         if (!detected.has_value()) {
+            if (!presentation.has_document()) {
+                reset_presentation_mode();
+            }
             toolbar.sync_presentation_status(
                 presentation.has_document(),
+                is_pptx_document(),
                 presentation.document().display_name,
                 presentation.current_page(),
                 presentation.total_pages());
@@ -578,6 +594,7 @@ int main(int argc, char** argv) {
         const bool is_new_doc = presentation.set_document(
             *detected, canvas, mon.width, mon.height, rx, ry, rw, rh);
         if (is_new_doc) {
+            reset_presentation_mode();
             std::vector<mint_ink::GrayThumbnail> thumbs;
             if (mint_ink::ThumbnailLoader::load_thumbnails(*detected, thumbs)) {
                 page_matcher.set_thumbnails(std::move(thumbs));
@@ -608,7 +625,7 @@ int main(int argc, char** argv) {
         }
 
         toolbar.sync_presentation_status(
-            true, presentation.document().display_name,
+            true, is_pptx_document(), presentation.document().display_name,
             presentation.current_page(), presentation.total_pages());
     };
 
@@ -641,7 +658,7 @@ int main(int argc, char** argv) {
                 const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
                 presentation.switch_page(presentation.current_page() - 1, canvas,
                                          mon.width, mon.height, rx, ry, rw, rh);
-                toolbar.sync_presentation_status(true, doc.display_name,
+                toolbar.sync_presentation_status(true, is_pptx_document(), doc.display_name,
                                                  presentation.current_page(),
                                                  presentation.total_pages());
                 redraw_canvas();
@@ -666,7 +683,7 @@ int main(int argc, char** argv) {
                 const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
                 presentation.switch_page(presentation.current_page() + 1, canvas,
                                          mon.width, mon.height, rx, ry, rw, rh);
-                toolbar.sync_presentation_status(true, doc.display_name,
+                toolbar.sync_presentation_status(true, is_pptx_document(), doc.display_name,
                                                  presentation.current_page(),
                                                  presentation.total_pages());
                 redraw_canvas();
@@ -699,6 +716,33 @@ int main(int argc, char** argv) {
     };
     auto send_deckcraft_new_page_shortcut = [&]() {
         send_shortcut("Control+Shift+N", "Control+Shift+n");
+    };
+
+    ui_cbs.on_start_presentation = [&](bool from_current_slide) {
+        const mint_ink::FocusedApp app = focused_app();
+        if (!mint_ink::supports_presentation_mode(app)) {
+            show_desktop_notification(
+                "Modo presentación",
+                "Enfoca PowerPoint, OnlyOffice, LibreOffice Impress o DeckCraft para iniciar o salir de la presentación.",
+                "dialog-warning");
+            return;
+        }
+        if (presentation_mode_active && app == presentation_mode_app) {
+            send_shortcut("Escape", "Escape");
+            presentation_mode_active = false;
+            presentation_mode_app = mint_ink::FocusedApp::OTHER;
+            toolbar.sync_presentation_mode(false);
+            return;
+        }
+        // Si el foco cambió de aplicación, se inicia la presentación en la nueva.
+        presentation_mode_active = true;
+        presentation_mode_app = app;
+        if (from_current_slide) {
+            send_shortcut("Shift+F5", "Shift+F5");
+        } else {
+            send_shortcut("F5", "F5");
+        }
+        toolbar.sync_presentation_mode(true);
     };
 
     ui_cbs.on_new_default = [&]() {
@@ -778,7 +822,7 @@ int main(int argc, char** argv) {
         const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
         presentation.switch_page(presentation.current_page() + delta, canvas,
                                  mon.width, mon.height, rx, ry, rw, rh);
-        toolbar.sync_presentation_status(true, doc.display_name,
+        toolbar.sync_presentation_status(true, is_pptx_document(), doc.display_name,
                                          presentation.current_page(),
                                          presentation.total_pages());
         redraw_canvas();

@@ -60,7 +60,8 @@ inline void estimate_toolbar_size(const ToolbarLayoutMetrics& m,
                                   bool timer_visible,
                                   bool collapsed,
                                   int& out_main,
-                                  int& out_cross) {
+                                  int& out_cross,
+                                  bool presentation_button_visible = false) {
     const int btn_w = m.icon_px + 2 * m.pad_h + 2;
     const int btn_h = m.icon_px + 2 * m.pad_v + 2;
     const int grip_w = std::max(18, static_cast<int>(std::lround(m.btn_font_px * 0.85)) + 2 * m.grip_pad_h);
@@ -72,8 +73,8 @@ inline void estimate_toolbar_size(const ToolbarLayoutMetrics& m,
         return;
     }
 
-    // 18 standalone buttons (16 icon buttons + black + white) + grip = 19 items
-    constexpr int kRegularButtons = 18;
+    // 19 standalone buttons + opcional de presentación (solo en .pptx) + grip
+    const int regular_buttons = 19 + (presentation_button_visible ? 1 : 0);
     const int timer_disp_w = static_cast<int>(std::lround(8.0 * m.timer_font_px * 0.65)) + 2 * m.timer_pad_h + 2;
     const int timer_disp_h = std::max(btn_h, static_cast<int>(std::lround(m.timer_font_px * 1.45)) + 2 * m.timer_pad_v + 2);
 
@@ -89,8 +90,8 @@ inline void estimate_toolbar_size(const ToolbarLayoutMetrics& m,
         ? ((orientation == Orientation::HORIZONTAL) ? std::max(item_cross, timer_disp_h) : std::max(item_cross, timer_disp_w))
         : 0;
 
-    const int top_items = 1 + kRegularButtons + (timer_visible ? 1 : 0);
-    const int total_items_main = grip_main + kRegularButtons * item_main + timer_main;
+    const int top_items = 1 + regular_buttons + (timer_visible ? 1 : 0);
+    const int total_items_main = grip_main + regular_buttons * item_main + timer_main;
 
     if (m.lanes <= 1) {
         out_main = total_items_main + (top_items - 1) * m.spacing + 2 * m.border_width + 2;
@@ -114,7 +115,8 @@ inline ToolbarLayoutMetrics compute_toolbar_layout(int monitor_w,
                                                    int monitor_h,
                                                    Orientation orientation,
                                                    bool timer_visible,
-                                                   bool collapsed) {
+                                                   bool collapsed,
+                                                   bool presentation_button_visible = false) {
     const int safe_w = std::max(200, monitor_w);
     const int safe_h = std::max(200, monitor_h);
     const int min_dim = std::min(safe_w, safe_h);
@@ -142,7 +144,7 @@ inline ToolbarLayoutMetrics compute_toolbar_layout(int monitor_w,
         const auto m = detail::metrics_for_scale(s, 1);
         int est_main = 0;
         int est_cross = 0;
-        detail::estimate_toolbar_size(m, orientation, timer_visible, collapsed, est_main, est_cross);
+        detail::estimate_toolbar_size(m, orientation, timer_visible, collapsed, est_main, est_cross, presentation_button_visible);
         if (est_main <= max_main && est_cross <= max_cross) {
             return m;
         }
@@ -159,7 +161,7 @@ inline ToolbarLayoutMetrics compute_toolbar_layout(int monitor_w,
             const auto m = detail::metrics_for_scale(s, lanes);
             int est_main = 0;
             int est_cross = 0;
-            detail::estimate_toolbar_size(m, orientation, timer_visible, collapsed, est_main, est_cross);
+            detail::estimate_toolbar_size(m, orientation, timer_visible, collapsed, est_main, est_cross, presentation_button_visible);
             if (est_main <= max_main && est_cross <= max_cross) {
                 return m;
             }

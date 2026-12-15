@@ -353,7 +353,8 @@ void FloatingToolbar::init(const AppConfig& cfg, ToolbarCallbacks callbacks) {
 
     last_monitor_geom_ = monitor_geometry_for_point(cfg.ui.toolbar_x, cfg.ui.toolbar_y);
     layout_metrics_ = compute_toolbar_layout(
-        last_monitor_geom_.width, last_monitor_geom_.height, orientation_, timer_visible_, collapsed_);
+        last_monitor_geom_.width, last_monitor_geom_.height, orientation_, timer_visible_, collapsed_,
+        presentation_button_available_);
     apply_css();
 
     window_ = gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -503,7 +504,7 @@ void FloatingToolbar::rebuild_ui() {
     const GdkRectangle mon = current_monitor_geometry();
     last_monitor_geom_ = mon;
     const ToolbarLayoutMetrics metrics = compute_toolbar_layout(
-        mon.width, mon.height, orientation_, timer_visible_, collapsed_);
+        mon.width, mon.height, orientation_, timer_visible_, collapsed_, presentation_button_available_);
     rebuild_ui_with_metrics(metrics, mon, true);
 }
 
@@ -520,6 +521,7 @@ void FloatingToolbar::rebuild_ui_with_metrics(const ToolbarLayoutMetrics& metric
         gtk_container_remove(GTK_CONTAINER(window_), container_);
         container_ = nullptr;
     }
+    btn_start_presentation_ = nullptr;
 
     const GtkOrientation gtk_ori =
         (orientation_ == Orientation::VERTICAL) ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL;
@@ -681,6 +683,20 @@ void FloatingToolbar::rebuild_ui_with_metrics(const ToolbarLayoutMetrics& metric
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_snapshot) self->callbacks_.on_snapshot();
         }), this);
+        if (presentation_button_available_) {
+            btn_start_presentation_ = make_icon_btn("icon-presentation.png", "▶", "Iniciar presentación (F5). Clic derecho: desde la diapositiva actual (Shift+F5)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+                auto* self = static_cast<FloatingToolbar*>(d);
+                if (self->callbacks_.on_start_presentation) self->callbacks_.on_start_presentation(false);
+            }), this);
+            g_signal_connect(btn_start_presentation_, "button-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton* ev, gpointer d) -> gboolean {
+                auto* self = static_cast<FloatingToolbar*>(d);
+                if (ev->type == GDK_BUTTON_PRESS && ev->button == GDK_BUTTON_SECONDARY) {
+                    if (self->callbacks_.on_start_presentation) self->callbacks_.on_start_presentation(true);
+                    return TRUE;
+                }
+                return FALSE;
+            }), this);
+        }
         btn_save_presentation_ = make_btn("💾", "Guardar trazos en el documento (.pdf/.pptx) detectado. Clic derecho: ajustar página", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_save_presentation) self->callbacks_.on_save_presentation();
@@ -742,7 +758,8 @@ void FloatingToolbar::rebuild_ui_with_metrics(const ToolbarLayoutMetrics& metric
             self->timer_visible_ = !self->timer_visible_;
             const GdkRectangle mon = self->current_monitor_geometry();
             const ToolbarLayoutMetrics next_metrics = compute_toolbar_layout(
-                mon.width, mon.height, self->orientation_, self->timer_visible_, self->collapsed_);
+                mon.width, mon.height, self->orientation_, self->timer_visible_, self->collapsed_,
+                self->presentation_button_available_);
             if (next_metrics != self->layout_metrics_) {
                 self->rebuild_ui();
             } else {
@@ -771,13 +788,19 @@ void FloatingToolbar::rebuild_ui_with_metrics(const ToolbarLayoutMetrics& metric
             if (self->callbacks_.on_quit) self->callbacks_.on_quit();
         }), this, "close-btn");
 
-        GtkWidget* all_items[] = {
+        std::vector<GtkWidget*> all_items = {
             grip_box,
             btn_passthrough_, btn_laser_, btn_pen_, btn_highlighter_, btn_eraser_,
             btn_color_, btn_undo, btn_redo, btn_clear,
-            btn_black_, btn_white_, btn_prev, btn_next, btn_new_page_, btn_snap, btn_save_presentation_,
-            btn_timer_eye_, timer_box_, btn_rotate, btn_close
+            btn_black_, btn_white_, btn_prev, btn_next, btn_new_page_
         };
+        if (btn_start_presentation_) {
+            all_items.push_back(btn_start_presentation_);
+        }
+        all_items.insert(all_items.end(), {
+            btn_snap, btn_save_presentation_,
+            btn_timer_eye_, timer_box_, btn_rotate, btn_close
+        });
 
         if (layout_metrics_.lanes <= 1) {
             for (GtkWidget* item : all_items) {
@@ -842,6 +865,7 @@ void FloatingToolbar::rebuild_ui_with_metrics(const ToolbarLayoutMetrics& metric
 
     clamp_current_position();
     sync_tool_state(current_tool_, current_backdrop_, current_color_);
+    sync_presentation_mode(presentation_mode_active_);
 }
 
 void FloatingToolbar::handle_screen_changed() {
@@ -850,7 +874,7 @@ void FloatingToolbar::handle_screen_changed() {
     }
     const GdkRectangle mon = current_monitor_geometry();
     const ToolbarLayoutMetrics next_metrics = compute_toolbar_layout(
-        mon.width, mon.height, orientation_, timer_visible_, collapsed_);
+        mon.width, mon.height, orientation_, timer_visible_, collapsed_, presentation_button_available_);
     if (next_metrics != layout_metrics_ ||
         mon.width != last_monitor_geom_.width ||
         mon.height != last_monitor_geom_.height) {
@@ -931,9 +955,17 @@ void FloatingToolbar::open_presentation_menu(GtkWidget* anchor, GdkEventButton* 
 }
 
 void FloatingToolbar::sync_presentation_status(bool detected,
+                                               bool is_pptx,
                                                const std::string& doc_name,
                                                int current_page,
                                                int total_pages) {
+    const bool show_presentation_button = detected && is_pptx;
+    if (show_presentation_button != presentation_button_available_) {
+        presentation_button_available_ = show_presentation_button;
+        if (window_ && !collapsed_) {
+            rebuild_ui();
+        }
+    }
     if (!btn_save_presentation_) return;
     std::string tip;
     if (detected) {
@@ -948,6 +980,21 @@ void FloatingToolbar::sync_presentation_status(bool detected,
         gtk_style_context_remove_class(gtk_widget_get_style_context(btn_save_presentation_), "active-tool");
     }
     gtk_widget_set_tooltip_text(btn_save_presentation_, tip.c_str());
+}
+
+void FloatingToolbar::sync_presentation_mode(bool active) {
+    presentation_mode_active_ = active;
+    if (!btn_start_presentation_) return;
+    GtkStyleContext* ctx = gtk_widget_get_style_context(btn_start_presentation_);
+    if (active) {
+        gtk_style_context_add_class(ctx, "active-tool");
+        gtk_widget_set_tooltip_text(btn_start_presentation_,
+            "Salir del modo presentación (Esc)");
+    } else {
+        gtk_style_context_remove_class(ctx, "active-tool");
+        gtk_widget_set_tooltip_text(btn_start_presentation_,
+            "Iniciar presentación (F5). Clic derecho: desde la diapositiva actual (Shift+F5)");
+    }
 }
 
 void FloatingToolbar::build_color_popover() {

@@ -79,6 +79,7 @@ ACCENTS = {
     "icon-back-slide.png": SLATE,
     "icon-next-slide.png": SLATE,
     "icon-new-page.png": GREEN,
+    "icon-presentation.png": GREEN,
     "icon-capture.png": CYAN,
     "icon-play-timer.png": GREEN,
     "icon-reset-timer.png": GREEN,
@@ -336,6 +337,14 @@ def new_page(p: Pen, d) -> None:
     p.line(d, [(12.0, 8.6), (12.0, 15.4)], width=1.7, role="accent")
 
 
+def presentation(p: Pen, d) -> None:
+    # Pantalla de proyección con triángulo de reproducción y soporte.
+    p.rrect(d, (3.0, 3.2, 21.0, 17.2), radius=1.7)
+    p.poly(d, [(9.6, 6.8), (16.0, 10.2), (9.6, 13.6)], role="accent")
+    p.line(d, [(12.0, 17.2), (12.0, 20.4)], width=1.8)
+    p.line(d, [(8.2, 20.8), (15.8, 20.8)], width=1.8)
+
+
 def capture(p: Pen, d) -> None:
     p.rrect(d, (3.2, 7.2, 20.8, 20.0), radius=2.6)
     if p.style == "line":
@@ -401,6 +410,7 @@ ICONS = {
     "icon-back-slide.png": back_slide,
     "icon-next-slide.png": next_slide,
     "icon-new-page.png": new_page,
+    "icon-presentation.png": presentation,
     "icon-capture.png": capture,
     "icon-play-timer.png": play_timer,
     "icon-reset-timer.png": reset_timer,

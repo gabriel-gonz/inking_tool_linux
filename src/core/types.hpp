@@ -54,8 +54,21 @@ enum class Orientation {
 enum class FocusedApp {
     OTHER,
     DECKCRAFT,
-    WORDCRAFT
+    WORDCRAFT,
+    POWERPOINT,
+    ONLYOFFICE,
+    LIBREOFFICE_IMPRESS
 };
+
+/**
+ * @brief Indica si la aplicación enfocada admite el modo presentación (F5).
+ */
+[[nodiscard]] constexpr bool supports_presentation_mode(FocusedApp app) noexcept {
+    return app == FocusedApp::DECKCRAFT ||
+           app == FocusedApp::POWERPOINT ||
+           app == FocusedApp::ONLYOFFICE ||
+           app == FocusedApp::LIBREOFFICE_IMPRESS;
+}
 
 struct BoundingBox {
     double min_x{0.0};

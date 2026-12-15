@@ -38,6 +38,7 @@ struct ToolbarCallbacks {
     std::function<void()> on_new_page;
     std::function<void()> on_snapshot;
     std::function<void()> on_save_presentation;
+    std::function<void(bool from_current_slide)> on_start_presentation;
     std::function<void(int delta)> on_adjust_page;
     std::function<void()> on_timer_toggle_start_pause;
     std::function<void()> on_timer_reset;
@@ -62,7 +63,8 @@ public:
     void handle_screen_changed();
 
     void sync_tool_state(ToolType tool, BackdropMode backdrop, const std::string& color_hex);
-    void sync_presentation_status(bool detected, const std::string& doc_name, int current_page, int total_pages);
+    void sync_presentation_status(bool detected, bool is_pptx, const std::string& doc_name, int current_page, int total_pages);
+    void sync_presentation_mode(bool active);
     void sync_timer_display(const std::string& text, TimerStatus status, bool is_running, bool is_visible);
     void set_timer_config_values(TimerMode mode, uint32_t duration_sec);
 
@@ -82,6 +84,7 @@ private:
     GtkWidget* btn_white_{nullptr};
     GtkWidget* btn_new_page_{nullptr};
     GtkWidget* btn_save_presentation_{nullptr};
+    GtkWidget* btn_start_presentation_{nullptr};
     GtkWidget* timer_box_{nullptr};
     GtkWidget* btn_timer_display_{nullptr};
     GtkWidget* btn_timer_play_{nullptr};
@@ -95,6 +98,8 @@ private:
     Orientation orientation_{Orientation::HORIZONTAL};
     bool collapsed_{false};
     bool timer_visible_{true};
+    bool presentation_button_available_{false};
+    bool presentation_mode_active_{false};
     TimerMode current_timer_mode_{TimerMode::STOPWATCH};
     uint32_t current_countdown_sec_{900};
     std::string current_color_{"#FF0000"};

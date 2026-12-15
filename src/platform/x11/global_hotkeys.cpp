@@ -85,6 +85,19 @@ FocusedApp classify_identity(const std::string& identity) {
     if (lower.find("wordcraft") != std::string::npos) {
         return FocusedApp::WORDCRAFT;
     }
+    if (lower.find("powerpoint") != std::string::npos ||
+        lower.find("powerpnt") != std::string::npos) {
+        return FocusedApp::POWERPOINT;
+    }
+    if (lower.find("onlyoffice") != std::string::npos ||
+        lower.find("desktopeditors") != std::string::npos) {
+        return FocusedApp::ONLYOFFICE;
+    }
+    if (lower.find("libreoffice impress") != std::string::npos ||
+        lower.find("libreoffice-impress") != std::string::npos ||
+        lower.find("impress") != std::string::npos) {
+        return FocusedApp::LIBREOFFICE_IMPRESS;
+    }
     return FocusedApp::OTHER;
 }
 
