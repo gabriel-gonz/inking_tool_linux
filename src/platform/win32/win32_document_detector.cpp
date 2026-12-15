@@ -152,35 +152,6 @@ std::optional<std::string> resolve_common_win_dirs_by_stem(const std::string& st
     return best;
 }
 
-std::string probable_stem_from_title(const std::string& title) {
-    const std::vector<std::string> seps = {" - ", " \xE2\x80\x94 ", " \xE2\x80\x93 ", " | "};
-    std::vector<std::string> parts{title};
-    for (const auto& sep : seps) {
-        std::vector<std::string> next_parts;
-        for (const auto& p : parts) {
-            std::size_t start = 0;
-            while (true) {
-                const std::size_t idx = p.find(sep, start);
-                if (idx == std::string::npos) { next_parts.push_back(p.substr(start)); break; }
-                next_parts.push_back(p.substr(start, idx - start));
-                start = idx + sep.size();
-            }
-        }
-        parts = std::move(next_parts);
-    }
-    for (auto part : parts) {
-        while (!part.empty() && std::isspace(static_cast<unsigned char>(part.front()))) part.erase(part.begin());
-        while (!part.empty() && std::isspace(static_cast<unsigned char>(part.back()))) part.pop_back();
-        if (part.empty()) continue;
-        std::string lower = to_lower_ascii(part);
-        if (lower == "onlyoffice" || lower == "onlyoffice desktop editors" || lower == "desktop editors") continue;
-        if (part.front() == '*') part.erase(part.begin());
-        while (!part.empty() && std::isspace(static_cast<unsigned char>(part.front()))) part.erase(part.begin());
-        if (!part.empty()) return part;
-    }
-    return {};
-}
-
 std::optional<std::string> resolve_recent_by_stem(const std::string& stem, DocumentFormat fmt) {
     if (stem.empty()) return std::nullopt;
     PWSTR recent_dir_w = nullptr;
@@ -218,6 +189,30 @@ std::optional<std::string> resolve_recent_by_stem(const std::string& stem, Docum
     ppf->Release();
     psl->Release();
     return match;
+}
+
+bool is_deckcraft_identity(const std::string& title, const std::string& class_name) {
+    const std::string t = to_lower_ascii(title);
+    const std::string c = to_lower_ascii(class_name);
+    return t.find("deckcraft") != std::string::npos ||
+           c.find("deckcraft") != std::string::npos;
+}
+
+bool looks_like_known_document_editor(const std::string& title, const std::string& class_name) {
+    const std::string t = to_lower_ascii(title);
+    const std::string c = to_lower_ascii(class_name);
+    return t.find("onlyoffice") != std::string::npos ||
+           t.find("desktopeditors") != std::string::npos ||
+           c.find("onlyoffice") != std::string::npos ||
+           c.find("desktopeditors") != std::string::npos ||
+           t.find("libreoffice impress") != std::string::npos ||
+           c.find("libreoffice-impress") != std::string::npos ||
+           c.find("impress") != std::string::npos ||
+           t.find("powerpoint") != std::string::npos ||
+           t.find("powerpnt") != std::string::npos ||
+           c.find("powerpoint") != std::string::npos ||
+           c.find("powerpnt") != std::string::npos ||
+           is_deckcraft_identity(title, class_name);
 }
 
 }  // namespace
@@ -260,6 +255,9 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         std::error_code ec;
         std::optional<std::string> resolved;
         DocumentFormat fmt = cand ? cand->format : DocumentFormat::UNKNOWN;
+        if (!cand && is_deckcraft_identity(title, class_name)) {
+            fmt = DocumentFormat::PPTX;
+        }
 
         if (cand) {
             std::filesystem::path direct_p(cand->filename);
@@ -271,23 +269,47 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         }
 
         // Fallback para OnlyOffice cuando el título no trae extensión.
+        std::string title_stem;
         if (!resolved && onlyoffice_window) {
-            std::string stem = cand ? std::filesystem::path(cand->filename).stem().string()
-                                    : probable_stem_from_title(title);
-            if (stem.empty()) stem = probable_stem_from_title(title);
-            if (!stem.empty()) {
-                resolved = resolve_recent_by_stem(stem, DocumentFormat::PPTX);
-                if (!resolved) resolved = resolve_common_win_dirs_by_stem(stem, DocumentFormat::PPTX);
-                if (resolved) fmt = DocumentFormat::PPTX;
+            title_stem = cand ? std::filesystem::path(cand->filename).stem().string()
+                              : document_stem_from_title(title);
+            if (title_stem.empty()) title_stem = document_stem_from_title(title);
+            if (!title_stem.empty()) {
+                if (fmt == DocumentFormat::UNKNOWN) {
+                    resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PPTX);
+                    if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PPTX);
+                    if (resolved) fmt = DocumentFormat::PPTX;
+                } else if (fmt == DocumentFormat::PPTX) {
+                    resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PPTX);
+                    if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PPTX);
+                } else if (fmt == DocumentFormat::PDF) {
+                    resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PDF);
+                    if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PDF);
+                }
 
-                if (!resolved) {
-                    resolved = resolve_recent_by_stem(stem, DocumentFormat::PDF);
-                    if (!resolved) resolved = resolve_common_win_dirs_by_stem(stem, DocumentFormat::PDF);
+                if (!resolved && fmt == DocumentFormat::UNKNOWN) {
+                    resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PDF);
+                    if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PDF);
                     if (resolved) fmt = DocumentFormat::PDF;
                 }
             }
         }
-        if (!resolved || fmt == DocumentFormat::UNKNOWN) continue;
+        if (fmt == DocumentFormat::UNKNOWN) continue;
+
+        if (!resolved) {
+            if (!looks_like_known_document_editor(title, class_name)) continue;
+            DetectedDocument doc;
+            doc.file_path.clear();
+            doc.display_name = cand ? cand->filename
+                                    : (title_stem.empty() ? title : title_stem);
+            doc.format = fmt;
+            doc.win_x = rc.left;
+            doc.win_y = rc.top;
+            doc.win_w = ww;
+            doc.win_h = wh;
+            doc.window_title = title;
+            return doc;
+        }
 
         DetectedDocument doc;
         doc.file_path = *resolved;
