@@ -762,30 +762,61 @@ int main(int argc, char** argv) {
         toolbar.sync_presentation_mode(true);
     };
 
-    ui_cbs.on_new_default = [&]() {
-        switch (focused_app()) {
-            case mint_ink::FocusedApp::DECKCRAFT:
+    // En plena presentación el editor no recibe "nueva diapositiva": hay que
+    // salir, crearla y volver a presentar desde ella.
+    bool new_slide_in_progress = false;
+    auto run_later = [](guint ms, std::function<void()> task) {
+        g_timeout_add(ms, +[](gpointer data) -> gboolean {
+            auto* fn = static_cast<std::function<void()>*>(data);
+            (*fn)();
+            delete fn;
+            return G_SOURCE_REMOVE;
+        }, new std::function<void()>(std::move(task)));
+    };
+    auto create_slide = [&]() {
+        if (new_slide_in_progress) return;
+        const mint_ink::FocusedApp app = focused_app();
+        const auto create = [&, app]() {
+            if (app == mint_ink::FocusedApp::DECKCRAFT) {
                 send_deckcraft_new_page_shortcut();
-                break;
-            case mint_ink::FocusedApp::WORDCRAFT:
-                send_new_page_shortcut();
-                break;
-            default:
+            } else {
                 send_new_slide_shortcut();
-                break;
+            }
+        };
+        if (!presentation_mode_active || app != presentation_mode_app) {
+            create();
+            return;
+        }
+        new_slide_in_progress = true;
+        send_shortcut("Escape", "Escape");
+        run_later(600, [&, app, create]() {
+            create();
+            // OnlyOffice no tiene atajo para presentar desde la diapositiva
+            // actual, así que se queda en el editor.
+            if (app == mint_ink::FocusedApp::ONLYOFFICE) {
+                reset_presentation_mode();
+                new_slide_in_progress = false;
+                return;
+            }
+            run_later(400, [&, app]() {
+                const char* shortcut = mint_ink::presentation_start_shortcut(app, true);
+                send_shortcut(shortcut, shortcut);
+                new_slide_in_progress = false;
+            });
+        });
+    };
+
+    ui_cbs.on_new_default = [&]() {
+        if (focused_app() == mint_ink::FocusedApp::WORDCRAFT) {
+            send_new_page_shortcut();
+        } else {
+            create_slide();
         }
     };
     ui_cbs.on_new_slide = [&]() {
-        switch (focused_app()) {
-            case mint_ink::FocusedApp::DECKCRAFT:
-                send_deckcraft_new_page_shortcut();
-                break;
-            case mint_ink::FocusedApp::WORDCRAFT:
-                // WordCraft no tiene diapositivas: sólo funciona "Nueva página".
-                break;
-            default:
-                send_new_slide_shortcut();
-                break;
+        // WordCraft no tiene diapositivas: sólo funciona "Nueva página".
+        if (focused_app() != mint_ink::FocusedApp::WORDCRAFT) {
+            create_slide();
         }
     };
     ui_cbs.on_new_page = [&]() {
