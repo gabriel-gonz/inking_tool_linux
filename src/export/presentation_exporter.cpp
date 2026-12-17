@@ -81,10 +81,11 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
     # namespace prefixes differently while preserving the OOXML namespace URI.
     rel_targets = {}
     for rel in list(pres_rels_root):
-        attrs = {key.rsplit("}", 1)[-1]: value for key, value in rel.attrib.items()}
-        rel_id = attrs.get("Id")
-        target = attrs.get("Target")
-        if not rel_id or not target or attrs.get("TargetMode") == "External":
+        # Relationship attributes are unqualified in package relationships XML.
+        rel_id = rel.attrib.get("Id")
+        target = rel.attrib.get("Target")
+        target_mode = rel.attrib.get("TargetMode")
+        if not rel_id or not target or target_mode == "External":
             continue
         rel_targets[rel_id] = target
 
@@ -96,8 +97,9 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
                            if node.tag.rsplit("}", 1)[-1] == "sldIdLst"), None)
     if slide_list is not None:
         for page_num, slide_id in enumerate(list(slide_list), start=1):
-            attrs = {key.rsplit("}", 1)[-1]: value for key, value in slide_id.attrib.items()}
-            rid = attrs.get("id")
+            # p:sldId has its own unqualified numeric "id" AND an
+            # r:id relationship reference. Never collapse both to local-name "id".
+            rid = slide_id.attrib.get(f"{{{NS_R}}}id")
             target = rel_targets.get(rid)
             if not target:
                 continue
