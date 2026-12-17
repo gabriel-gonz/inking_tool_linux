@@ -617,6 +617,14 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
                     resolved = p;
                     fmt = DocumentFormat::PDF;
                 }
+            } else if (is_deckcraft_identity(title, wm_class)) {
+                // DeckCraft (Electron) puede mantener varios PPTX abiertos o no
+                // conservar el archivo activo en /proc/<pid>/fd. Elegir el primer
+                // PPTX abierto puede asociar la ventana a un documento distinto.
+                // Para DeckCraft exigimos una coincidencia por nombre/ruta del título.
+                if (cand) {
+                    resolved = resolve_document_path(pid, *cand);
+                }
             } else {
                 resolved = find_any_open_document_in_proc(pid, fmt);
             }
