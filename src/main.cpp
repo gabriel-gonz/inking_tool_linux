@@ -659,15 +659,17 @@ int main(int argc, char** argv) {
         // Reintentar mientras exista un trazo activo: no descartar el cambio
         // de diapositiva por una coincidencia temporal con pointer-down/move.
         struct ResyncTask {
+            mint_ink::CanvasState* canvas{nullptr};
             std::function<void()> callback;
             int attempts{0};
         };
-        auto* task = new ResyncTask{[&]() {
+        auto* task = new ResyncTask{&canvas, [&]() {
             detect_and_sync_presentation(true);
         }, 0};
         g_timeout_add(180, +[](gpointer data) -> gboolean {
             auto* pending = static_cast<ResyncTask*>(data);
-            if (canvas.active_stroke().has_value() && pending->attempts++ < 12) {
+            if (pending->canvas && pending->canvas->active_stroke().has_value() &&
+                pending->attempts++ < 12) {
                 return G_SOURCE_CONTINUE;
             }
             pending->callback();
