@@ -150,7 +150,7 @@ El botón `＋` de la barra inserta contenido en la aplicación que tiene el foc
 | WordCraft | `Ctrl+Enter` | No hace nada | `Ctrl+Enter` |
 | Otras (PowerPoint, Impress, Word, Writer, Google Slides/Docs…) | `Ctrl+M` | `Ctrl+M` | `Ctrl+Enter` |
 
-La aplicación se reconoce por su clase de ventana o título (`ai.storyteller.deckcraft` / `ai.storyteller.wordcraft`). La combinación se inyecta con `XTest` en Linux y `SendInput` en Windows. La aplicación de destino debe estar en modo edición y tener el foco; en una presentación a pantalla completa `Ctrl+M` puede no insertar la diapositiva. En Linux con Wayland nativo `XTest` no puede enviar teclas a aplicaciones Wayland (usa una sesión X11 o aplicaciones XWayland). En Windows, si la aplicación destino se ejecuta como administrador y Mint Ink no, `SendInput` puede ignorarse.
+La aplicación se reconoce por su clase de ventana o título (`ai.storyteller.deckcraft` / `ai.storyteller.wordcraft`). La combinación se inyecta con `XTest` en Linux y `SendInput` en Windows. La aplicación de destino debe estar en modo edición y tener el foco. Si ya hay una presentación en marcha, el botón `＋` sale de ella, inserta la diapositiva justo después de la visible, recoloca los trazos de las páginas posteriores y vuelve a presentar en la diapositiva nueva (en OnlyOffice, que sólo sabe iniciar desde la primera, se avanza con `AvPág` hasta ella). En Linux con Wayland nativo `XTest` no puede enviar teclas a aplicaciones Wayland (usa una sesión X11 o aplicaciones XWayland). En Windows, si la aplicación destino se ejecuta como administrador y Mint Ink no, `SendInput` puede ignorarse.
 
 ## Modo presentación
 

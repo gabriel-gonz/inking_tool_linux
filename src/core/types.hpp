@@ -82,6 +82,19 @@ enum class FocusedApp {
     return from_current_slide ? "Shift+F5" : "F5";
 }
 
+/**
+ * @brief Avances de diapositiva necesarios tras iniciar la presentación.
+ *
+ * OnlyOffice no tiene atajo "desde la diapositiva actual", así que siempre se
+ * inicia desde la primera con Ctrl+F5 y hay que avanzar hasta la página destino.
+ * El resto de aplicaciones usan Shift+F5 y no necesitan avances.
+ */
+[[nodiscard]] constexpr int presentation_navigation_steps(
+    FocusedApp app, int target_page) noexcept {
+    if (app != FocusedApp::ONLYOFFICE) return 0;
+    return target_page > 1 ? target_page - 1 : 0;
+}
+
 struct BoundingBox {
     double min_x{0.0};
     double min_y{0.0};

@@ -95,6 +95,38 @@ void PresentationSession::switch_page(int new_page, CanvasState& canvas,
     }
 }
 
+int PresentationSession::insert_page_after_current(CanvasState& canvas,
+                                                    int canvas_w, int canvas_h,
+                                                    int ref_x, int ref_y, int ref_w, int ref_h) {
+    if (!document_.valid()) return current_page_;
+
+    // Guarda los trazos de la página visible antes de desplazar el índice.
+    sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
+
+    // La inserción ocurre justo después de la actual: todo lo que había detrás
+    // pasa a ser una página más adelante en el documento.
+    std::map<int, PageAnnotations> shifted;
+    for (auto& [number, annotations] : pages_) {
+        if (number > current_page_) {
+            annotations.page_number = number + 1;
+            shifted.emplace(number + 1, std::move(annotations));
+        } else {
+            shifted.emplace(number, std::move(annotations));
+        }
+    }
+    pages_ = std::move(shifted);
+
+    ++current_page_;
+    if (total_pages_ > 0) {
+        ++total_pages_;
+        if (current_page_ > total_pages_) total_pages_ = current_page_;
+    }
+
+    // La diapositiva nueva está vacía: el lienzo debe arrancar sin trazos.
+    canvas.replace_strokes({});
+    return current_page_;
+}
+
 void PresentationSession::set_total_pages(int total_pages) {
     total_pages_ = std::max(0, total_pages);
     if (total_pages_ > 0 && current_page_ > total_pages_) {

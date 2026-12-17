@@ -59,6 +59,17 @@ public:
                      int canvas_w, int canvas_h,
                      int ref_x, int ref_y, int ref_w, int ref_h);
 
+    /**
+     * @brief Records a slide inserted in the editor just after the current one.
+     *
+     * Saves the ink currently on the canvas, shifts annotations of later pages
+     * by one, grows the page count and clears the canvas for the new blank page.
+     * Returns the 1-based number of the inserted page.
+     */
+    int insert_page_after_current(CanvasState& canvas,
+                                  int canvas_w, int canvas_h,
+                                  int ref_x, int ref_y, int ref_w, int ref_h);
+
     void sync_current_page(const CanvasState& canvas,
                            int canvas_w, int canvas_h,
                            int ref_x, int ref_y, int ref_w, int ref_h);

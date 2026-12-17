@@ -353,6 +353,15 @@ TEST(FocusedAppTest, OnlyPresentationAppsSupportPresentationMode) {
     EXPECT_STREQ(presentation_start_shortcut(FocusedApp::LIBREOFFICE_IMPRESS, true), "Shift+F5");
     EXPECT_STREQ(presentation_start_shortcut(FocusedApp::DECKCRAFT, false), "F5");
     EXPECT_STREQ(presentation_start_shortcut(FocusedApp::DECKCRAFT, true), "Shift+F5");
+
+    // OnlyOffice can only start from the first slide: the caller has to walk
+    // up to the inserted slide with successive "next slide" key presses.
+    EXPECT_EQ(presentation_navigation_steps(FocusedApp::ONLYOFFICE, 4), 3);
+    EXPECT_EQ(presentation_navigation_steps(FocusedApp::ONLYOFFICE, 1), 0);
+    EXPECT_EQ(presentation_navigation_steps(FocusedApp::ONLYOFFICE, 0), 0);
+    EXPECT_EQ(presentation_navigation_steps(FocusedApp::POWERPOINT, 4), 0);
+    EXPECT_EQ(presentation_navigation_steps(FocusedApp::LIBREOFFICE_IMPRESS, 4), 0);
+    EXPECT_EQ(presentation_navigation_steps(FocusedApp::DECKCRAFT, 4), 0);
 }
 
 TEST(DocumentTitleParserTest, ExtractsPptxAndPdfFromCommonTitles) {
@@ -406,6 +415,54 @@ TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {
     session.switch_page(1, canvas, 1920, 1080, 100, 50, 1280, 720);
     EXPECT_EQ(session.current_page(), 1);
     EXPECT_EQ(canvas.strokes().size(), 1u);
+}
+
+TEST(PresentationSessionTest, InsertingSlideAfterCurrentShiftsLaterAnnotations) {
+    CanvasState canvas;
+    PresentationSession session;
+
+    DetectedDocument doc;
+    doc.file_path = "/tmp/demo_slides.pptx";
+    doc.display_name = "demo_slides.pptx";
+    doc.format = DocumentFormat::PPTX;
+    doc.win_w = 1280;
+    doc.win_h = 720;
+
+    ASSERT_TRUE(session.set_document(doc, canvas, 1920, 1080, 100, 50, 1280, 720));
+    session.set_total_pages(4);
+    ASSERT_EQ(session.total_pages(), 4);
+
+    auto draw_stroke = [&](double y) {
+        canvas.set_tool(ToolType::PEN);
+        EXPECT_TRUE(canvas.begin_stroke(150.0, y, 1.0, 10));
+        EXPECT_TRUE(canvas.append_stroke_point(250.0, y, 1.0, 20));
+        EXPECT_TRUE(canvas.end_stroke());
+    };
+
+    // Page 3 is visible; page 4 already has ink from an earlier pass.
+    session.switch_page(3, canvas, 1920, 1080, 100, 50, 1280, 720);
+    ASSERT_EQ(session.current_page(), 3);
+    draw_stroke(150.0);
+    session.switch_page(4, canvas, 1920, 1080, 100, 50, 1280, 720);
+    draw_stroke(250.0);
+    session.switch_page(3, canvas, 1920, 1080, 100, 50, 1280, 720);
+    draw_stroke(350.0);
+    ASSERT_EQ(canvas.strokes().size(), 2u);
+
+    const int inserted = session.insert_page_after_current(
+        canvas, 1920, 1080, 100, 50, 1280, 720);
+
+    EXPECT_EQ(inserted, 4);
+    EXPECT_EQ(session.current_page(), 4);
+    EXPECT_EQ(session.total_pages(), 5);
+    EXPECT_TRUE(canvas.strokes().empty());
+
+    session.switch_page(3, canvas, 1920, 1080, 100, 50, 1280, 720);
+    EXPECT_EQ(canvas.strokes().size(), 2u);  // original page 3 ink preserved
+    session.switch_page(5, canvas, 1920, 1080, 100, 50, 1280, 720);
+    EXPECT_EQ(canvas.strokes().size(), 1u);  // previously page 4 ink moved here
+    session.switch_page(4, canvas, 1920, 1080, 100, 50, 1280, 720);
+    EXPECT_TRUE(canvas.strokes().empty());   // the inserted slide is blank
 }
 
 TEST(PresentationSessionTest, UnresolvedDetectedPresentationIsNotAnnotatable) {

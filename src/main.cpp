@@ -200,6 +200,12 @@ int main(int argc, char** argv) {
     std::string detected_document_name;
     bool presentation_mode_active = false;
     mint_ink::FocusedApp presentation_mode_app = mint_ink::FocusedApp::OTHER;
+    bool new_slide_in_progress = false;
+    gint64 visual_match_suspended_until_ms = 0;
+
+    auto visual_match_suspended = [&]() {
+        return mint_ink::TimerEngine::monotonic_now_ms() < visual_match_suspended_until_ms;
+    };
 
     auto flush_pending_redraw = [&]() {
         if (!pending_damage.valid) {
@@ -571,7 +577,7 @@ int main(int argc, char** argv) {
         return presentation.document().display_name;
     };
     auto reset_presentation_mode = [&]() {
-        if (!presentation_mode_active) return;
+        if (!presentation_mode_active || new_slide_in_progress) return;
         presentation_mode_active = false;
         presentation_mode_app = mint_ink::FocusedApp::OTHER;
         toolbar.sync_presentation_mode(false);
@@ -623,7 +629,8 @@ int main(int argc, char** argv) {
             }
         }
 
-        if (run_visual_match && page_matcher.page_count() > 0 && rw > 20 && rh > 20) {
+        if (run_visual_match && !visual_match_suspended() &&
+            page_matcher.page_count() > 0 && rw > 20 && rh > 20) {
             mint_ink::MonitorRect cap_rect{mon.name, mon.x + rx, mon.y + ry, rw, rh, mon.primary};
             cairo_surface_t* cap = platform_session.capture_root_rect(cap_rect);
             if (cap) {
@@ -662,6 +669,7 @@ int main(int argc, char** argv) {
     };
 
     ui_cbs.on_prev_slide = [&]() {
+        if (new_slide_in_progress) return;
 #ifdef _WIN32
         mint_ink::GlobalHotkeys::send_virtual_key(VK_PRIOR);
 #else
@@ -687,6 +695,7 @@ int main(int argc, char** argv) {
         }
     };
     ui_cbs.on_next_slide = [&]() {
+        if (new_slide_in_progress) return;
 #ifdef _WIN32
         mint_ink::GlobalHotkeys::send_virtual_key(VK_NEXT);
 #else
@@ -736,8 +745,16 @@ int main(int argc, char** argv) {
     auto send_deckcraft_new_page_shortcut = [&]() {
         send_shortcut("Control+Shift+N", "Control+Shift+n");
     };
+    auto send_next_slide_key = [&]() {
+#ifdef _WIN32
+        mint_ink::GlobalHotkeys::send_virtual_key(VK_NEXT);
+#else
+        mint_ink::GlobalHotkeys::send_key_xtest(platform_session.display(), XK_Next);
+#endif
+    };
 
     ui_cbs.on_start_presentation = [&](bool from_current_slide) {
+        if (new_slide_in_progress) return;
         const mint_ink::FocusedApp app = focused_app();
         if (!mint_ink::supports_presentation_mode(app)) {
             show_desktop_notification(
@@ -762,9 +779,6 @@ int main(int argc, char** argv) {
         toolbar.sync_presentation_mode(true);
     };
 
-    // En plena presentación el editor no recibe "nueva diapositiva": hay que
-    // salir, crearla y volver a presentar desde ella.
-    bool new_slide_in_progress = false;
     auto run_later = [](guint ms, std::function<void()> task) {
         g_timeout_add(ms, +[](gpointer data) -> gboolean {
             auto* fn = static_cast<std::function<void()>*>(data);
@@ -773,9 +787,33 @@ int main(int argc, char** argv) {
             return G_SOURCE_REMOVE;
         }, new std::function<void()>(std::move(task)));
     };
+
+    // OnlyOffice no tiene atajo "desde la diapositiva actual": se entra desde
+    // la primera con Ctrl+F5 y se avanza hasta la recién insertada.
+    std::function<void(int)> advance_presentation_slides = [&](int remaining) {
+        if (remaining <= 0) {
+            new_slide_in_progress = false;
+            visual_match_suspended_until_ms =
+                mint_ink::TimerEngine::monotonic_now_ms() + 1500;
+            toolbar.sync_presentation_mode(true);
+            return;
+        }
+        send_next_slide_key();
+        run_later(150, [&advance_presentation_slides, remaining]() {
+            advance_presentation_slides(remaining - 1);
+        });
+    };
+
+    // En plena presentación el editor no recibe "nueva diapositiva": hay que
+    // salir, crearla y volver a presentar en la posición de la nueva.
     auto create_slide = [&]() {
         if (new_slide_in_progress) return;
-        const mint_ink::FocusedApp app = focused_app();
+        mint_ink::FocusedApp app = focused_app();
+        // A pantalla completa algunas apps cambian de título/clase; si no se
+        // reconoce ninguna, conservamos la app en que se inició la presentación.
+        if (app == mint_ink::FocusedApp::OTHER && presentation_mode_active) {
+            app = presentation_mode_app;
+        }
         const auto create = [&, app]() {
             if (app == mint_ink::FocusedApp::DECKCRAFT) {
                 send_deckcraft_new_page_shortcut();
@@ -787,21 +825,56 @@ int main(int argc, char** argv) {
             create();
             return;
         }
+
         new_slide_in_progress = true;
+        const bool has_annotatable_doc = presentation.has_document();
+        const int initial_target = presentation.current_page() + 1;
+        const int nav_steps = mint_ink::presentation_navigation_steps(app, initial_target);
+        const auto mon = platform_session.current_monitor();
+        int rx = 0;
+        int ry = 0;
+        int rw = mon.width;
+        int rh = mon.height;
+        if (has_annotatable_doc) {
+            const auto& doc = presentation.document();
+            rx = std::max(0, doc.win_x - mon.x);
+            ry = std::max(0, doc.win_y - mon.y);
+            rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
+            rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+        }
+        // Las miniaturas siguen siendo las del archivo anterior: durante la
+        // transición no deben sobreescribir el índice que acabamos de fijar.
+        visual_match_suspended_until_ms =
+            mint_ink::TimerEngine::monotonic_now_ms() + 600 + 400 +
+            (nav_steps > 0 ? 900 + nav_steps * 150 : 0) + 3000;
+
         send_shortcut("Escape", "Escape");
-        run_later(600, [&, app, create]() {
+        run_later(600, [&, app, create, has_annotatable_doc, mon, rx, ry, rw, rh,
+                        initial_target]() mutable {
             create();
-            // OnlyOffice no tiene atajo para presentar desde la diapositiva
-            // actual, así que se queda en el editor.
-            if (app == mint_ink::FocusedApp::ONLYOFFICE) {
-                reset_presentation_mode();
-                new_slide_in_progress = false;
-                return;
+            int target_page = initial_target;
+            if (has_annotatable_doc) {
+                target_page = presentation.insert_page_after_current(
+                    canvas, mon.width, mon.height, rx, ry, rw, rh);
+                toolbar.sync_presentation_status(
+                    true, is_pptx_document(), current_document_name(),
+                    presentation.current_page(), presentation.total_pages());
+                redraw_canvas();
             }
-            run_later(400, [&, app]() {
+            const int steps = mint_ink::presentation_navigation_steps(app, target_page);
+            run_later(400, [&, app, steps]() {
                 const char* shortcut = mint_ink::presentation_start_shortcut(app, true);
                 send_shortcut(shortcut, shortcut);
-                new_slide_in_progress = false;
+                if (steps == 0) {
+                    new_slide_in_progress = false;
+                    visual_match_suspended_until_ms =
+                        mint_ink::TimerEngine::monotonic_now_ms() + 1500;
+                    toolbar.sync_presentation_mode(true);
+                    return;
+                }
+                run_later(900, [&advance_presentation_slides, steps]() {
+                    advance_presentation_slides(steps);
+                });
             });
         });
     };
