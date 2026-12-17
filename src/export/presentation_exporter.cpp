@@ -77,18 +77,37 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
     pres_xml = ET.fromstring(zin.read("ppt/presentation.xml"))
     pres_rels_name = "ppt/_rels/presentation.xml.rels"
     pres_rels_root = ET.fromstring(zin.read(pres_rels_name))
-    rel_ns = "{http://schemas.openxmlformats.org/package/2006/relationships}"
-    rel_targets = {rel.attrib["Id"]: rel.attrib["Target"] for rel in pres_rels_root}
+    # Read relationship attributes by local name as some producers serialize
+    # namespace prefixes differently while preserving the OOXML namespace URI.
+    rel_targets = {}
+    for rel in list(pres_rels_root):
+        attrs = {key.rsplit("}", 1)[-1]: value for key, value in rel.attrib.items()}
+        rel_id = attrs.get("Id")
+        target = attrs.get("Target")
+        if not rel_id or not target or attrs.get("TargetMode") == "External":
+            continue
+        rel_targets[rel_id] = target
+
     slide_paths = {}
     slide_list = pres_xml.find(f".//{{{NS_P}}}sldIdLst")
+    if slide_list is None:
+        # Namespace-prefix-independent fallback.
+        slide_list = next((node for node in pres_xml.iter()
+                           if node.tag.rsplit("}", 1)[-1] == "sldIdLst"), None)
     if slide_list is not None:
         for page_num, slide_id in enumerate(list(slide_list), start=1):
-            rid = slide_id.attrib.get(f"{{{NS_R}}}id")
+            attrs = {key.rsplit("}", 1)[-1]: value for key, value in slide_id.attrib.items()}
+            rid = attrs.get("id")
             target = rel_targets.get(rid)
             if not target:
                 continue
-            slide_paths[page_num] = (target.lstrip("/") if target.startswith("/")
-                                     else posixpath.normpath(posixpath.join("ppt", target)))
+            if target.startswith("/"):
+                slide_path = posixpath.normpath(target.lstrip("/"))
+            elif target.startswith("ppt/"):
+                slide_path = posixpath.normpath(target)
+            else:
+                slide_path = posixpath.normpath(posixpath.join("ppt", target))
+            slide_paths[page_num] = slide_path
     sld_sz = pres_xml.find(f".//{{{NS_P}}}sldSz")
     cx = sld_sz.attrib.get("cx", "12192000") if sld_sz is not None else "12192000"
     cy = sld_sz.attrib.get("cy", "6858000") if sld_sz is not None else "6858000"
@@ -177,7 +196,15 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
 
         slide_xml_name = slide_paths.get(page_num)
         if not slide_xml_name or slide_xml_name not in names:
-            raise RuntimeError(f"No se encontró la diapositiva {page_num} en la secuencia real del PPTX")
+            available = ", ".join(
+                f"{idx}:{path}" for idx, path in sorted(slide_paths.items())
+            ) or "(ninguna relación de diapositiva pudo resolverse)"
+            raise RuntimeError(
+                f"No se encontró la diapositiva {page_num} en la secuencia real del PPTX. "
+                f"Ruta resuelta: {slide_xml_name!r}. Diapositivas reconocidas: {available}. "
+                "Comprueba que ppt/presentation.xml y ppt/_rels/presentation.xml.rels "
+                "contengan relaciones válidas."
+            )
         rels_name = posixpath.join(posixpath.dirname(slide_xml_name), "_rels",
                                    posixpath.basename(slide_xml_name) + ".rels")
         media_name = f"ppt/media/mint_ink_slide_{page_num}.png"
