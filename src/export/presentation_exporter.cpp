@@ -456,22 +456,46 @@ bool PresentationExporter::export_annotated(const PresentationSession& session,
         return false;
     }
 
-    std::filesystem::rename(tmp_target, target, ec);
+    // Never delete or overwrite the source until the completed temporary
+    // package can be installed. If the target is locked (PowerPoint/Office),
+    // leave it untouched and report the failure.
+    const bool target_exists = std::filesystem::exists(target, ec);
     if (ec) {
-        // rename() no reemplaza en todos los casos (p. ej. Windows o FS distintos).
-        std::filesystem::remove(target, ec);
-        ec.clear();
+        std::filesystem::remove(tmp_target, ec);
+        if (error_out) *error_out = "No se pudo comprobar el archivo original antes de guardar.";
+        return false;
+    }
+
+    if (!target_exists) {
         std::filesystem::rename(tmp_target, target, ec);
+    } else {
+        const std::filesystem::path backup = parent /
+            (target.filename().string() + ".mintink_backup_" + nonce);
+        std::filesystem::rename(target, backup, ec);
+        if (!ec) {
+            std::filesystem::rename(tmp_target, target, ec);
+            if (ec) {
+                // Roll back the original if installing the new file fails.
+                std::error_code rollback_ec;
+                std::filesystem::rename(backup, target, rollback_ec);
+                if (rollback_ec && error_out) {
+                    *error_out = "No se pudo instalar el PPTX y tampoco restaurar automáticamente el original. "
+                                 "El respaldo está en: " + backup.string();
+                }
+            } else {
+                std::error_code backup_ec;
+                std::filesystem::remove(backup, backup_ec);
+            }
+        }
     }
     if (ec) {
-        std::error_code ec2;
-        std::filesystem::copy_file(tmp_target, target,
-                                   std::filesystem::copy_options::overwrite_existing, ec2);
-        std::filesystem::remove(tmp_target, ec2);
-        if (ec2) {
-            if (error_out) *error_out = "No se pudo reemplazar el archivo original con las anotaciones.";
-            return false;
+        std::error_code cleanup_ec;
+        std::filesystem::remove(tmp_target, cleanup_ec);
+        if (error_out && error_out->empty()) {
+            *error_out = "No se pudo reemplazar el archivo original. Puede estar abierto o bloqueado; "
+                         "el original se conservó sin modificaciones.";
         }
+        return false;
     }
 
     if (out_path) {
