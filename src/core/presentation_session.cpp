@@ -71,6 +71,14 @@ void PresentationSession::sync_current_page(const CanvasState& canvas,
     entry.ref_w = ref_w > 0 ? ref_w : entry.canvas_width;
     entry.ref_h = ref_h > 0 ? ref_h : entry.canvas_height;
     entry.strokes = canvas.strokes();
+    // Include the in-progress stroke in the page snapshot. It is not part of
+    // strokes() until pointer-up, so omitting it loses the last pen gesture
+    // when a slide change or save races with the pointer event.
+    if (canvas.active_stroke().has_value() &&
+        !canvas.active_stroke()->points.empty()) {
+        entry.strokes.push_back(*canvas.active_stroke());
+    }
+    entry.touched = true;
     pages_[current_page_] = std::move(entry);
 }
 
