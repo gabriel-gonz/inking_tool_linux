@@ -196,6 +196,8 @@ int main(int argc, char** argv) {
     mint_ink::PresentationSession presentation;
     mint_ink::VisualPageMatcher page_matcher;
     bool detected_document_available = false;
+    bool detected_document_path_valid = false;
+    std::string detected_document_path;
     mint_ink::DocumentFormat detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
     std::string detected_document_name;
     bool presentation_mode_active = false;
@@ -592,6 +594,8 @@ int main(int argc, char** argv) {
 #endif
         if (!detected.has_value()) {
             detected_document_available = false;
+            detected_document_path_valid = false;
+            detected_document_path.clear();
             detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
             detected_document_name.clear();
             if (!presentation.has_document()) {
@@ -607,8 +611,16 @@ int main(int argc, char** argv) {
         }
 
         detected_document_available = true;
+        detected_document_path_valid = detected->valid();
+        detected_document_path = detected->file_path;
         detected_document_format = detected->format;
         detected_document_name = detected->display_name;
+        if (!detected_document_path_valid) {
+            std::cerr << "Mint Ink Toolbar: Deck/editor detectado pero no se pudo confirmar "
+                         "la ruta del PPTX/PDF activo; se bloqueará el guardado para evitar "
+                         "exportar en una presentación anterior. Título: "
+                      << detected->window_title << "\\n";
+        }
 
         const auto mon = platform_session.current_monitor();
         const int rx = std::max(0, detected->win_x - mon.x);
@@ -923,6 +935,18 @@ int main(int argc, char** argv) {
     };
     ui_cbs.on_save_presentation = [&]() {
         detect_and_sync_presentation(true);
+        // Nunca exportar usando una sesión anterior si la ventana visible no
+        // pudo vincularse inequívocamente a su archivo local.
+        if (!detected_document_available || !detected_document_path_valid ||
+            !presentation.has_document() ||
+            presentation.document().file_path != detected_document_path) {
+            show_desktop_notification(
+                "No se pudo confirmar el archivo",
+                "DeckCraft/el editor está visible, pero Mint Ink no pudo confirmar "
+                "la ruta del PPTX activo. No se guardó para evitar modificar otro archivo.",
+                "dialog-warning");
+            return;
+        }
         if (!presentation.has_document()) {
             show_desktop_notification("Sin documento", "No se detectó ningún PDF o PPTX en pantalla.", "dialog-warning");
             return;
