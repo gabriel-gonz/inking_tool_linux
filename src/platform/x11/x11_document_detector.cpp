@@ -455,7 +455,8 @@ std::optional<std::string> resolve_from_common_dirs_by_stem(const std::string& s
 }
 
 std::optional<std::string> resolve_document_path(uint32_t pid,
-                                                 const TitleDocumentCandidate& cand) {
+                                                 const TitleDocumentCandidate& cand,
+                                                 bool allow_unmatched_open_file = true) {
     std::error_code ec;
     std::filesystem::path p(cand.filename);
     if (p.is_absolute() && std::filesystem::exists(p, ec)) {
@@ -486,8 +487,10 @@ std::optional<std::string> resolve_document_path(uint32_t pid,
     if (auto path = resolve_from_common_dirs_by_stem(stem, cand.format)) {
         return path;
     }
-    if (auto path = find_any_open_document_in_proc(pid, cand.format)) {
-        return path;
+    if (allow_unmatched_open_file) {
+        if (auto path = find_any_open_document_in_proc(pid, cand.format)) {
+            return path;
+        }
     }
 
     return std::nullopt;
@@ -623,7 +626,7 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
                 // PPTX abierto puede asociar la ventana a un documento distinto.
                 // Para DeckCraft exigimos una coincidencia por nombre/ruta del título.
                 if (cand) {
-                    resolved = resolve_document_path(pid, *cand);
+                    resolved = resolve_document_path(pid, *cand, false);
                 }
             } else {
                 resolved = find_any_open_document_in_proc(pid, fmt);
