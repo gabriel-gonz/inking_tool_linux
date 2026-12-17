@@ -656,16 +656,24 @@ int main(int argc, char** argv) {
     };
 
     auto schedule_presentation_resync = [&]() {
-        g_timeout_add(450, +[](gpointer data) -> gboolean {
-            auto* fn = static_cast<std::function<void()>*>(data);
-            (*fn)();
-            delete fn;
-            return G_SOURCE_REMOVE;
-        }, new std::function<void()>([&]() {
-            if (!canvas.active_stroke().has_value()) {
-                detect_and_sync_presentation(true);
+        // Reintentar mientras exista un trazo activo: no descartar el cambio
+        // de diapositiva por una coincidencia temporal con pointer-down/move.
+        struct ResyncTask {
+            std::function<void()> callback;
+            int attempts{0};
+        };
+        auto* task = new ResyncTask{[&]() {
+            detect_and_sync_presentation(true);
+        }, 0};
+        g_timeout_add(180, +[](gpointer data) -> gboolean {
+            auto* pending = static_cast<ResyncTask*>(data);
+            if (canvas.active_stroke().has_value() && pending->attempts++ < 12) {
+                return G_SOURCE_CONTINUE;
             }
-        }));
+            pending->callback();
+            delete pending;
+            return G_SOURCE_REMOVE;
+        }, task);
     };
 
     ui_cbs.on_prev_slide = [&]() {
