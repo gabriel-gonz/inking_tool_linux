@@ -76,6 +76,7 @@ bool looks_like_supported_doc_app(const std::string& title, const std::string& w
            c.find("desktopeditors") != std::string::npos ||
            c.find("libreoffice-impress") != std::string::npos ||
            c.find("soffice") != std::string::npos ||
+           is_deckcraft_identity(title, wm_class) ||
            t.find(".pdf") != std::string::npos ||
            t.find(".pptx") != std::string::npos;
 }
