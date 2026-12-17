@@ -44,7 +44,7 @@ std::filesystem::path make_export_temp_dir() {
 }
 
 const char* kPptxInjectPythonScript = R"PY(
-import json, os, sys, zipfile
+import json, os, posixpath, sys, zipfile
 import xml.etree.ElementTree as ET
 
 with open(sys.argv[1], "r", encoding="utf-8") as f:
@@ -73,7 +73,22 @@ def is_mint_ink_pic(pic):
 
 
 with zipfile.ZipFile(src_pptx, "r") as zin:
+    names = set(zin.namelist())
     pres_xml = ET.fromstring(zin.read("ppt/presentation.xml"))
+    pres_rels_name = "ppt/_rels/presentation.xml.rels"
+    pres_rels_root = ET.fromstring(zin.read(pres_rels_name))
+    rel_ns = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+    rel_targets = {rel.attrib["Id"]: rel.attrib["Target"] for rel in pres_rels_root}
+    slide_paths = {}
+    slide_list = pres_xml.find(f".//{{{NS_P}}}sldIdLst")
+    if slide_list is not None:
+        for page_num, slide_id in enumerate(list(slide_list), start=1):
+            rid = slide_id.attrib.get(f"{{{NS_R}}}id")
+            target = rel_targets.get(rid)
+            if not target:
+                continue
+            slide_paths[page_num] = (target.lstrip("/") if target.startswith("/")
+                                     else posixpath.normpath(posixpath.join("ppt", target)))
     sld_sz = pres_xml.find(f".//{{{NS_P}}}sldSz")
     cx = sld_sz.attrib.get("cx", "12192000") if sld_sz is not None else "12192000"
     cy = sld_sz.attrib.get("cy", "6858000") if sld_sz is not None else "6858000"
@@ -97,8 +112,12 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
 
     # Clean only touched slides/rels of previous MintInk overlays.
     for page_num in touched:
-        rels_name = f"ppt/slides/_rels/slide{page_num}.xml.rels"
-        if rels_name in zin.namelist():
+        slide_xml_name = slide_paths.get(page_num)
+        if not slide_xml_name:
+            continue
+        rels_name = posixpath.join(posixpath.dirname(slide_xml_name), "_rels",
+                                   posixpath.basename(slide_xml_name) + ".rels")
+        if rels_name in names:
             rels_root = ET.fromstring(zin.read(rels_name))
             removed_ids = set()
             changed = False
@@ -113,8 +132,7 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
                 injected[rels_name] = ET.tostring(rels_root, encoding="utf-8", xml_declaration=True)
                 skip_names.add(rels_name)
 
-        slide_xml_name = f"ppt/slides/slide{page_num}.xml"
-        if slide_xml_name in zin.namelist():
+        if slide_xml_name in names:
             slide_root = ET.fromstring(zin.read(slide_xml_name))
             sp_tree = slide_root.find(f".//{{{NS_P}}}spTree")
             if sp_tree is not None:
@@ -157,10 +175,13 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
         else:
             x_emu, y_emu, cx_emu, cy_emu = 0, 0, slide_cx, slide_cy
 
-        slide_xml_name = f"ppt/slides/slide{page_num}.xml"
-        rels_name = f"ppt/slides/_rels/slide{page_num}.xml.rels"
+        slide_xml_name = slide_paths.get(page_num)
+        if not slide_xml_name or slide_xml_name not in names:
+            raise RuntimeError(f"No se encontró la diapositiva {page_num} en la secuencia real del PPTX")
+        rels_name = posixpath.join(posixpath.dirname(slide_xml_name), "_rels",
+                                   posixpath.basename(slide_xml_name) + ".rels")
         media_name = f"ppt/media/mint_ink_slide_{page_num}.png"
-        if slide_xml_name not in zin.namelist():
+        if slide_xml_name not in names:
             continue
 
         # Update .rels
@@ -186,9 +207,18 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
             slide_root = ET.fromstring(zin.read(slide_xml_name))
         sp_tree = slide_root.find(f".//{{{NS_P}}}spTree")
         if sp_tree is not None:
-            pic = ET.SubElement(sp_tree, f"{{{NS_P}}}pic")
+            used_ids = set()
+            for node in sp_tree.iter(f"{{{NS_P}}}cNvPr"):
+                try:
+                    used_ids.add(int(node.attrib.get("id", "0")))
+                except ValueError:
+                    pass
+            new_id = 1
+            while new_id in used_ids:
+                new_id += 1
+            pic = ET.Element(f"{{{NS_P}}}pic")
             nv_pic_pr = ET.SubElement(pic, f"{{{NS_P}}}nvPicPr")
-            ET.SubElement(nv_pic_pr, f"{{{NS_P}}}cNvPr", id=str(90000 + page_num), name=f"MintInk_{page_num}")
+            ET.SubElement(nv_pic_pr, f"{{{NS_P}}}cNvPr", id=str(new_id), name=f"MintInk_{page_num}")
             c_nv_pic_pr = ET.SubElement(nv_pic_pr, f"{{{NS_P}}}cNvPicPr")
             ET.SubElement(c_nv_pic_pr, f"{{{NS_A}}}picLocks", noChangeAspect="1")
             ET.SubElement(nv_pic_pr, f"{{{NS_P}}}nvPr")
@@ -204,6 +234,10 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
             ET.SubElement(xfrm, f"{{{NS_A}}}ext", cx=str(cx_emu), cy=str(cy_emu))
             prst_geom = ET.SubElement(sp_pr, f"{{{NS_A}}}prstGeom", prst="rect")
             ET.SubElement(prst_geom, f"{{{NS_A}}}avLst")
+            # extLst must remain the final child of p:spTree.
+            ext_lst = sp_tree.find(f"{{{NS_P}}}extLst")
+            insert_at = list(sp_tree).index(ext_lst) if ext_lst is not None else len(sp_tree)
+            sp_tree.insert(insert_at, pic)
 
         skip_names.add(slide_xml_name)
         injected[slide_xml_name] = ET.tostring(slide_root, encoding="utf-8", xml_declaration=True)
@@ -233,6 +267,15 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
             if isinstance(data, set):
                 continue
             zout.writestr(name, data)
+
+# Validate the generated package before reporting success.
+with zipfile.ZipFile(dst_pptx, "r") as check:
+    bad_member = check.testzip()
+    if bad_member:
+        raise RuntimeError(f"El PPTX generado contiene un miembro ZIP dañado: {bad_member}")
+    for xml_name in check.namelist():
+        if xml_name.endswith(".xml") or xml_name.endswith(".rels"):
+            ET.fromstring(check.read(xml_name))
 )PY";
 
 bool export_pptx(const PresentationSession& session,
