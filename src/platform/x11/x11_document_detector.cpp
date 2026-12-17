@@ -67,6 +67,8 @@ std::string get_window_class(Display* dpy, Window win) {
     return out;
 }
 
+bool is_deckcraft_identity(const std::string& title, const std::string& wm_class);
+
 bool looks_like_supported_doc_app(const std::string& title, const std::string& wm_class) {
     const std::string t = to_lower_ascii(title);
     const std::string c = to_lower_ascii(wm_class);
