@@ -798,6 +798,9 @@ int main(int argc, char** argv) {
     // el nuevo trazo nunca se etiqueta con un índice desactualizado.
     auto sync_deckcraft_selection_before_ink = [&]() -> bool {
 #ifndef _WIN32
+        // No consultar document() hasta confirmar que la sesión sigue activa.
+        if (!presentation.has_document()) return true;
+
         std::string session_title_lower = presentation.document().window_title;
         std::transform(session_title_lower.begin(), session_title_lower.end(),
                        session_title_lower.begin(),
@@ -808,7 +811,6 @@ int main(int argc, char** argv) {
             presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT ||
             focused_app() == mint_ink::FocusedApp::DECKCRAFT;
         if (!is_deckcraft_session ||
-            !presentation.has_document() ||
             presentation.document().format != mint_ink::DocumentFormat::PPTX ||
             !detected_document_path_valid ||
             presentation.document().file_path != detected_document_path) {
