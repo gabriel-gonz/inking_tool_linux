@@ -57,11 +57,13 @@ pages = {int(k): v for k, v in manifest["pages"].items()}
 NS_P = "http://schemas.openxmlformats.org/presentationml/2006/main"
 NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 NS_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+NS_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 REL_IMAGE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
 
 ET.register_namespace("p", NS_P)
 ET.register_namespace("a", NS_A)
 ET.register_namespace("r", NS_R)
+ET.register_namespace("", NS_REL)
 
 
 def is_mint_ink_pic(pic):
@@ -219,13 +221,13 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
         elif rels_name in zin.namelist():
             rels_root = ET.fromstring(zin.read(rels_name))
         else:
-            rels_root = ET.Element("Relationships", xmlns="http://schemas.openxmlformats.org/package/2006/relationships")
+            rels_root = ET.Element(f"{{{NS_REL}}}Relationships")
         existing_ids = {el.attrib.get("Id", "") for el in rels_root}
         idx = 1
         while f"rIdMintInk{idx}" in existing_ids:
             idx += 1
         rid = f"rIdMintInk{idx}"
-        ET.SubElement(rels_root, "Relationship", Id=rid, Type=REL_IMAGE, Target=f"../media/mint_ink_slide_{page_num}.png")
+        ET.SubElement(rels_root, f"{{{NS_REL}}}Relationship", Id=rid, Type=REL_IMAGE, Target=f"../media/mint_ink_slide_{page_num}.png")
         skip_names.add(rels_name)
         injected[rels_name] = ET.tostring(rels_root, encoding="utf-8", xml_declaration=True)
 
@@ -274,6 +276,58 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
         with open(png_path, "rb") as pf:
             injected[media_name] = pf.read()
         skip_names.add(media_name)
+
+    # Repair legacy Mint Ink pictures whose relationship was lost by a
+    # previous export. The picture name carries the original page number;
+    # use it only as a fallback when its r:embed is currently unresolved.
+    for page_num, slide_xml_name in slide_paths.items():
+        if slide_xml_name not in names and slide_xml_name not in injected:
+            continue
+        slide_data = injected.get(slide_xml_name)
+        if slide_data is None:
+            slide_data = zin.read(slide_xml_name)
+        slide_root = ET.fromstring(slide_data)
+        rels_name = posixpath.join(posixpath.dirname(slide_xml_name), "_rels",
+                                   posixpath.basename(slide_xml_name) + ".rels")
+        rels_data = injected.get(rels_name)
+        if rels_data is None:
+            rels_data = zin.read(rels_name) if rels_name in names else None
+        if rels_data is None:
+            continue
+        rels_root = ET.fromstring(rels_data)
+        rel_by_id = {rel.attrib.get("Id"): rel for rel in list(rels_root)}
+        changed = False
+        for pic in slide_root.findall(f".//{{{NS_P}}}pic"):
+            name = ""
+            c_nv_pr = pic.find(f".//{{{NS_P}}}cNvPr")
+            if c_nv_pr is not None:
+                name = c_nv_pr.attrib.get("name", "")
+            if not name.startswith("MintInk_"):
+                continue
+            blip = pic.find(f".//{{{NS_A}}}blip")
+            if blip is None:
+                continue
+            embed = blip.attrib.get(f"{{{NS_R}}}embed")
+            if not embed or embed in rel_by_id:
+                continue
+            try:
+                original_page = int(name[len("MintInk_"):])
+            except ValueError:
+                continue
+            candidate = f"mint_ink_slide_{original_page}.png"
+            media_path = f"ppt/media/{candidate}"
+            if media_path not in names and media_path not in injected:
+                continue
+            # Keep the exact r:embed value already stored in slide XML.
+            rel = ET.SubElement(
+                rels_root, f"{{{NS_REL}}}Relationship",
+                Id=embed, Type=REL_IMAGE, Target=f"../media/{candidate}")
+            rel_by_id[embed] = rel
+            changed = True
+        if changed:
+            injected[rels_name] = ET.tostring(
+                rels_root, encoding="utf-8", xml_declaration=True)
+            skip_names.add(rels_name)
 
     # Ensure png ContentType exists
     ct_name = "[Content_Types].xml"
