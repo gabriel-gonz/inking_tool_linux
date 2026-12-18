@@ -356,6 +356,46 @@ with zipfile.ZipFile(dst_pptx, "r") as check:
     bad_member = check.testzip()
     if bad_member:
         raise RuntimeError(f"El PPTX generado contiene un miembro ZIP dañado: {bad_member}")
+
+    output_names = set(check.namelist())
+    # Every Mint Ink picture must resolve through a real relationship to an
+    # existing media part. Do not report a successful export with invisible ink.
+    for slide_xml_name in [n for n in output_names
+                           if n.startswith("ppt/slides/") and n.endswith(".xml")]:
+        slide_root = ET.fromstring(check.read(slide_xml_name))
+        rels_name = posixpath.join(posixpath.dirname(slide_xml_name), "_rels",
+                                   posixpath.basename(slide_xml_name) + ".rels")
+        rel_by_id = {}
+        if rels_name in output_names:
+            rels_root = ET.fromstring(check.read(rels_name))
+            rel_by_id = {rel.attrib.get("Id"): rel for rel in list(rels_root)}
+        for pic in slide_root.findall(f".//{{{NS_P}}}pic"):
+            c_nv_pr = pic.find(f".//{{{NS_P}}}cNvPr")
+            pic_name = c_nv_pr.attrib.get("name", "") if c_nv_pr is not None else ""
+            if not pic_name.startswith("MintInk_"):
+                continue
+            blip = pic.find(f".//{{{NS_A}}}blip")
+            embed = blip.attrib.get(f"{{{NS_R}}}embed") if blip is not None else None
+            rel = rel_by_id.get(embed)
+            if rel is None or rel.attrib.get("Type") != REL_IMAGE:
+                raise RuntimeError(
+                    f"Anotación {pic_name} en {slide_xml_name} tiene una relación de imagen inexistente.")
+            target = rel.attrib.get("Target", "")
+            if not target or target.startswith("/"):
+                media_path = target.lstrip("/")
+            else:
+                media_path = posixpath.normpath(
+                    posixpath.join(posixpath.dirname(slide_xml_name), target))
+            if media_path not in output_names:
+                raise RuntimeError(
+                    f"Anotación {pic_name} en {slide_xml_name} apunta a un archivo inexistente: {media_path}")
+
+    for xml_name in output_names:
+        if xml_name.endswith(".xml") or xml_name.endswith(".rels"):
+            ET.fromstring(check.read(xml_name))
+    bad_member = check.testzip()
+    if bad_member:
+        raise RuntimeError(f"El PPTX generado contiene un miembro ZIP dañado: {bad_member}")
     for xml_name in check.namelist():
         if xml_name.endswith(".xml") or xml_name.endswith(".rels"):
             ET.fromstring(check.read(xml_name))
