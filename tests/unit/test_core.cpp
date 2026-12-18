@@ -459,6 +459,58 @@ TEST(PresentationSessionTest, HostStableSlideIdsKeepInkWhenSlidesAreReordered) {
     EXPECT_DOUBLE_EQ(canvas.strokes().front().points.front().x, 10.0);
 }
 
+TEST(PresentationSessionTest, HostStableSlideIdsDiscardDeletedInkAndKeepFollowingSlides) {
+    CanvasState canvas;
+    PresentationSession session;
+    DetectedDocument doc;
+    doc.file_path = "/tmp/deleted_slide_identity.pptx";
+    doc.display_name = "deleted_slide_identity.pptx";
+    doc.format = DocumentFormat::PPTX;
+
+    ASSERT_TRUE(session.set_document(doc, canvas, 1920, 1080, 0, 0, 1280, 720));
+    const std::vector<std::string> initial_ids{"slide-A", "slide-B", "slide-C"};
+    ASSERT_TRUE(session.switch_page_from_host(
+        1, initial_ids, canvas, 1920, 1080, 0, 0, 1280, 720));
+
+    auto draw = [&](double x) {
+        canvas.set_tool(ToolType::PEN);
+        ASSERT_TRUE(canvas.begin_stroke(x, 10.0, 1.0, 10));
+        ASSERT_TRUE(canvas.append_stroke_point(x + 5.0, 15.0, 1.0, 20));
+        ASSERT_TRUE(canvas.end_stroke());
+    };
+
+    draw(10.0);
+    ASSERT_TRUE(session.switch_page_from_host(
+        2, initial_ids, canvas, 1920, 1080, 0, 0, 1280, 720));
+    draw(20.0);
+    ASSERT_TRUE(session.switch_page_from_host(
+        3, initial_ids, canvas, 1920, 1080, 0, 0, 1280, 720));
+    draw(30.0);
+
+    // Delete the middle slide while the last slide is selected. Its ink must
+    // follow slide C to its new index, while slide B's annotation is discarded.
+    const std::vector<std::string> after_delete{"slide-A", "slide-C"};
+    ASSERT_TRUE(session.switch_page_from_host(
+        2, after_delete, canvas, 1920, 1080, 0, 0, 1280, 720));
+    ASSERT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_DOUBLE_EQ(canvas.strokes().front().points.front().x, 30.0);
+
+    ASSERT_TRUE(session.switch_page_from_host(
+        1, after_delete, canvas, 1920, 1080, 0, 0, 1280, 720));
+    ASSERT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_DOUBLE_EQ(canvas.strokes().front().points.front().x, 10.0);
+
+    // A newly created slide must not inherit the deleted slide B's annotation.
+    const std::vector<std::string> with_new_slide{"slide-A", "slide-new", "slide-C"};
+    ASSERT_TRUE(session.switch_page_from_host(
+        2, with_new_slide, canvas, 1920, 1080, 0, 0, 1280, 720));
+    EXPECT_TRUE(canvas.strokes().empty());
+    ASSERT_TRUE(session.switch_page_from_host(
+        3, with_new_slide, canvas, 1920, 1080, 0, 0, 1280, 720));
+    ASSERT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_DOUBLE_EQ(canvas.strokes().front().points.front().x, 30.0);
+}
+
 TEST(PresentationSessionTest, HostSelectionSwitchPreservesPreviousPageAndUsesNewTotal) {
     CanvasState canvas;
     PresentationSession session;
