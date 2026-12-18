@@ -742,6 +742,13 @@ with zipfile.ZipFile(backup) as bz, zipfile.ZipFile(target) as tz:
         tsp=troot.find(f".//{{{P}}}spTree")
         if tsp is None: continue
         changed=False
+        # The post-save file may still contain overlays. Replace them with
+        # the backup copies rather than appending duplicates on every save.
+        for existing in list(tsp.findall(f"{{{P}}}pic")):
+            nv=existing.find(f".//{{{P}}}cNvPr")
+            if nv is not None and nv.attrib.get("name","").startswith("MintInk_"):
+                tsp.remove(existing)
+                changed=True
         for pic in broot.findall(f".//{{{P}}}pic"):
             nv=pic.find(f".//{{{P}}}cNvPr")
             if nv is None or not nv.attrib.get("name","").startswith("MintInk_"): continue
