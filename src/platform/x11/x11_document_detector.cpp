@@ -692,6 +692,73 @@ bool DocumentDetector::save_deckcraft_active_pptx(
     return false;
 }
 
+bool DocumentDetector::get_deckcraft_selection(
+    const std::string& expected_path, int* page_number, int* total_pages) {
+    if (!page_number || !total_pages) return false;
+    gchar* argv[] = {
+        const_cast<gchar*>("deckcraft-cli"),
+        const_cast<gchar*>("app"),
+        const_cast<gchar*>("--method"),
+        const_cast<gchar*>("document.inspect"),
+        const_cast<gchar*>("{}"),
+        nullptr
+    };
+    gchar* stdout_text = nullptr;
+    gchar* stderr_text = nullptr;
+    gint wait_status = 0;
+    GError* error = nullptr;
+    const gboolean spawned = g_spawn_sync(
+        nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr,
+        &stdout_text, &stderr_text, &wait_status, &error);
+    if (!spawned) {
+        if (error) g_error_free(error);
+        g_free(stdout_text);
+        g_free(stderr_text);
+        return false;
+    }
+    GError* status_error = nullptr;
+    const gboolean exited_ok = g_spawn_check_wait_status(wait_status, &status_error);
+    if (!exited_ok) {
+        if (status_error) g_error_free(status_error);
+        g_free(stdout_text);
+        g_free(stderr_text);
+        return false;
+    }
+
+    std::optional<nlohmann::json> state;
+    try {
+        if (stdout_text && *stdout_text) state = nlohmann::json::parse(stdout_text);
+    } catch (const nlohmann::json::exception&) {
+        state = std::nullopt;
+    }
+    g_free(stdout_text);
+    g_free(stderr_text);
+    if (!state || !state->is_object()) return false;
+
+    const auto path_it = state->find("path");
+    const auto selection_it = state->find("selection");
+    const auto slides_it = state->find("slides");
+    if (path_it == state->end() || !path_it->is_string() ||
+        selection_it == state->end() || !selection_it->is_object() ||
+        slides_it == state->end() || !slides_it->is_array() ||
+        slides_it->empty()) return false;
+
+    std::error_code ec_a, ec_b;
+    const auto expected = std::filesystem::weakly_canonical(expected_path, ec_a);
+    const auto actual = std::filesystem::weakly_canonical(path_it->get<std::string>(), ec_b);
+    if (ec_a || ec_b || expected != actual) return false;
+
+    const auto slide_it = selection_it->find("slide");
+    if (slide_it == selection_it->end() || !slide_it->is_number_integer()) return false;
+    const int zero_based = slide_it->get<int>();
+    const int count = static_cast<int>(slides_it->size());
+    if (zero_based < 0 || zero_based >= count) return false;
+
+    *page_number = zero_based + 1;
+    *total_pages = count;
+    return true;
+}
+
 std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
     Display* dpy, Window own_canvas_win, Window own_toolbar_win) {
     if (!dpy) return std::nullopt;
