@@ -417,6 +417,42 @@ TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {
     EXPECT_EQ(canvas.strokes().size(), 1u);
 }
 
+TEST(PresentationSessionTest, HostSelectionSwitchPreservesPreviousPageAndUsesNewTotal) {
+    CanvasState canvas;
+    PresentationSession session;
+
+    DetectedDocument doc;
+    doc.file_path = "/tmp/deckcraft_host_selection.pptx";
+    doc.display_name = "deckcraft_host_selection.pptx";
+    doc.format = DocumentFormat::PPTX;
+
+    ASSERT_TRUE(session.set_document(doc, canvas, 1920, 1080, 0, 0, 1280, 720));
+    session.set_total_pages(2);
+
+    canvas.set_tool(ToolType::PEN);
+    ASSERT_TRUE(canvas.begin_stroke(100.0, 100.0, 1.0, 10));
+    ASSERT_TRUE(canvas.append_stroke_point(200.0, 200.0, 1.0, 20));
+    ASSERT_TRUE(canvas.end_stroke());
+
+    // DeckCraft confirma una nueva tercera diapositiva. La tinta que estaba
+    // en el canvas pertenece todavía a la página 1 y debe guardarse allí.
+    session.switch_page_from_host(3, 3, canvas, 1920, 1080, 0, 0, 1280, 720);
+    EXPECT_EQ(session.current_page(), 3);
+    EXPECT_EQ(session.total_pages(), 3);
+    EXPECT_TRUE(canvas.strokes().empty());
+
+    // Al volver a la página 1, el trazo original debe seguir allí.
+    session.switch_page_from_host(1, 3, canvas, 1920, 1080, 0, 0, 1280, 720);
+    ASSERT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_EQ(canvas.strokes().front().points.size(), 2u);
+
+    // Una selección del host también puede reducir el total; el índice nuevo
+    // se aplica después de persistir el canvas anterior.
+    session.switch_page_from_host(2, 2, canvas, 1920, 1080, 0, 0, 1280, 720);
+    EXPECT_EQ(session.current_page(), 2);
+    EXPECT_EQ(session.total_pages(), 2);
+}
+
 TEST(PresentationSessionTest, InsertingSlideAfterCurrentShiftsLaterAnnotations) {
     CanvasState canvas;
     PresentationSession session;
