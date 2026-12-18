@@ -200,8 +200,14 @@ int main(int argc, char** argv) {
     mint_ink::PresentationSession presentation;
     mint_ink::VisualPageMatcher page_matcher;
 #ifndef _WIN32
-    mint_ink::LibreOfficeUnoAdapter libreoffice_adapter(
-        std::string(MINT_INK_SOURCE_DIR) + "/packaging/linux/libreoffice_uno_bridge.py");
+#ifdef MINT_INK_SOURCE_DIR
+    const std::string libreoffice_bridge_path =
+        std::string(MINT_INK_SOURCE_DIR) + "/packaging/linux/libreoffice_uno_bridge.py";
+#else
+    const std::string libreoffice_bridge_path =
+        std::string(MINT_INK_INSTALL_DATA_DIR) + "/libreoffice_uno_bridge.py";
+#endif
+    mint_ink::LibreOfficeUnoAdapter libreoffice_adapter(libreoffice_bridge_path);
 #endif
     bool detected_document_available = false;
     bool detected_document_path_valid = false;
