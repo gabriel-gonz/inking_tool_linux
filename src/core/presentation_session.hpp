@@ -34,6 +34,8 @@ struct DetectedDocument {
 
 struct PageAnnotations {
     int page_number{1};
+    // Identidad estable proporcionada por la aplicación anfitriona (si existe).
+    std::string slide_id;
     int canvas_width{1};
     int canvas_height{1};
     int ref_x{0};
@@ -62,6 +64,15 @@ public:
     // Cambia a la diapositiva confirmada por la aplicación anfitriona y
     // actualiza el total sin clamping prematuro del índice anterior.
     void switch_page_from_host(int new_page, int host_total_pages,
+                               CanvasState& canvas,
+                               int canvas_w, int canvas_h,
+                               int ref_x, int ref_y, int ref_w, int ref_h);
+
+    // Variante con el orden completo de identidades estables del host.
+    // Reindexa las anotaciones existentes al insertar, eliminar o reordenar
+    // diapositivas sin cambiar la diapositiva a la que pertenecen.
+    void switch_page_from_host(int new_page,
+                               const std::vector<std::string>& host_slide_ids,
                                CanvasState& canvas,
                                int canvas_w, int canvas_h,
                                int ref_x, int ref_y, int ref_w, int ref_h);
@@ -97,6 +108,8 @@ private:
     int current_page_{1};
     int total_pages_{0};
     std::map<int, PageAnnotations> pages_;
+    std::vector<std::string> host_slide_ids_;
+    std::string current_slide_id_;
 };
 
 [[nodiscard]] DocumentFormat detect_format_from_path(const std::string& path);
