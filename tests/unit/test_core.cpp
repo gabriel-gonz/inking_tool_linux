@@ -417,6 +417,41 @@ TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {
     EXPECT_EQ(canvas.strokes().size(), 1u);
 }
 
+TEST(PresentationSessionTest, FirstHostIdentitySyncDoesNotGuessOtherPagesByIndex) {
+    CanvasState canvas;
+    PresentationSession session;
+    DetectedDocument doc;
+    doc.file_path = "/tmp/first_host_identity_sync.pptx";
+    doc.display_name = "first_host_identity_sync.pptx";
+    doc.format = DocumentFormat::PPTX;
+
+    ASSERT_TRUE(session.set_document(doc, canvas, 1920, 1080, 0, 0, 1280, 720));
+    session.set_total_pages(2);
+
+    auto draw = [&](double x) {
+        canvas.set_tool(ToolType::PEN);
+        EXPECT_TRUE(canvas.begin_stroke(x, 10.0, 1.0, 10));
+        EXPECT_TRUE(canvas.append_stroke_point(x + 5.0, 15.0, 1.0, 20));
+        EXPECT_TRUE(canvas.end_stroke());
+    };
+
+    // Simulate annotations created before the host supplied stable slide IDs.
+    draw(10.0);
+    session.switch_page(2, canvas, 1920, 1080, 0, 0, 1280, 720);
+    draw(20.0);
+
+    const std::vector<std::string> host_ids{"slide-A", "slide-B"};
+    ASSERT_TRUE(session.switch_page_from_host(
+        2, host_ids, canvas, 1920, 1080, 0, 0, 1280, 720));
+    ASSERT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_DOUBLE_EQ(canvas.strokes().front().points.front().x, 20.0);
+
+    // The old page-1 entry had no proven identity and must not be guessed.
+    ASSERT_TRUE(session.switch_page_from_host(
+        1, host_ids, canvas, 1920, 1080, 0, 0, 1280, 720));
+    EXPECT_TRUE(canvas.strokes().empty());
+}
+
 TEST(PresentationSessionTest, HostStableSlideIdsKeepInkWhenSlidesAreReordered) {
     CanvasState canvas;
     PresentationSession session;
