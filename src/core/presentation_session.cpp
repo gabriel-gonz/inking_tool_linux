@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <set>
 
 namespace mint_ink {
 
@@ -39,6 +40,8 @@ bool PresentationSession::set_document(const DetectedDocument& doc, CanvasState&
         document_.display_name = std::filesystem::path(document_.file_path).filename().string();
     }
     pages_.clear();
+    host_slide_ids_.clear();
+    current_slide_id_.clear();
     current_page_ = 1;
     total_pages_ = 0;
 
@@ -54,6 +57,8 @@ void PresentationSession::clear_document() {
     current_page_ = 1;
     total_pages_ = 0;
     pages_.clear();
+    host_slide_ids_.clear();
+    current_slide_id_.clear();
 }
 
 void PresentationSession::sync_current_page(const CanvasState& canvas,
@@ -64,6 +69,7 @@ void PresentationSession::sync_current_page(const CanvasState& canvas,
     // distinguir "página tocada y limpiada" de "página no tocada" al exportar.
     PageAnnotations entry;
     entry.page_number = current_page_;
+    entry.slide_id = current_slide_id_;
     entry.canvas_width = std::max(1, canvas_w);
     entry.canvas_height = std::max(1, canvas_h);
     entry.ref_x = ref_x;
@@ -105,6 +111,72 @@ void PresentationSession::switch_page_from_host(
     } else {
         canvas.replace_strokes({});
     }
+}
+
+void PresentationSession::switch_page_from_host(
+    int new_page, const std::vector<std::string>& host_slide_ids,
+    CanvasState& canvas, int canvas_w, int canvas_h,
+    int ref_x, int ref_y, int ref_w, int ref_h) {
+    if (!document_.valid()) return;
+
+    const bool identities_valid = !host_slide_ids.empty() &&
+        std::all_of(host_slide_ids.begin(), host_slide_ids.end(),
+                    [](const std::string& id) { return !id.empty(); }) &&
+        std::set<std::string>(host_slide_ids.begin(), host_slide_ids.end()).size() ==
+            host_slide_ids.size();
+
+    if (!identities_valid) {
+        // Un host que no entregue IDs conserva el comportamiento posicional
+        // anterior; nunca inventamos identidades que parezcan estables.
+        switch_page_from_host(new_page, static_cast<int>(host_slide_ids.size()),
+                              canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
+        return;
+    }
+
+    // Primero persistimos la página actualmente visible bajo su identidad
+    // anterior. Así la tinta no se atribuye al nuevo índice tras un reorder.
+    if (new_page != current_page_ || current_slide_id_.empty()) {
+        sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
+    }
+
+    // Primera sincronización con IDs: las anotaciones ya guardadas solo pueden
+    // asociarse por índice si el host aún no había comunicado otra secuencia.
+    if (host_slide_ids_.empty()) {
+        for (auto& [number, annotations] : pages_) {
+            if (number >= 1 && number <= static_cast<int>(host_slide_ids.size())) {
+                annotations.slide_id = host_slide_ids[static_cast<std::size_t>(number - 1)];
+            }
+        }
+    }
+
+    std::map<std::string, PageAnnotations> by_identity;
+    for (const auto& [old_number, annotations] : pages_) {
+        (void)old_number;
+        if (!annotations.slide_id.empty()) {
+            by_identity[annotations.slide_id] = annotations;
+        }
+    }
+
+    std::map<int, PageAnnotations> remapped;
+    for (std::size_t i = 0; i < host_slide_ids.size(); ++i) {
+        auto found = by_identity.find(host_slide_ids[i]);
+        if (found == by_identity.end()) continue;
+        PageAnnotations entry = found->second;
+        entry.page_number = static_cast<int>(i) + 1;
+        entry.slide_id = host_slide_ids[i];
+        remapped.emplace(entry.page_number, std::move(entry));
+    }
+    pages_ = std::move(remapped);
+    host_slide_ids_ = host_slide_ids;
+    total_pages_ = static_cast<int>(host_slide_ids.size());
+
+    const int target = std::clamp(new_page, 1, total_pages_);
+    current_page_ = target;
+    current_slide_id_ = host_slide_ids_[static_cast<std::size_t>(target - 1)];
+
+    auto it = pages_.find(current_page_);
+    if (it != pages_.end()) canvas.replace_strokes(it->second.strokes);
+    else canvas.replace_strokes({});
 }
 
 void PresentationSession::switch_page(int new_page, CanvasState& canvas,
