@@ -71,7 +71,7 @@ public:
     // Variante con el orden completo de identidades estables del host.
     // Reindexa las anotaciones existentes al insertar, eliminar o reordenar
     // diapositivas sin cambiar la diapositiva a la que pertenecen.
-    void switch_page_from_host(int new_page,
+    bool switch_page_from_host(int new_page,
                                const std::vector<std::string>& host_slide_ids,
                                CanvasState& canvas,
                                int canvas_w, int canvas_h,
