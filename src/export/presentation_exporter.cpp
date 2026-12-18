@@ -67,9 +67,11 @@ ET.register_namespace("", NS_REL)
 
 
 def is_mint_ink_pic(pic):
+    # Sólo reemplazar la capa generada por la sesión actual. Los overlays
+    # heredados MintInk_<n> deben permanecer intactos.
     for cNvPr in pic.iter(f"{{{NS_P}}}cNvPr"):
         name = cNvPr.attrib.get("name", "")
-        if name.startswith("MintInk_"):
+        if name.startswith("MintInk_Current_"):
             return True
     return False
 
@@ -136,9 +138,9 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
     # the original PPTX had no historical annotation.
     for name in zin.namelist():
         base = os.path.basename(name)
-        if base.startswith("mint_ink_slide_") and base.lower().endswith(".png"):
+        if base.startswith("mint_ink_session_slide_") and base.lower().endswith(".png"):
             try:
-                n = int(base[len("mint_ink_slide_"):-len(".png")])
+                n = int(base[len("mint_ink_session_slide_"):-len(".png")])
             except Exception:
                 continue
             if n in touched:
@@ -158,7 +160,7 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
             for rel in list(rels_root):
                 target = rel.attrib.get("Target", "")
                 rid = rel.attrib.get("Id", "")
-                if "mint_ink_slide_" in target:
+                if "mint_ink_session_slide_" in target:
                     removed_ids.add(rid)
                     rels_root.remove(rel)
                     changed = True
@@ -223,7 +225,7 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
             )
         rels_name = posixpath.join(posixpath.dirname(slide_xml_name), "_rels",
                                    posixpath.basename(slide_xml_name) + ".rels")
-        media_name = f"ppt/media/mint_ink_slide_{page_num}.png"
+        media_name = f"ppt/media/mint_ink_session_slide_{page_num}.png"
         if slide_xml_name not in names:
             continue
 
@@ -261,7 +263,7 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
                 new_id += 1
             pic = ET.Element(f"{{{NS_P}}}pic")
             nv_pic_pr = ET.SubElement(pic, f"{{{NS_P}}}nvPicPr")
-            ET.SubElement(nv_pic_pr, f"{{{NS_P}}}cNvPr", id=str(new_id), name=f"MintInk_{page_num}")
+            ET.SubElement(nv_pic_pr, f"{{{NS_P}}}cNvPr", id=str(new_id), name=f"MintInk_Current_{page_num}")
             c_nv_pic_pr = ET.SubElement(nv_pic_pr, f"{{{NS_P}}}cNvPicPr")
             ET.SubElement(c_nv_pic_pr, f"{{{NS_A}}}picLocks", noChangeAspect="1")
             ET.SubElement(nv_pic_pr, f"{{{NS_P}}}nvPr")
