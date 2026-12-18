@@ -102,6 +102,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
             src/platform/x11/global_hotkeys.cpp
             src/platform/x11/user_dirs.cpp
             src/platform/x11/x11_document_detector.cpp
+            src/platform/x11/libreoffice_uno_adapter.cpp
             src/ipc/dbus_controller.cpp
         )
         target_link_libraries(mint-ink-toolbar PRIVATE
@@ -120,6 +121,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
     target_compile_definitions(mint-ink-toolbar PRIVATE
         MINT_INK_VERSION="${PROJECT_VERSION}"
         MINT_INK_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        MINT_INK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
     )
 
     # 2.1 Instalación (usada por CPack/DEB y por `cmake --install`)
@@ -141,6 +143,13 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
     install(DIRECTORY assets/icons/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/mint-ink-toolbar/assets/icons
         FILES_MATCHING PATTERN "*.png"
+    )
+    install(FILES packaging/linux/libreoffice_uno_bridge.py
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/mint-ink-toolbar
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
+    )
+    install(FILES packaging/linux/README-libreoffice-uno.md
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/mint-ink-toolbar
     )
     install(FILES packaging/linux/setup-deckcraft-integration.sh
         DESTINATION ${CMAKE_INSTALL_DATADIR}/mint-ink-toolbar
