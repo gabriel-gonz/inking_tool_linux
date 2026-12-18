@@ -133,9 +133,18 @@ void PresentationSession::switch_page_from_host(
 
     // Primero persistimos la página actualmente visible bajo su identidad
     // anterior. Así la tinta no se atribuye al nuevo índice tras un reorder.
-    // Esta función también se consulta periódicamente mientras la misma
-    // diapositiva sigue seleccionada. Persistir siempre el canvas evita que
-    // el remapeo vuelva a cargar un snapshot antiguo y descarte trazos nuevos.
+    const int target = std::clamp(new_page, 1, static_cast<int>(host_slide_ids.size()));
+    const std::string& target_id = host_slide_ids[static_cast<std::size_t>(target - 1)];
+    const bool sequence_changed = host_slide_ids_ != host_slide_ids;
+    const bool selection_changed =
+        current_page_ != target || current_slide_id_ != target_id;
+
+    // La consulta suele ejecutarse periódicamente. Si ni el orden ni la
+    // selección cambiaron, no marcamos páginas como modificadas por el mero
+    // hecho de sondear al host.
+    if (!sequence_changed && !selection_changed) return;
+
+    // Guardar el canvas bajo la identidad anterior antes de reindexar.
     sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
 
     // Primera sincronización con IDs: las anotaciones ya guardadas solo pueden
@@ -169,7 +178,6 @@ void PresentationSession::switch_page_from_host(
     host_slide_ids_ = host_slide_ids;
     total_pages_ = static_cast<int>(host_slide_ids.size());
 
-    const int target = std::clamp(new_page, 1, total_pages_);
     current_page_ = target;
     current_slide_id_ = host_slide_ids_[static_cast<std::size_t>(target - 1)];
 
