@@ -119,10 +119,21 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
     skip_names = set()
     injected = {}
 
-    touched = set(int(k) for k in pages.keys())
+    # Una entrada vacía no significa que el usuario haya borrado la anotación:
+    # los trazos históricos del PPTX no se cargan al lienzo de Mint Ink.
+    # Sólo reemplazamos overlays cuando existe un PNG nuevo que los sustituya.
+    touched = set()
+    for page_num, page_info in pages.items():
+        if isinstance(page_info, str):
+            has_new_ink = bool(page_info)
+        else:
+            has_new_ink = bool(page_info.get("png")) and not page_info.get("empty")
+        if has_new_ink:
+            touched.add(int(page_num))
 
-    # Remove previous MintInk media only for pages touched by this session.
-    # (No tocar páginas no modificadas: conserva trazos guardados anteriormente.)
+    # Remove previous MintInk media only for pages with a new rendered overlay.
+    # Empty pages are preserved: an empty Mint Ink canvas is not proof that
+    # the original PPTX had no historical annotation.
     for name in zin.namelist():
         base = os.path.basename(name)
         if base.startswith("mint_ink_slide_") and base.lower().endswith(".png"):
@@ -177,7 +188,8 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
         if isinstance(page_info, str):
             page_info = {"png": page_info, "x": 0, "y": 0, "w": 0, "h": 0, "ref_w": 0, "ref_h": 0}
         if page_info.get("empty") or not page_info.get("png"):
-            # Página tocada pero sin trazos: ya se limpió el overlay previo arriba.
+            # No borrar anotaciones históricas cuando esta sesión no tiene
+            # una versión nueva del trazo para sustituirlas.
             continue
         png_path = page_info["png"]
         off_x = int(page_info.get("x", 0))
