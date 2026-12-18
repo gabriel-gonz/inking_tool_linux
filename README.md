@@ -152,6 +152,28 @@ El botón `＋` de la barra inserta contenido en la aplicación que tiene el foc
 
 La aplicación se reconoce por su clase de ventana o título (`ai.storyteller.deckcraft` / `ai.storyteller.wordcraft`). La combinación se inyecta con `XTest` en Linux y `SendInput` en Windows. La aplicación de destino debe estar en modo edición y tener el foco. Si ya hay una presentación en marcha, el botón `＋` sale de ella, inserta la diapositiva justo después de la visible, recoloca los trazos de las páginas posteriores y vuelve a presentar en la diapositiva nueva (en OnlyOffice, que sólo sabe iniciar desde la primera, se avanza con `AvPág` hasta ella). En Linux con Wayland nativo `XTest` no puede enviar teclas a aplicaciones Wayland (usa una sesión X11 o aplicaciones XWayland). En Windows, si la aplicación destino se ejecuta como administrador y Mint Ink no, `SendInput` puede ignorarse.
 
+## Integración con DeckCraft (Linux Mint / X11)
+
+DeckCraft necesita iniciar su servidor local de control para que Mint Ink pueda identificar con certeza la ruta de la presentación activa. La integración es opcional y se configura por usuario; no modifica archivos del sistema ni reinicia DeckCraft automáticamente.
+
+Después de instalar Mint Ink Toolbar, ejecuta:
+
+```bash
+bash /usr/share/mint-ink-toolbar/setup-deckcraft-integration.sh
+```
+
+El asistente crea un lanzador auxiliar en `~/.local/bin` y un override del archivo `.desktop` de DeckCraft en `~/.local/share/applications`, conservando su ID, metadatos y códigos de apertura de archivos. Así se aplica tanto al abrir DeckCraft desde el menú como al hacer doble clic en un archivo PPTX (si el entorno de escritorio utiliza la asociación MIME habitual).
+
+**Importante:** cierra DeckCraft por completo una vez y vuelve a abrirlo desde el menú o con doble clic en el PPTX. No se fuerza el cierre de instancias existentes para evitar perder trabajo. Si el programa ya está abierto sin el canal de control, el lanzador muestra un aviso en lugar de iniciar otra instancia no controlada. El canal local utiliza el puerto TCP 7979 en loopback (127.0.0.1).
+
+Para deshacer la integración:
+
+```bash
+bash /usr/share/mint-ink-toolbar/setup-deckcraft-integration.sh --remove
+```
+
+La retirada restaura el manejador PPTX anterior cuando se había registrado y recupera el lanzador de usuario previo si existía. Si no había una asociación predeterminada previa, puede ser necesario elegirla de nuevo desde las propiedades de un archivo PPTX.
+
 ## Modo presentación
 
 El botón de presentación (icono de pantalla con triángulo) aparece en la barra únicamente cuando se detecta un documento `.pptx`; con un `.pdf` o sin documento permanece oculto.
