@@ -29,6 +29,11 @@ public:
     // confirme que el mismo PPTX quedó limpio (dirty=false).
     [[nodiscard]] static bool save_deckcraft_active_pptx(
         const std::string& expected_path, std::string* error_out = nullptr);
+
+    // Obtiene la diapositiva seleccionada por DeckCraft (índice 0-based convertido a 1-based)
+    // y la cantidad total de diapositivas del documento indicado.
+    [[nodiscard]] static bool get_deckcraft_selection(
+        const std::string& expected_path, int* page_number, int* total_pages);
 #endif
 };
 
