@@ -679,10 +679,10 @@ int main(int argc, char** argv) {
                     presentation.document().file_path, &native_page, &native_total,
                     &native_slide_ids)) {
                 const int previous_page = presentation.current_page();
-                presentation.switch_page_from_host(
+                const bool presentation_changed = presentation.switch_page_from_host(
                     native_page, native_slide_ids, canvas, mon.width, mon.height,
                     rx, ry, rw, rh);
-                if (native_page != previous_page) redraw_canvas();
+                if (presentation_changed || native_page != previous_page) redraw_canvas();
             }
         } else
 #endif
@@ -841,13 +841,13 @@ int main(int argc, char** argv) {
         const int ry = std::max(0, doc.win_y - mon.y);
         const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
         const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
-        presentation.switch_page_from_host(
+        const bool presentation_changed = presentation.switch_page_from_host(
             native_page, native_slide_ids, canvas, mon.width, mon.height,
             rx, ry, rw, rh);
         toolbar.sync_presentation_status(
             true, true, doc.display_name, presentation.current_page(),
             presentation.total_pages());
-        if (native_page != previous_page) redraw_canvas();
+        if (presentation_changed || native_page != previous_page) redraw_canvas();
 #endif
         return true;
     };
@@ -1080,10 +1080,10 @@ int main(int argc, char** argv) {
             const int ry = std::max(0, doc.win_y - mon.y);
             const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
             const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
-            presentation.switch_page_from_host(
+            const bool presentation_changed = presentation.switch_page_from_host(
                 native_page, native_slide_ids, canvas, mon.width, mon.height,
                 rx, ry, rw, rh);
-            if (previous_page != native_page) redraw_canvas();
+            if (presentation_changed || previous_page != native_page) redraw_canvas();
             presentation.sync_current_page(canvas, mon.width, mon.height,
                                            rx, ry, rw, rh);
         }
@@ -1188,7 +1188,9 @@ int main(int argc, char** argv) {
     toolbar.init(cfg, ui_cbs);
     timer_hud.init();
     toolbar.show();
-    g_timeout_add(1500, +[](gpointer data) -> gboolean {
+    // DeckCraft no publica eventos de selección en esta integración; sondear
+    // con una cadencia menor reduce el retraso al reordenar/eliminar diapositivas.
+    g_timeout_add(250, +[](gpointer data) -> gboolean {
         auto* fn = static_cast<std::function<void()>*>(data);
         (*fn)();
         return G_SOURCE_CONTINUE;
