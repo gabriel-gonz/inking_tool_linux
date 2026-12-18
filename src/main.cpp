@@ -616,7 +616,12 @@ int main(int argc, char** argv) {
         detected_document_available = true;
         detected_document_path_valid = detected->valid();
 #ifndef _WIN32
+        std::string detected_identity = detected->window_title;
+        std::transform(detected_identity.begin(), detected_identity.end(),
+                       detected_identity.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
         detected_document_is_deckcraft =
+            detected_identity.find("deckcraft") != std::string::npos ||
             mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display()) ==
                 mint_ink::FocusedApp::DECKCRAFT ||
             presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT;
@@ -798,6 +803,7 @@ int main(int argc, char** argv) {
                        session_title_lower.begin(),
                        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
         const bool is_deckcraft_session =
+            detected_document_is_deckcraft ||
             session_title_lower.find("deckcraft") != std::string::npos ||
             presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT ||
             focused_app() == mint_ink::FocusedApp::DECKCRAFT;
