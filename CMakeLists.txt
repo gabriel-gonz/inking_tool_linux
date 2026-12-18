@@ -24,6 +24,7 @@ add_library(mint_ink_core STATIC
     src/core/eraser.cpp
     src/core/timer_engine.cpp
     src/core/presentation_session.cpp
+    src/core/presentation_adapter.cpp
     src/core/visual_page_matcher.cpp
     src/core/document_title_parser.cpp
 )
