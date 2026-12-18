@@ -9,6 +9,7 @@
 #endif
 
 #include <optional>
+#include <string>
 
 namespace mint_ink {
 
