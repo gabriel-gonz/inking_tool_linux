@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cctype>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -197,6 +198,7 @@ int main(int argc, char** argv) {
     mint_ink::VisualPageMatcher page_matcher;
     bool detected_document_available = false;
     bool detected_document_path_valid = false;
+    bool detected_document_is_deckcraft = false;
     std::string detected_document_path;
     mint_ink::DocumentFormat detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
     std::string detected_document_name;
@@ -595,6 +597,7 @@ int main(int argc, char** argv) {
         if (!detected.has_value()) {
             detected_document_available = false;
             detected_document_path_valid = false;
+            detected_document_is_deckcraft = false;
             detected_document_path.clear();
             detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
             detected_document_name.clear();
@@ -612,6 +615,14 @@ int main(int argc, char** argv) {
 
         detected_document_available = true;
         detected_document_path_valid = detected->valid();
+#ifndef _WIN32
+        detected_document_is_deckcraft =
+            mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display()) ==
+                mint_ink::FocusedApp::DECKCRAFT ||
+            presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT;
+#else
+        detected_document_is_deckcraft = false;
+#endif
         detected_document_path = detected->file_path;
         detected_document_format = detected->format;
         detected_document_name = detected->display_name;
@@ -1032,6 +1043,7 @@ int main(int argc, char** argv) {
         }
 #ifndef _WIN32
         const bool deckcraft_save_target =
+            detected_document_is_deckcraft ||
             focused_app() == mint_ink::FocusedApp::DECKCRAFT ||
             (presentation_mode_active &&
              presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT);
