@@ -82,6 +82,31 @@ void PresentationSession::sync_current_page(const CanvasState& canvas,
     pages_[current_page_] = std::move(entry);
 }
 
+void PresentationSession::switch_page_from_host(
+    int new_page, int host_total_pages, CanvasState& canvas,
+    int canvas_w, int canvas_h, int ref_x, int ref_y, int ref_w, int ref_h) {
+    if (!document_.valid()) return;
+
+    // Guardar el lienzo en el índice que tenía asignado antes de recibir
+    // la nueva selección. El total nuevo puede haber crecido o disminuido.
+    if (new_page != current_page_) {
+        sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
+    }
+
+    total_pages_ = std::max(0, host_total_pages);
+    int target = std::max(1, new_page);
+    if (total_pages_ > 0) target = std::min(target, total_pages_);
+    if (target == current_page_) return;
+
+    current_page_ = target;
+    auto it = pages_.find(current_page_);
+    if (it != pages_.end()) {
+        canvas.replace_strokes(it->second.strokes);
+    } else {
+        canvas.replace_strokes({});
+    }
+}
+
 void PresentationSession::switch_page(int new_page, CanvasState& canvas,
                                       int canvas_w, int canvas_h,
                                       int ref_x, int ref_y, int ref_w, int ref_h) {
