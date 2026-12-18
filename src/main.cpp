@@ -1033,18 +1033,17 @@ int main(int argc, char** argv) {
                     "dialog-warning");
                 return;
             }
-            presentation.set_total_pages(native_total);
+            const int previous_page = presentation.current_page();
             const auto mon = platform_session.current_monitor();
             const auto& doc = presentation.document();
             const int rx = std::max(0, doc.win_x - mon.x);
             const int ry = std::max(0, doc.win_y - mon.y);
             const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
             const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
-            if (presentation.current_page() != native_page) {
-                presentation.switch_page(native_page, canvas, mon.width, mon.height,
-                                         rx, ry, rw, rh);
-                redraw_canvas();
-            }
+            presentation.switch_page_from_host(
+                native_page, native_total, canvas, mon.width, mon.height,
+                rx, ry, rw, rh);
+            if (previous_page != native_page) redraw_canvas();
             presentation.sync_current_page(canvas, mon.width, mon.height,
                                            rx, ry, rw, rh);
         }
