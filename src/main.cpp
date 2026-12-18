@@ -1161,10 +1161,14 @@ int main(int argc, char** argv) {
                 return;
             }
         }
+        std::string save_host_title = presentation.document().window_title;
+        std::transform(save_host_title.begin(), save_host_title.end(),
+                       save_host_title.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
         const bool libreoffice_save_target =
             focused_app() == mint_ink::FocusedApp::LIBREOFFICE_IMPRESS ||
-            (presentation_mode_active &&
-             presentation_mode_app == mint_ink::FocusedApp::LIBREOFFICE_IMPRESS);
+            presentation_mode_app == mint_ink::FocusedApp::LIBREOFFICE_IMPRESS ||
+            save_host_title.find("impress") != std::string::npos;
         if (libreoffice_save_target &&
             presentation.document().format == mint_ink::DocumentFormat::PPTX) {
             libreoffice_adapter.set_expected_document(presentation.document());
