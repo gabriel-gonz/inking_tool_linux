@@ -59,6 +59,13 @@ public:
                      int canvas_w, int canvas_h,
                      int ref_x, int ref_y, int ref_w, int ref_h);
 
+    // Cambia a la diapositiva confirmada por la aplicación anfitriona y
+    // actualiza el total sin clamping prematuro del índice anterior.
+    void switch_page_from_host(int new_page, int host_total_pages,
+                               CanvasState& canvas,
+                               int canvas_w, int canvas_h,
+                               int ref_x, int ref_y, int ref_w, int ref_h);
+
     /**
      * @brief Records a slide inserted in the editor just after the current one.
      *
