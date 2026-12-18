@@ -951,6 +951,23 @@ int main(int argc, char** argv) {
             show_desktop_notification("Sin documento", "No se detectó ningún PDF o PPTX en pantalla.", "dialog-warning");
             return;
         }
+#ifndef _WIN32
+        // DeckCraft mantiene el documento en memoria. Antes de inyectar los
+        // PNG de Mint Ink, persistimos esa versión para que el exportador lea
+        // todas las diapositivas y no una copia anterior del PPTX en disco.
+        if (focused_app() == mint_ink::FocusedApp::DECKCRAFT &&
+            presentation.document().format == mint_ink::DocumentFormat::PPTX) {
+            std::string deckcraft_error;
+            if (!mint_ink::DocumentDetector::save_deckcraft_active_pptx(
+                    presentation.document().file_path, &deckcraft_error)) {
+                show_desktop_notification(
+                    "No se pudo guardar en DeckCraft",
+                    deckcraft_error.c_str(),
+                    "dialog-error");
+                return;
+            }
+        }
+#endif
         const auto mon = platform_session.current_monitor();
         const auto& doc = presentation.document();
         const int rx = std::max(0, doc.win_x - mon.x);
