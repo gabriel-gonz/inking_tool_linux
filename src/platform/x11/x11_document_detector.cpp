@@ -4,6 +4,9 @@
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
 
+#include <glib.h>
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -496,6 +499,103 @@ std::optional<std::string> resolve_document_path(uint32_t pid,
     return std::nullopt;
 }
 
+// Consulta la instancia DeckCraft ya abierta mediante su cliente oficial.
+// Se exige que document.inspect (documento activo) coincida con uno de los
+// documentos reportados por ui.inspect; nunca se elige un archivo reciente.
+std::optional<std::string> query_deckcraft_active_pptx() {
+    auto run_app_method = [](const char* method) -> std::optional<nlohmann::json> {
+        gchar* argv[] = {
+            const_cast<gchar*>("deckcraft-cli"),
+            const_cast<gchar*>("app"),
+            const_cast<gchar*>("--method"),
+            const_cast<gchar*>(method),
+            const_cast<gchar*>("{}"),
+            nullptr
+        };
+        gchar* stdout_text = nullptr;
+        gchar* stderr_text = nullptr;
+        gint wait_status = 0;
+        GError* error = nullptr;
+        const gboolean spawned = g_spawn_sync(
+            nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr,
+            &stdout_text, &stderr_text, &wait_status, &error);
+        if (!spawned) {
+            if (error) g_error_free(error);
+            g_free(stdout_text);
+            g_free(stderr_text);
+            return std::nullopt;
+        }
+
+        GError* status_error = nullptr;
+        const gboolean exited_ok = g_spawn_check_wait_status(wait_status, &status_error);
+        if (!exited_ok) {
+            if (status_error) g_error_free(status_error);
+            g_free(stdout_text);
+            g_free(stderr_text);
+            return std::nullopt;
+        }
+        g_free(stderr_text);
+
+        std::optional<nlohmann::json> result;
+        try {
+            if (stdout_text && *stdout_text) {
+                result = nlohmann::json::parse(stdout_text);
+            }
+        } catch (const nlohmann::json::exception&) {
+            result = std::nullopt;
+        }
+        g_free(stdout_text);
+        return result;
+    };
+
+    const auto ui = run_app_method("ui.inspect");
+    const auto document = run_app_method("document.inspect");
+    if (!ui || !document || !ui->is_object() || !document->is_object()) {
+        return std::nullopt;
+    }
+
+    const auto docs_it = ui->find("documents");
+    const auto path_it = document->find("path");
+    if (docs_it == ui->end() || !docs_it->is_array() ||
+        path_it == document->end() || !path_it->is_string()) {
+        return std::nullopt;
+    }
+
+    const std::string active_path = path_it->get<std::string>();
+    if (active_path.empty()) return std::nullopt;
+
+    std::error_code ec;
+    const std::filesystem::path active(active_path);
+    if (!active.is_absolute() || !std::filesystem::is_regular_file(active, ec)) {
+        return std::nullopt;
+    }
+    if (to_lower_ascii(active.extension().string()) != ".pptx") {
+        return std::nullopt;
+    }
+
+    // ui.inspect lista los documentos abiertos; document.inspect identifica
+    // cuál está activo. Deben referirse inequívocamente al mismo archivo.
+    bool active_is_open = false;
+    for (const auto& item : *docs_it) {
+        if (!item.is_object()) continue;
+        const auto item_path = item.find("path");
+        if (item_path == item.end() || !item_path->is_string()) continue;
+        const std::filesystem::path listed(item_path->get<std::string>());
+        std::error_code listed_ec;
+        const auto listed_abs = std::filesystem::weakly_canonical(listed, listed_ec);
+        const auto active_abs = std::filesystem::weakly_canonical(active, ec);
+        if (!listed_ec && !ec && listed_abs == active_abs) {
+            active_is_open = true;
+            break;
+        }
+    }
+    if (!active_is_open) return std::nullopt;
+
+    const auto canonical = std::filesystem::weakly_canonical(active, ec);
+    return ec ? std::optional<std::string>(active.string())
+              : std::optional<std::string>(canonical.string());
+}
+
 }  // namespace
 
 std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
@@ -588,13 +688,15 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         std::optional<std::string> resolved;
         DocumentFormat fmt = DocumentFormat::UNKNOWN;
 
-        if (cand) {
+        if (is_deckcraft_identity(title, wm_class)) {
+            // DeckCraft no expone la ruta en el título X11. Consultamos su
+            // canal oficial (deckcraft --control PORT) y vinculamos el archivo
+            // activo, sin recurrir a archivos recientes ni descriptores FD.
+            resolved = query_deckcraft_active_pptx();
+            if (resolved) fmt = DocumentFormat::PPTX;
+        } else if (cand) {
             resolved = resolve_document_path(pid, *cand);
             fmt = cand->format;
-        } else if (is_deckcraft_identity(title, wm_class)) {
-            // DeckCraft es un editor de presentaciones: su ventana no
-            // incluye el nombre del archivo, por lo que se trata como PPTX.
-            fmt = DocumentFormat::PPTX;
         }
 
         // OnlyOffice a veces no incluye la extensión en el título; para evitar
@@ -621,13 +723,8 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
                     fmt = DocumentFormat::PDF;
                 }
             } else if (is_deckcraft_identity(title, wm_class)) {
-                // DeckCraft (Electron) puede mantener varios PPTX abiertos o no
-                // conservar el archivo activo en /proc/<pid>/fd. Elegir el primer
-                // PPTX abierto puede asociar la ventana a un documento distinto.
-                // Para DeckCraft exigimos una coincidencia por nombre/ruta del título.
-                if (cand) {
-                    resolved = resolve_document_path(pid, *cand, false);
-                }
+                // Si el canal oficial no confirma la ruta activa, no intentamos
+                // adivinarla mediante /proc, títulos o archivos recientes.
             } else {
                 resolved = find_any_open_document_in_proc(pid, fmt);
             }
