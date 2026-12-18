@@ -23,6 +23,11 @@ public:
 #else
     [[nodiscard]] static std::optional<DetectedDocument> detect_visible_document(
         Display* dpy, Window own_canvas_win, Window own_toolbar_win);
+
+    // Guarda el documento activo de DeckCraft y espera a que document.inspect
+    // confirme que el mismo PPTX quedó limpio (dirty=false).
+    [[nodiscard]] static bool save_deckcraft_active_pptx(
+        const std::string& expected_path, std::string* error_out = nullptr);
 #endif
 };
 
