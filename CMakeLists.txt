@@ -141,6 +141,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
         DESTINATION ${CMAKE_INSTALL_DATADIR}/mint-ink-toolbar/assets/icons
         FILES_MATCHING PATTERN "*.png"
     )
+    install(FILES packaging/linux/setup-deckcraft-integration.sh
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/mint-ink-toolbar
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
+    )
     install(FILES README.md
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/mint-ink-toolbar
     )
