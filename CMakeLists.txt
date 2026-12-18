@@ -122,6 +122,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
         MINT_INK_VERSION="${PROJECT_VERSION}"
         MINT_INK_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
         MINT_INK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        MINT_INK_INSTALL_DATA_DIR="${CMAKE_INSTALL_FULL_DATADIR}/mint-ink-toolbar"
     )
 
     # 2.1 Instalación (usada por CPack/DEB y por `cmake --install`)
