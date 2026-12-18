@@ -955,7 +955,11 @@ int main(int argc, char** argv) {
         // DeckCraft mantiene el documento en memoria. Antes de inyectar los
         // PNG de Mint Ink, persistimos esa versión para que el exportador lea
         // todas las diapositivas y no una copia anterior del PPTX en disco.
-        if (focused_app() == mint_ink::FocusedApp::DECKCRAFT &&
+        const bool deckcraft_save_target =
+            focused_app() == mint_ink::FocusedApp::DECKCRAFT ||
+            (presentation_mode_active &&
+             presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT);
+        if (deckcraft_save_target &&
             presentation.document().format == mint_ink::DocumentFormat::PPTX) {
             std::string deckcraft_error;
             if (!mint_ink::DocumentDetector::save_deckcraft_active_pptx(
