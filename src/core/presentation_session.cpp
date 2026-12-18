@@ -126,7 +126,7 @@ bool PresentationSession::switch_page_from_host(
     int new_page, const std::vector<std::string>& host_slide_ids,
     CanvasState& canvas, int canvas_w, int canvas_h,
     int ref_x, int ref_y, int ref_w, int ref_h) {
-    if (!document_.valid()) return;
+    if (!document_.valid()) return false;
 
     const bool identities_valid = !host_slide_ids.empty() &&
         std::all_of(host_slide_ids.begin(), host_slide_ids.end(),
@@ -161,12 +161,20 @@ bool PresentationSession::switch_page_from_host(
         sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
     }
 
-    // Primera sincronización con IDs: las anotaciones ya guardadas solo pueden
-    // asociarse por índice si el host aún no había comunicado otra secuencia.
+    // En la primera consulta no existe una secuencia anterior fiable con la
+    // que reconstruir la identidad de todas las páginas. Solo podemos asociar
+    // con seguridad el lienzo visible a la diapositiva que el host confirma
+    // como seleccionada. Las demás entradas sin identidad se descartan para
+    // evitar que una anotación ambigua aparezca en una diapositiva incorrecta.
     if (host_slide_ids_.empty()) {
-        for (auto& [number, annotations] : pages_) {
-            if (number >= 1 && number <= static_cast<int>(host_slide_ids.size())) {
-                annotations.slide_id = host_slide_ids[static_cast<std::size_t>(number - 1)];
+        for (auto it = pages_.begin(); it != pages_.end();) {
+            if (it->first == current_page_) {
+                it->second.slide_id = target_id;
+                ++it;
+            } else if (it->second.slide_id.empty()) {
+                it = pages_.erase(it);
+            } else {
+                ++it;
             }
         }
     }
@@ -234,7 +242,8 @@ int PresentationSession::insert_page_after_current(CanvasState& canvas,
     sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
 
     // La inserción ocurre justo después de la actual: todo lo que había detrás
-    // pasa a ser una página más adelante en el documento.
+    // pasa a ser una página más adelante en el documento. Conservamos las
+    // identidades de las páginas existentes; la nueva aún no tiene ID del host.
     std::map<int, PageAnnotations> shifted;
     for (auto& [number, annotations] : pages_) {
         if (number > current_page_) {
@@ -247,15 +256,7 @@ int PresentationSession::insert_page_after_current(CanvasState& canvas,
     pages_ = std::move(shifted);
 
     ++current_page_;
-    // La inserción local todavía no tiene ID del host. Invalida la secuencia
-    // conocida para que la próxima consulta vuelva a asociar por la posición
-    // actual, sin reutilizar identificadores que ya no corresponden.
-    host_slide_ids_.clear();
     current_slide_id_.clear();
-    for (auto& [number, annotations] : pages_) {
-        (void)number;
-        annotations.slide_id.clear();
-    }
     if (total_pages_ > 0) {
         ++total_pages_;
         if (current_page_ > total_pages_) total_pages_ = current_page_;
