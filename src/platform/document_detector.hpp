@@ -10,6 +10,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace mint_ink {
 
@@ -33,7 +34,8 @@ public:
     // Obtiene la diapositiva seleccionada por DeckCraft (índice 0-based convertido a 1-based)
     // y la cantidad total de diapositivas del documento indicado.
     [[nodiscard]] static bool get_deckcraft_selection(
-        const std::string& expected_path, int* page_number, int* total_pages);
+        const std::string& expected_path, int* page_number, int* total_pages,
+        std::vector<std::string>* slide_ids = nullptr);
 #endif
 };
 
