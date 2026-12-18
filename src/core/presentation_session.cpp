@@ -93,6 +93,15 @@ void PresentationSession::switch_page_from_host(
     int canvas_w, int canvas_h, int ref_x, int ref_y, int ref_w, int ref_h) {
     if (!document_.valid()) return;
 
+    // Esta ruta no recibe identidades estables; no conservar asociaciones
+    // anteriores que podrían pertenecer a otra secuencia del host.
+    host_slide_ids_.clear();
+    current_slide_id_.clear();
+    for (auto& [number, annotations] : pages_) {
+        (void)number;
+        annotations.slide_id.clear();
+    }
+
     // Guardar el lienzo en el índice que tenía asignado antes de recibir
     // la nueva selección. El total nuevo puede haber crecido o disminuido.
     if (new_page != current_page_) {
@@ -105,11 +114,6 @@ void PresentationSession::switch_page_from_host(
     if (target == current_page_) return;
 
     current_page_ = target;
-    // Mantener sincronizada la identidad cuando el cambio de página procede
-    // de una navegación interna y no de una nueva consulta al host.
-    current_slide_id_ = host_slide_ids_.size() >= static_cast<std::size_t>(target)
-        ? host_slide_ids_[static_cast<std::size_t>(target - 1)]
-        : std::string{};
     auto it = pages_.find(current_page_);
     if (it != pages_.end()) {
         canvas.replace_strokes(it->second.strokes);
