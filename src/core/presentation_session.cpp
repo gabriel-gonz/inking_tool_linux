@@ -135,9 +135,10 @@ void PresentationSession::switch_page_from_host(
 
     // Primero persistimos la página actualmente visible bajo su identidad
     // anterior. Así la tinta no se atribuye al nuevo índice tras un reorder.
-    if (new_page != current_page_ || current_slide_id_.empty()) {
-        sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
-    }
+    // Esta función también se consulta periódicamente mientras la misma
+    // diapositiva sigue seleccionada. Persistir siempre el canvas evita que
+    // el remapeo vuelva a cargar un snapshot antiguo y descarte trazos nuevos.
+    sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
 
     // Primera sincronización con IDs: las anotaciones ya guardadas solo pueden
     // asociarse por índice si el host aún no había comunicado otra secuencia.
