@@ -698,8 +698,10 @@ int main(int argc, char** argv) {
                 if (presentation_changed || native_page != previous_page) redraw_canvas();
             }
         } else if (
-            mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display()) ==
-                mint_ink::FocusedApp::LIBREOFFICE_IMPRESS &&
+            (mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display()) ==
+                 mint_ink::FocusedApp::LIBREOFFICE_IMPRESS ||
+             presentation_mode_app == mint_ink::FocusedApp::LIBREOFFICE_IMPRESS ||
+             detected->window_title.find("Impress") != std::string::npos) &&
             detected_document_path_valid &&
             presentation.document().format == mint_ink::DocumentFormat::PPTX) {
             libreoffice_adapter.set_expected_document(presentation.document());
@@ -840,7 +842,9 @@ int main(int argc, char** argv) {
             presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT ||
             focused_app() == mint_ink::FocusedApp::DECKCRAFT;
         const bool is_libreoffice_session =
-            focused_app() == mint_ink::FocusedApp::LIBREOFFICE_IMPRESS;
+            focused_app() == mint_ink::FocusedApp::LIBREOFFICE_IMPRESS ||
+            presentation_mode_app == mint_ink::FocusedApp::LIBREOFFICE_IMPRESS ||
+            session_title_lower.find("impress") != std::string::npos;
         if ((!is_deckcraft_session && !is_libreoffice_session) ||
             presentation.document().format != mint_ink::DocumentFormat::PPTX ||
             !detected_document_path_valid ||
