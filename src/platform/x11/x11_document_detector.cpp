@@ -598,6 +598,100 @@ std::optional<std::string> query_deckcraft_active_pptx() {
 
 }  // namespace
 
+bool DocumentDetector::save_deckcraft_active_pptx(
+    const std::string& expected_path, std::string* error_out) {
+    auto run_app_method = [](const char* method) -> std::optional<nlohmann::json> {
+        gchar* argv[] = {
+            const_cast<gchar*>("deckcraft-cli"),
+            const_cast<gchar*>("app"),
+            const_cast<gchar*>("--method"),
+            const_cast<gchar*>(method),
+            const_cast<gchar*>("{}"),
+            nullptr
+        };
+        gchar* stdout_text = nullptr;
+        gchar* stderr_text = nullptr;
+        gint wait_status = 0;
+        GError* error = nullptr;
+        const gboolean spawned = g_spawn_sync(
+            nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr,
+            &stdout_text, &stderr_text, &wait_status, &error);
+        if (!spawned) {
+            if (error) g_error_free(error);
+            g_free(stdout_text);
+            g_free(stderr_text);
+            return std::nullopt;
+        }
+
+        GError* status_error = nullptr;
+        const gboolean exited_ok = g_spawn_check_wait_status(wait_status, &status_error);
+        if (!exited_ok) {
+            if (status_error) g_error_free(status_error);
+            g_free(stdout_text);
+            g_free(stderr_text);
+            return std::nullopt;
+        }
+
+        std::optional<nlohmann::json> result;
+        try {
+            if (stdout_text && *stdout_text) {
+                result = nlohmann::json::parse(stdout_text);
+            }
+        } catch (const nlohmann::json::exception&) {
+            result = std::nullopt;
+        }
+        g_free(stdout_text);
+        g_free(stderr_text);
+        return result;
+    };
+
+    auto same_active_document = [&](const nlohmann::json& state) {
+        if (!state.is_object()) return false;
+        const auto path_it = state.find("path");
+        if (path_it == state.end() || !path_it->is_string()) return false;
+        std::error_code ec_a, ec_b;
+        const auto expected = std::filesystem::weakly_canonical(expected_path, ec_a);
+        const auto actual = std::filesystem::weakly_canonical(path_it->get<std::string>(), ec_b);
+        return !ec_a && !ec_b && expected == actual;
+    };
+
+    // No guardar un documento distinto al que Mint Ink tiene vinculado.
+    const auto before = run_app_method("document.inspect");
+    if (!before || !same_active_document(*before)) {
+        if (error_out) *error_out =
+            "DeckCraft no confirmó que el PPTX activo sea el mismo archivo que Mint Ink tiene abierto.";
+        return false;
+    }
+
+    // app.save persiste el documento que está activo en DeckCraft.
+    if (!run_app_method("app.save")) {
+        if (error_out) *error_out =
+            "DeckCraft no pudo ejecutar el guardado nativo de la presentación.";
+        return false;
+    }
+
+    // Esperar confirmación real del modelo; no basta con que el CLI termine.
+    for (int attempt = 0; attempt < 50; ++attempt) {
+        const auto state = run_app_method("document.inspect");
+        if (state && same_active_document(*state)) {
+            const auto dirty_it = state->find("dirty");
+            if (dirty_it != state->end() && dirty_it->is_boolean() &&
+                !dirty_it->get<bool>()) {
+                std::error_code ec;
+                if (std::filesystem::is_regular_file(expected_path, ec) && !ec) {
+                    return true;
+                }
+            }
+        }
+        g_usleep(100000);
+    }
+
+    if (error_out) *error_out =
+        "DeckCraft recibió la solicitud de guardado, pero no confirmó dirty=false "
+        "para el mismo PPTX. No se modificó el archivo con los trazos.";
+    return false;
+}
+
 std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
     Display* dpy, Window own_canvas_win, Window own_toolbar_win) {
     if (!dpy) return std::nullopt;
