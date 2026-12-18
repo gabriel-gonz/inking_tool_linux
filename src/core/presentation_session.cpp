@@ -126,10 +126,8 @@ void PresentationSession::switch_page_from_host(
             host_slide_ids.size();
 
     if (!identities_valid) {
-        // Un host que no entregue IDs conserva el comportamiento posicional
-        // anterior; nunca inventamos identidades que parezcan estables.
-        switch_page_from_host(new_page, static_cast<int>(host_slide_ids.size()),
-                              canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
+        // Sin una secuencia completa y única no es seguro reindexar: mantener
+        // el estado intacto evita asignar trazos a una diapositiva incorrecta.
         return;
     }
 
