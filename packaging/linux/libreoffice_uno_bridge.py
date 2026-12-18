@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import uuid
 import socket
 import sys
 from pathlib import Path
@@ -78,13 +79,31 @@ def inspect(uno, doc, expected_path):
     ids = []
     for index in range(total):
         page = pages.getByIndex(index)
-        # DrawPage.Name is persisted by Impress and follows the page when
-        # slides are reordered. Validate uniqueness before exposing it as ID.
-        page_name = str(page.getPropertyValue("Name"))
-        if not page_name:
-            emit({"ok": False, "error": "Impress devolvió una diapositiva sin identidad."}, 8)
-        ids.append("lo:" + page_name)
-        if page_name == str(current_page.getPropertyValue("Name")):
+        # Store our UUID as a namespaced XML attribute on the DrawPage. Unlike
+        # the editable slide name or its position, this metadata travels with
+        # the page when it is reordered or renamed.
+        attrs = page.getPropertyValue("UserDefinedAttributes")
+        attr_name = "mintink:slide-id"
+        if attrs.hasByName(attr_name):
+            attribute = attrs.getByName(attr_name)
+        else:
+            attribute = uno.createUnoStruct("com.sun.star.xml.AttributeData")
+            attribute.Namespace = "https://mint-ink-toolbar.local/ns"
+            attribute.Type = "CDATA"
+            attribute.Value = str(uuid.uuid4())
+            attrs.insertByName(attr_name, attribute)
+            page.setPropertyValue("UserDefinedAttributes", attrs)
+            # Read back to ensure Impress accepted the custom attribute.
+            attrs = page.getPropertyValue("UserDefinedAttributes")
+            if not attrs.hasByName(attr_name):
+                emit({"ok": False, "error": "Impress no permitió guardar la identidad persistente de una diapositiva."}, 8)
+            attribute = attrs.getByName(attr_name)
+
+        slide_id = str(attribute.Value)
+        if not slide_id:
+            emit({"ok": False, "error": "Impress devolvió una identidad vacía."}, 8)
+        ids.append("lo:" + slide_id)
+        if page == current_page:
             active_index = index
 
     if len(set(ids)) != len(ids) or active_index < 0:
