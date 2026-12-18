@@ -4,6 +4,7 @@
 #include "core/eraser.hpp"
 #include "core/path_sanitizer.hpp"
 #include "core/presentation_session.hpp"
+#include "core/presentation_adapter.hpp"
 #include "core/timer_engine.hpp"
 #include "core/types.hpp"
 #include "core/utf8_paths.hpp"
@@ -674,6 +675,73 @@ TEST(VisualPageMatcherTest, MatchesClosestPageThumbnail) {
     const auto matched = matcher.match_page(capture, 0.7);
     ASSERT_TRUE(matched.has_value());
     EXPECT_EQ(*matched, 2);
+}
+
+
+class FakePresentationAdapter final : public IPresentationAdapter {
+public:
+    explicit FakePresentationAdapter(FocusedApp app) : app_(app) {}
+    FocusedApp application() const noexcept override { return app_; }
+    PresentationAdapterCapabilities capabilities() const noexcept override {
+        return {true, true, false};
+    }
+    std::optional<PresentationSnapshot> inspect() override { return snapshot; }
+    bool save(const DetectedDocument&, std::string*) override { return false; }
+    std::optional<PresentationSnapshot> snapshot;
+private:
+    FocusedApp app_;
+};
+
+TEST(PresentationAdapterTest, SnapshotRequiresDocumentAndValidSlideRange) {
+    PresentationSnapshot snapshot;
+    snapshot.application = FocusedApp::LIBREOFFICE_IMPRESS;
+    EXPECT_FALSE(snapshot.has_valid_slide_selection());
+
+    snapshot.document.file_path = "/tmp/demo.pptx";
+    snapshot.document.format = DocumentFormat::PPTX;
+    snapshot.total_slides = 3;
+    snapshot.active_slide_number = 2;
+    EXPECT_TRUE(snapshot.has_valid_slide_selection());
+
+    snapshot.active_slide_number = 4;
+    EXPECT_FALSE(snapshot.has_valid_slide_selection());
+}
+
+TEST(PresentationAdapterTest, StableIdentitiesMustBeCompleteAndUnique) {
+    PresentationSnapshot snapshot;
+    snapshot.document.file_path = "/tmp/demo.pptx";
+    snapshot.document.format = DocumentFormat::PPTX;
+    snapshot.total_slides = 3;
+    snapshot.active_slide_number = 1;
+
+    snapshot.slide_ids = {"slide-A", "slide-B", "slide-C"};
+    EXPECT_TRUE(snapshot.has_stable_slide_identities());
+
+    snapshot.slide_ids = {"slide-A", "slide-B"};
+    EXPECT_FALSE(snapshot.has_stable_slide_identities());
+
+    snapshot.slide_ids = {"slide-A", "slide-B", "slide-A"};
+    EXPECT_FALSE(snapshot.has_stable_slide_identities());
+
+    snapshot.slide_ids = {"slide-A", "", "slide-C"};
+    EXPECT_FALSE(snapshot.has_stable_slide_identities());
+}
+
+TEST(PresentationAdapterTest, RegistrySelectsAndReplacesStrategyByApplication) {
+    FakePresentationAdapter first(FocusedApp::POWERPOINT);
+    FakePresentationAdapter replacement(FocusedApp::POWERPOINT);
+    FakePresentationAdapter libreoffice(FocusedApp::LIBREOFFICE_IMPRESS);
+    PresentationAdapterRegistry registry;
+
+    registry.register_adapter(first);
+    EXPECT_EQ(registry.find(FocusedApp::POWERPOINT), &first);
+    EXPECT_EQ(registry.find(FocusedApp::ONLYOFFICE), nullptr);
+
+    registry.register_adapter(libreoffice);
+    EXPECT_EQ(registry.find(FocusedApp::LIBREOFFICE_IMPRESS), &libreoffice);
+
+    registry.register_adapter(replacement);
+    EXPECT_EQ(registry.find(FocusedApp::POWERPOINT), &replacement);
 }
 
 }  // namespace
