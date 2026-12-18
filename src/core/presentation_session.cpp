@@ -145,7 +145,12 @@ void PresentationSession::switch_page_from_host(
     if (!sequence_changed && !selection_changed) return;
 
     // Guardar el canvas bajo la identidad anterior antes de reindexar.
-    sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
+    // En la primera sincronización no crear una página vacía como "tocada"
+    // únicamente por haber consultado la selección del host.
+    if (!current_slide_id_.empty() || pages_.count(current_page_) != 0 ||
+        !canvas.strokes().empty() || canvas.active_stroke().has_value()) {
+        sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
+    }
 
     // Primera sincronización con IDs: las anotaciones ya guardadas solo pueden
     // asociarse por índice si el host aún no había comunicado otra secuencia.
