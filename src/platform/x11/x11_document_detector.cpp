@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <set>
 #include <cctype>
 #include <cstdlib>
 #include <functional>
@@ -856,7 +857,8 @@ os.replace(tmp,target)
 }
 
 bool DocumentDetector::get_deckcraft_selection(
-    const std::string& expected_path, int* page_number, int* total_pages) {
+    const std::string& expected_path, int* page_number, int* total_pages,
+    std::vector<std::string>* slide_ids) {
     if (!page_number || !total_pages) return false;
     gchar* argv[] = {
         const_cast<gchar*>("deckcraft-cli"),
@@ -917,8 +919,22 @@ bool DocumentDetector::get_deckcraft_selection(
     const int count = static_cast<int>(slides_it->size());
     if (zero_based < 0 || zero_based >= count) return false;
 
+    std::vector<std::string> resolved_ids;
+    resolved_ids.reserve(slides_it->size());
+    for (const auto& slide : *slides_it) {
+        if (!slide.is_object()) return false;
+        const auto id_it = slide.find("id");
+        if (id_it == slide.end() ||
+            !(id_it->is_string() || id_it->is_number_integer())) return false;
+        resolved_ids.push_back(id_it->is_string()
+            ? id_it->get<std::string>() : id_it->dump());
+    }
+    if (std::set<std::string>(resolved_ids.begin(), resolved_ids.end()).size() !=
+        resolved_ids.size()) return false;
+
     *page_number = zero_based + 1;
     *total_pages = count;
+    if (slide_ids) *slide_ids = std::move(resolved_ids);
     return true;
 }
 
