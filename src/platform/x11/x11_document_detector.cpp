@@ -703,7 +703,8 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         // falsos positivos sólo hacemos fallback si la ventana es de una app de
         // documentos conocida.
         std::string title_stem;
-        if (!resolved && looks_like_supported_doc_app(title, wm_class)) {
+        if (!resolved && looks_like_supported_doc_app(title, wm_class) &&
+            !is_deckcraft_identity(title, wm_class)) {
             title_stem = document_stem_from_title(title);
 
             if (fmt == DocumentFormat::UNKNOWN) {
