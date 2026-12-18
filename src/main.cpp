@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cctype>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -197,6 +198,7 @@ int main(int argc, char** argv) {
     mint_ink::VisualPageMatcher page_matcher;
     bool detected_document_available = false;
     bool detected_document_path_valid = false;
+    bool detected_document_is_deckcraft = false;
     std::string detected_document_path;
     mint_ink::DocumentFormat detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
     std::string detected_document_name;
@@ -595,6 +597,7 @@ int main(int argc, char** argv) {
         if (!detected.has_value()) {
             detected_document_available = false;
             detected_document_path_valid = false;
+            detected_document_is_deckcraft = false;
             detected_document_path.clear();
             detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
             detected_document_name.clear();
@@ -612,6 +615,19 @@ int main(int argc, char** argv) {
 
         detected_document_available = true;
         detected_document_path_valid = detected->valid();
+#ifndef _WIN32
+        std::string detected_identity = detected->window_title;
+        std::transform(detected_identity.begin(), detected_identity.end(),
+                       detected_identity.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        detected_document_is_deckcraft =
+            detected_identity.find("deckcraft") != std::string::npos ||
+            mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display()) ==
+                mint_ink::FocusedApp::DECKCRAFT ||
+            presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT;
+#else
+        detected_document_is_deckcraft = false;
+#endif
         detected_document_path = detected->file_path;
         detected_document_format = detected->format;
         detected_document_name = detected->display_name;
@@ -641,6 +657,35 @@ int main(int argc, char** argv) {
             }
         }
 
+#ifndef _WIN32
+        // DeckCraft proporciona la selección exacta mediante su API nativa.
+        // No usar comparación visual en esta aplicación: una miniatura ausente
+        // o una transición de renderizado puede devolver una diapositiva errónea.
+        std::string detected_title_lower = detected->window_title;
+        std::transform(detected_title_lower.begin(), detected_title_lower.end(),
+                       detected_title_lower.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        const bool is_deckcraft =
+            detected_title_lower.find("deckcraft") != std::string::npos ||
+            presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT ||
+            mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display()) ==
+                mint_ink::FocusedApp::DECKCRAFT;
+        if (is_deckcraft && detected_document_path_valid &&
+            presentation.document().format == mint_ink::DocumentFormat::PPTX) {
+            int native_page = 0;
+            int native_total = 0;
+            std::vector<std::string> native_slide_ids;
+            if (mint_ink::DocumentDetector::get_deckcraft_selection(
+                    presentation.document().file_path, &native_page, &native_total,
+                    &native_slide_ids)) {
+                const int previous_page = presentation.current_page();
+                const bool presentation_changed = presentation.switch_page_from_host(
+                    native_page, native_slide_ids, canvas, mon.width, mon.height,
+                    rx, ry, rw, rh);
+                if (presentation_changed || native_page != previous_page) redraw_canvas();
+            }
+        } else
+#endif
         if (run_visual_match && !visual_match_suspended() &&
             page_matcher.page_count() > 0 && rw > 20 && rh > 20) {
             mint_ink::MonitorRect cap_rect{mon.name, mon.x + rx, mon.y + ry, rw, rh, mon.primary};
@@ -748,6 +793,63 @@ int main(int argc, char** argv) {
 #else
         return mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display());
 #endif
+    };
+
+    // Sincroniza la diapositiva de DeckCraft justo antes de iniciar una
+    // operación de tinta. Así el canvas anterior se guarda en su página y
+    // el nuevo trazo nunca se etiqueta con un índice desactualizado.
+    auto sync_deckcraft_selection_before_ink = [&]() -> bool {
+#ifndef _WIN32
+        // No consultar document() hasta confirmar que la sesión sigue activa.
+        if (!presentation.has_document()) return true;
+
+        std::string session_title_lower = presentation.document().window_title;
+        std::transform(session_title_lower.begin(), session_title_lower.end(),
+                       session_title_lower.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        const bool is_deckcraft_session =
+            detected_document_is_deckcraft ||
+            session_title_lower.find("deckcraft") != std::string::npos ||
+            presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT ||
+            focused_app() == mint_ink::FocusedApp::DECKCRAFT;
+        if (!is_deckcraft_session ||
+            presentation.document().format != mint_ink::DocumentFormat::PPTX ||
+            !detected_document_path_valid ||
+            presentation.document().file_path != detected_document_path) {
+            return true;
+        }
+
+        int native_page = 0;
+        int native_total = 0;
+        std::vector<std::string> native_slide_ids;
+        if (!mint_ink::DocumentDetector::get_deckcraft_selection(
+                presentation.document().file_path, &native_page, &native_total,
+                &native_slide_ids)) {
+            std::cerr << "Mint Ink Toolbar: no se pudo confirmar la diapositiva activa de DeckCraft; "
+                         "se canceló el inicio del trazo para evitar asignarlo a otra página.\\n";
+            show_desktop_notification(
+                "No se pudo identificar la diapositiva",
+                "DeckCraft no confirmó la selección actual. Vuelve a intentarlo cuando la diapositiva esté activa.",
+                "dialog-warning");
+            return false;
+        }
+
+        const int previous_page = presentation.current_page();
+        const auto mon = platform_session.current_monitor();
+        const auto& doc = presentation.document();
+        const int rx = std::max(0, doc.win_x - mon.x);
+        const int ry = std::max(0, doc.win_y - mon.y);
+        const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
+        const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+        const bool presentation_changed = presentation.switch_page_from_host(
+            native_page, native_slide_ids, canvas, mon.width, mon.height,
+            rx, ry, rw, rh);
+        toolbar.sync_presentation_status(
+            true, true, doc.display_name, presentation.current_page(),
+            presentation.total_pages());
+        if (presentation_changed || native_page != previous_page) redraw_canvas();
+#endif
+        return true;
     };
     auto send_shortcut = [&](const char* windows_combo, const char* x11_combo) {
 #ifdef _WIN32
@@ -953,6 +1055,7 @@ int main(int argc, char** argv) {
         }
 #ifndef _WIN32
         const bool deckcraft_save_target =
+            detected_document_is_deckcraft ||
             focused_app() == mint_ink::FocusedApp::DECKCRAFT ||
             (presentation_mode_active &&
              presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT);
@@ -960,26 +1063,27 @@ int main(int argc, char** argv) {
             presentation.document().format == mint_ink::DocumentFormat::PPTX) {
             int native_page = 0;
             int native_total = 0;
+            std::vector<std::string> native_slide_ids;
             if (!mint_ink::DocumentDetector::get_deckcraft_selection(
-                    presentation.document().file_path, &native_page, &native_total)) {
+                    presentation.document().file_path, &native_page, &native_total,
+                    &native_slide_ids)) {
                 show_desktop_notification(
                     "No se pudo identificar la diapositiva",
                     "DeckCraft no confirmó la selección actual. No se guardaron los trazos para evitar asignarlos a otra diapositiva.",
                     "dialog-warning");
                 return;
             }
-            presentation.set_total_pages(native_total);
+            const int previous_page = presentation.current_page();
             const auto mon = platform_session.current_monitor();
             const auto& doc = presentation.document();
             const int rx = std::max(0, doc.win_x - mon.x);
             const int ry = std::max(0, doc.win_y - mon.y);
             const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
             const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
-            if (presentation.current_page() != native_page) {
-                presentation.switch_page(native_page, canvas, mon.width, mon.height,
-                                         rx, ry, rw, rh);
-                redraw_canvas();
-            }
+            const bool presentation_changed = presentation.switch_page_from_host(
+                native_page, native_slide_ids, canvas, mon.width, mon.height,
+                rx, ry, rw, rh);
+            if (presentation_changed || previous_page != native_page) redraw_canvas();
             presentation.sync_current_page(canvas, mon.width, mon.height,
                                            rx, ry, rw, rh);
         }
@@ -1084,7 +1188,9 @@ int main(int argc, char** argv) {
     toolbar.init(cfg, ui_cbs);
     timer_hud.init();
     toolbar.show();
-    g_timeout_add(1500, +[](gpointer data) -> gboolean {
+    // DeckCraft no publica eventos de selección en esta integración; sondear
+    // con una cadencia menor reduce el retraso al reordenar/eliminar diapositivas.
+    g_timeout_add(250, +[](gpointer data) -> gboolean {
         auto* fn = static_cast<std::function<void()>*>(data);
         (*fn)();
         return G_SOURCE_CONTINUE;
@@ -1136,6 +1242,16 @@ int main(int argc, char** argv) {
     }
 
     auto on_pointer_event = [&](const mint_ink::PointerInputEvent& ev) {
+        if (ev.type == mint_ink::PointerEventType::DOWN) {
+            const auto incoming_tool = canvas.active_tool();
+            if ((incoming_tool == mint_ink::ToolType::PEN ||
+                 incoming_tool == mint_ink::ToolType::HIGHLIGHTER ||
+                 incoming_tool == mint_ink::ToolType::ERASER_STROKE) &&
+                !sync_deckcraft_selection_before_ink()) {
+                return;
+            }
+        }
+
         if (ev.type == mint_ink::PointerEventType::DEVICE_RESET) {
             if (pointer_is_down) {
                 canvas.end_stroke();

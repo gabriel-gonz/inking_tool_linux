@@ -417,6 +417,171 @@ TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {
     EXPECT_EQ(canvas.strokes().size(), 1u);
 }
 
+TEST(PresentationSessionTest, FirstHostIdentitySyncDoesNotGuessOtherPagesByIndex) {
+    CanvasState canvas;
+    PresentationSession session;
+    DetectedDocument doc;
+    doc.file_path = "/tmp/first_host_identity_sync.pptx";
+    doc.display_name = "first_host_identity_sync.pptx";
+    doc.format = DocumentFormat::PPTX;
+
+    ASSERT_TRUE(session.set_document(doc, canvas, 1920, 1080, 0, 0, 1280, 720));
+    session.set_total_pages(2);
+
+    auto draw = [&](double x) {
+        canvas.set_tool(ToolType::PEN);
+        EXPECT_TRUE(canvas.begin_stroke(x, 10.0, 1.0, 10));
+        EXPECT_TRUE(canvas.append_stroke_point(x + 5.0, 15.0, 1.0, 20));
+        EXPECT_TRUE(canvas.end_stroke());
+    };
+
+    // Simulate annotations created before the host supplied stable slide IDs.
+    draw(10.0);
+    session.switch_page(2, canvas, 1920, 1080, 0, 0, 1280, 720);
+    draw(20.0);
+
+    const std::vector<std::string> host_ids{"slide-A", "slide-B"};
+    ASSERT_TRUE(session.switch_page_from_host(
+        2, host_ids, canvas, 1920, 1080, 0, 0, 1280, 720));
+    ASSERT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_DOUBLE_EQ(canvas.strokes().front().points.front().x, 20.0);
+
+    // The old page-1 entry had no proven identity and must not be guessed.
+    ASSERT_TRUE(session.switch_page_from_host(
+        1, host_ids, canvas, 1920, 1080, 0, 0, 1280, 720));
+    EXPECT_TRUE(canvas.strokes().empty());
+}
+
+TEST(PresentationSessionTest, HostStableSlideIdsKeepInkWhenSlidesAreReordered) {
+    CanvasState canvas;
+    PresentationSession session;
+    DetectedDocument doc;
+    doc.file_path = "/tmp/stable_slide_identity.pptx";
+    doc.display_name = "stable_slide_identity.pptx";
+    doc.format = DocumentFormat::PPTX;
+
+    ASSERT_TRUE(session.set_document(doc, canvas, 1920, 1080, 0, 0, 1280, 720));
+    const std::vector<std::string> initial_ids{"slide-A", "slide-B", "slide-C"};
+    session.switch_page_from_host(1, initial_ids, canvas, 1920, 1080, 0, 0, 1280, 720);
+
+    canvas.set_tool(ToolType::PEN);
+    ASSERT_TRUE(canvas.begin_stroke(10.0, 10.0, 1.0, 10));
+    ASSERT_TRUE(canvas.append_stroke_point(20.0, 20.0, 1.0, 20));
+    ASSERT_TRUE(canvas.end_stroke());
+
+    session.switch_page_from_host(2, initial_ids, canvas, 1920, 1080, 0, 0, 1280, 720);
+    ASSERT_TRUE(canvas.begin_stroke(30.0, 30.0, 1.0, 30));
+    ASSERT_TRUE(canvas.append_stroke_point(40.0, 40.0, 1.0, 40));
+    ASSERT_TRUE(canvas.end_stroke());
+
+    // The host moves slide B to the first position and slide A to the second.
+    const std::vector<std::string> reordered_ids{"slide-B", "slide-A", "slide-C"};
+    session.switch_page_from_host(1, reordered_ids, canvas, 1920, 1080, 0, 0, 1280, 720);
+    ASSERT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_DOUBLE_EQ(canvas.strokes().front().points.front().x, 30.0);
+
+    // Slide A's annotation follows its identity to position 2.
+    session.switch_page_from_host(2, reordered_ids, canvas, 1920, 1080, 0, 0, 1280, 720);
+    ASSERT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_DOUBLE_EQ(canvas.strokes().front().points.front().x, 10.0);
+
+    // A newly inserted slide has no inherited annotation.
+    const std::vector<std::string> inserted_ids{"slide-B", "slide-new", "slide-A", "slide-C"};
+    session.switch_page_from_host(2, inserted_ids, canvas, 1920, 1080, 0, 0, 1280, 720);
+    EXPECT_TRUE(canvas.strokes().empty());
+    session.switch_page_from_host(3, inserted_ids, canvas, 1920, 1080, 0, 0, 1280, 720);
+    ASSERT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_DOUBLE_EQ(canvas.strokes().front().points.front().x, 10.0);
+}
+
+TEST(PresentationSessionTest, HostStableSlideIdsDiscardDeletedInkAndKeepFollowingSlides) {
+    CanvasState canvas;
+    PresentationSession session;
+    DetectedDocument doc;
+    doc.file_path = "/tmp/deleted_slide_identity.pptx";
+    doc.display_name = "deleted_slide_identity.pptx";
+    doc.format = DocumentFormat::PPTX;
+
+    ASSERT_TRUE(session.set_document(doc, canvas, 1920, 1080, 0, 0, 1280, 720));
+    const std::vector<std::string> initial_ids{"slide-A", "slide-B", "slide-C"};
+    ASSERT_TRUE(session.switch_page_from_host(
+        1, initial_ids, canvas, 1920, 1080, 0, 0, 1280, 720));
+
+    auto draw = [&](double x) {
+        canvas.set_tool(ToolType::PEN);
+        ASSERT_TRUE(canvas.begin_stroke(x, 10.0, 1.0, 10));
+        ASSERT_TRUE(canvas.append_stroke_point(x + 5.0, 15.0, 1.0, 20));
+        ASSERT_TRUE(canvas.end_stroke());
+    };
+
+    draw(10.0);
+    ASSERT_TRUE(session.switch_page_from_host(
+        2, initial_ids, canvas, 1920, 1080, 0, 0, 1280, 720));
+    draw(20.0);
+    ASSERT_TRUE(session.switch_page_from_host(
+        3, initial_ids, canvas, 1920, 1080, 0, 0, 1280, 720));
+    draw(30.0);
+
+    // Delete the middle slide while the last slide is selected. Its ink must
+    // follow slide C to its new index, while slide B's annotation is discarded.
+    const std::vector<std::string> after_delete{"slide-A", "slide-C"};
+    ASSERT_TRUE(session.switch_page_from_host(
+        2, after_delete, canvas, 1920, 1080, 0, 0, 1280, 720));
+    ASSERT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_DOUBLE_EQ(canvas.strokes().front().points.front().x, 30.0);
+
+    ASSERT_TRUE(session.switch_page_from_host(
+        1, after_delete, canvas, 1920, 1080, 0, 0, 1280, 720));
+    ASSERT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_DOUBLE_EQ(canvas.strokes().front().points.front().x, 10.0);
+
+    // A newly created slide must not inherit the deleted slide B's annotation.
+    const std::vector<std::string> with_new_slide{"slide-A", "slide-new", "slide-C"};
+    ASSERT_TRUE(session.switch_page_from_host(
+        2, with_new_slide, canvas, 1920, 1080, 0, 0, 1280, 720));
+    EXPECT_TRUE(canvas.strokes().empty());
+    ASSERT_TRUE(session.switch_page_from_host(
+        3, with_new_slide, canvas, 1920, 1080, 0, 0, 1280, 720));
+    ASSERT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_DOUBLE_EQ(canvas.strokes().front().points.front().x, 30.0);
+}
+
+TEST(PresentationSessionTest, HostSelectionSwitchPreservesPreviousPageAndUsesNewTotal) {
+    CanvasState canvas;
+    PresentationSession session;
+
+    DetectedDocument doc;
+    doc.file_path = "/tmp/deckcraft_host_selection.pptx";
+    doc.display_name = "deckcraft_host_selection.pptx";
+    doc.format = DocumentFormat::PPTX;
+
+    ASSERT_TRUE(session.set_document(doc, canvas, 1920, 1080, 0, 0, 1280, 720));
+    session.set_total_pages(2);
+
+    canvas.set_tool(ToolType::PEN);
+    ASSERT_TRUE(canvas.begin_stroke(100.0, 100.0, 1.0, 10));
+    ASSERT_TRUE(canvas.append_stroke_point(200.0, 200.0, 1.0, 20));
+    ASSERT_TRUE(canvas.end_stroke());
+
+    // DeckCraft confirma una nueva tercera diapositiva. La tinta que estaba
+    // en el canvas pertenece todavía a la página 1 y debe guardarse allí.
+    session.switch_page_from_host(3, 3, canvas, 1920, 1080, 0, 0, 1280, 720);
+    EXPECT_EQ(session.current_page(), 3);
+    EXPECT_EQ(session.total_pages(), 3);
+    EXPECT_TRUE(canvas.strokes().empty());
+
+    // Al volver a la página 1, el trazo original debe seguir allí.
+    session.switch_page_from_host(1, 3, canvas, 1920, 1080, 0, 0, 1280, 720);
+    ASSERT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_EQ(canvas.strokes().front().points.size(), 2u);
+
+    // Una selección del host también puede reducir el total; el índice nuevo
+    // se aplica después de persistir el canvas anterior.
+    session.switch_page_from_host(2, 2, canvas, 1920, 1080, 0, 0, 1280, 720);
+    EXPECT_EQ(session.current_page(), 2);
+    EXPECT_EQ(session.total_pages(), 2);
+}
+
 TEST(PresentationSessionTest, InsertingSlideAfterCurrentShiftsLaterAnnotations) {
     CanvasState canvas;
     PresentationSession session;

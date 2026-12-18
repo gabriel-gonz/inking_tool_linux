@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <set>
 #include <cctype>
 #include <cstdlib>
 #include <functional>
@@ -716,20 +717,26 @@ def slides(z):
     pres = ET.fromstring(z.read("ppt/presentation.xml"))
     relroot = ET.fromstring(z.read("ppt/_rels/presentation.xml.rels"))
     rels = {x.attrib.get("Id"):x.attrib.get("Target") for x in relroot}
-    out=[]
+    out={}
     for sid in pres.findall(f".//{{{P}}}sldId"):
+        # p:sldId/@id is the presentation-level identity of an existing
+        # slide. It survives slide reordering and avoids pairing overlays
+        # with a different slide merely because its numeric position changed.
+        slide_id=sid.attrib.get("id")
         rid=sid.attrib.get(f"{{{R}}}id")
         t=rels.get(rid)
-        if not t: continue
+        if not slide_id or not t: continue
         p=posixpath.normpath(t.lstrip("/") if t.startswith("/") else
             (t if t.startswith("ppt/") else posixpath.join("ppt",t)))
-        if p in z.namelist(): out.append(p)
+        if p in z.namelist(): out[slide_id]=p
     return out
 with zipfile.ZipFile(backup) as bz, zipfile.ZipFile(target) as tz:
     bnames=set(bz.namelist()); tnames=set(tz.namelist())
     bs=slides(bz); ts=slides(tz)
     updates={}; media={}
-    for index,(bp,tp) in enumerate(zip(bs,ts),1):
+    for index,(slide_id,bp) in enumerate(bs.items(),1):
+        tp=ts.get(slide_id)
+        if tp is None: continue
         broot=ET.fromstring(bz.read(bp))
         b_rel_name=posixpath.join(posixpath.dirname(bp),"_rels",posixpath.basename(bp)+".rels")
         if b_rel_name not in bnames: continue
@@ -850,7 +857,8 @@ os.replace(tmp,target)
 }
 
 bool DocumentDetector::get_deckcraft_selection(
-    const std::string& expected_path, int* page_number, int* total_pages) {
+    const std::string& expected_path, int* page_number, int* total_pages,
+    std::vector<std::string>* slide_ids) {
     if (!page_number || !total_pages) return false;
     gchar* argv[] = {
         const_cast<gchar*>("deckcraft-cli"),
@@ -911,8 +919,22 @@ bool DocumentDetector::get_deckcraft_selection(
     const int count = static_cast<int>(slides_it->size());
     if (zero_based < 0 || zero_based >= count) return false;
 
+    std::vector<std::string> resolved_ids;
+    resolved_ids.reserve(slides_it->size());
+    for (const auto& slide : *slides_it) {
+        if (!slide.is_object()) return false;
+        const auto id_it = slide.find("id");
+        if (id_it == slide.end() ||
+            !(id_it->is_string() || id_it->is_number_integer())) return false;
+        resolved_ids.push_back(id_it->is_string()
+            ? id_it->get<std::string>() : id_it->dump());
+    }
+    if (std::set<std::string>(resolved_ids.begin(), resolved_ids.end()).size() !=
+        resolved_ids.size()) return false;
+
     *page_number = zero_based + 1;
     *total_pages = count;
+    if (slide_ids) *slide_ids = std::move(resolved_ids);
     return true;
 }
 
