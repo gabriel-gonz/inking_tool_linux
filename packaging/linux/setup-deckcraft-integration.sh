@@ -133,7 +133,18 @@ awk -v wrapper="$WRAPPER" '
     /^\[Desktop Entry\]$/ { in_main=1; print; next }
     /^\[/ { in_main=0 }
     in_main && /^Exec=/ && !replaced {
-        print "Exec=\"" wrapper "\" %F"
+        original=substr($0, 6)
+        if (original ~ /^deckcraft([[:space:]]|$)/) {
+            sub(/^deckcraft[[:space:]]*/, "", original)
+        } else if (original ~ /^"[^"]*deckcraft"([[:space:]]|$)/) {
+            sub(/^"[^"]*deckcraft"[[:space:]]*/, "", original)
+        } else {
+            print "Exec=" original
+            next
+        }
+        # Keep vendor arguments and desktop field codes such as %F or %U.
+        if (original == "") print "Exec=\"" wrapper "\""
+        else print "Exec=\"" wrapper "\" " original
         replaced=1
         next
     }
