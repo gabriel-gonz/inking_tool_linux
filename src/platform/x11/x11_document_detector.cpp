@@ -716,20 +716,26 @@ def slides(z):
     pres = ET.fromstring(z.read("ppt/presentation.xml"))
     relroot = ET.fromstring(z.read("ppt/_rels/presentation.xml.rels"))
     rels = {x.attrib.get("Id"):x.attrib.get("Target") for x in relroot}
-    out=[]
+    out={}
     for sid in pres.findall(f".//{{{P}}}sldId"):
+        # p:sldId/@id is the presentation-level identity of an existing
+        # slide. It survives slide reordering and avoids pairing overlays
+        # with a different slide merely because its numeric position changed.
+        slide_id=sid.attrib.get("id")
         rid=sid.attrib.get(f"{{{R}}}id")
         t=rels.get(rid)
-        if not t: continue
+        if not slide_id or not t: continue
         p=posixpath.normpath(t.lstrip("/") if t.startswith("/") else
             (t if t.startswith("ppt/") else posixpath.join("ppt",t)))
-        if p in z.namelist(): out.append(p)
+        if p in z.namelist(): out[slide_id]=p
     return out
 with zipfile.ZipFile(backup) as bz, zipfile.ZipFile(target) as tz:
     bnames=set(bz.namelist()); tnames=set(tz.namelist())
     bs=slides(bz); ts=slides(tz)
     updates={}; media={}
-    for index,(bp,tp) in enumerate(zip(bs,ts),1):
+    for index,(slide_id,bp) in enumerate(bs.items(),1):
+        tp=ts.get(slide_id)
+        if tp is None: continue
         broot=ET.fromstring(bz.read(bp))
         b_rel_name=posixpath.join(posixpath.dirname(bp),"_rels",posixpath.basename(bp)+".rels")
         if b_rel_name not in bnames: continue
