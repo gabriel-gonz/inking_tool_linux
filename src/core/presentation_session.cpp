@@ -122,7 +122,7 @@ void PresentationSession::switch_page_from_host(
     }
 }
 
-void PresentationSession::switch_page_from_host(
+bool PresentationSession::switch_page_from_host(
     int new_page, const std::vector<std::string>& host_slide_ids,
     CanvasState& canvas, int canvas_w, int canvas_h,
     int ref_x, int ref_y, int ref_w, int ref_h) {
@@ -137,7 +137,7 @@ void PresentationSession::switch_page_from_host(
     if (!identities_valid) {
         // Sin una secuencia completa y única no es seguro reindexar: mantener
         // el estado intacto evita asignar trazos a una diapositiva incorrecta.
-        return;
+        return false;
     }
 
     // Primero persistimos la página actualmente visible bajo su identidad
@@ -151,7 +151,7 @@ void PresentationSession::switch_page_from_host(
     // La consulta suele ejecutarse periódicamente. Si ni el orden ni la
     // selección cambiaron, no marcamos páginas como modificadas por el mero
     // hecho de sondear al host.
-    if (!sequence_changed && !selection_changed) return;
+    if (!sequence_changed && !selection_changed) return false;
 
     // Guardar el canvas bajo la identidad anterior antes de reindexar.
     // En la primera sincronización no crear una página vacía como "tocada"
@@ -198,6 +198,7 @@ void PresentationSession::switch_page_from_host(
     auto it = pages_.find(current_page_);
     if (it != pages_.end()) canvas.replace_strokes(it->second.strokes);
     else canvas.replace_strokes({});
+    return true;
 }
 
 void PresentationSession::switch_page(int new_page, CanvasState& canvas,
