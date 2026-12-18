@@ -105,6 +105,11 @@ void PresentationSession::switch_page_from_host(
     if (target == current_page_) return;
 
     current_page_ = target;
+    // Mantener sincronizada la identidad cuando el cambio de página procede
+    // de una navegación interna y no de una nueva consulta al host.
+    current_slide_id_ = host_slide_ids_.size() >= static_cast<std::size_t>(target)
+        ? host_slide_ids_[static_cast<std::size_t>(target - 1)]
+        : std::string{};
     auto it = pages_.find(current_page_);
     if (it != pages_.end()) {
         canvas.replace_strokes(it->second.strokes);
@@ -203,6 +208,9 @@ void PresentationSession::switch_page(int new_page, CanvasState& canvas,
 
     sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
     current_page_ = clamped;
+    current_slide_id_ = host_slide_ids_.size() >= static_cast<std::size_t>(clamped)
+        ? host_slide_ids_[static_cast<std::size_t>(clamped - 1)]
+        : std::string{};
 
     auto it = pages_.find(current_page_);
     if (it != pages_.end()) {
@@ -234,6 +242,15 @@ int PresentationSession::insert_page_after_current(CanvasState& canvas,
     pages_ = std::move(shifted);
 
     ++current_page_;
+    // La inserción local todavía no tiene ID del host. Invalida la secuencia
+    // conocida para que la próxima consulta vuelva a asociar por la posición
+    // actual, sin reutilizar identificadores que ya no corresponden.
+    host_slide_ids_.clear();
+    current_slide_id_.clear();
+    for (auto& [number, annotations] : pages_) {
+        (void)number;
+        annotations.slide_id.clear();
+    }
     if (total_pages_ > 0) {
         ++total_pages_;
         if (current_page_ > total_pages_) total_pages_ = current_page_;
@@ -248,6 +265,9 @@ void PresentationSession::set_total_pages(int total_pages) {
     total_pages_ = std::max(0, total_pages);
     if (total_pages_ > 0 && current_page_ > total_pages_) {
         current_page_ = total_pages_;
+        current_slide_id_ = host_slide_ids_.size() >= static_cast<std::size_t>(current_page_)
+            ? host_slide_ids_[static_cast<std::size_t>(current_page_ - 1)]
+            : std::string{};
     }
 }
 
