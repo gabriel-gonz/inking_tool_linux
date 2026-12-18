@@ -241,7 +241,7 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
         while f"rIdMintInk{idx}" in existing_ids:
             idx += 1
         rid = f"rIdMintInk{idx}"
-        ET.SubElement(rels_root, f"{{{NS_REL}}}Relationship", Id=rid, Type=REL_IMAGE, Target=f"../media/mint_ink_slide_{page_num}.png")
+        ET.SubElement(rels_root, f"{{{NS_REL}}}Relationship", Id=rid, Type=REL_IMAGE, Target=f"../media/mint_ink_session_slide_{page_num}.png")
         skip_names.add(rels_name)
         injected[rels_name] = ET.tostring(rels_root, encoding="utf-8", xml_declaration=True)
 
