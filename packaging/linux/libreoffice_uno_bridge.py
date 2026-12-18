@@ -103,7 +103,7 @@ def inspect(uno, doc, expected_path):
         if not slide_id:
             emit({"ok": False, "error": "Impress devolvió una identidad vacía."}, 8)
         ids.append("lo:" + slide_id)
-        if page == current_page:
+        if uno.areSame(page, current_page):
             active_index = index
 
     if len(set(ids)) != len(ids) or active_index < 0:
