@@ -663,10 +663,28 @@ bool DocumentDetector::save_deckcraft_active_pptx(
         return false;
     }
 
+    // Guardar una copia previa para poder recuperar overlays Mint Ink que
+    // DeckCraft no conserva al serializar el PPTX.
+    const auto backup_dir = std::filesystem::temp_directory_path() /
+        ("mint_ink_deckcraft_backup_" +
+         std::to_string(g_get_monotonic_time()));
+    std::error_code backup_ec;
+    std::filesystem::create_directories(backup_dir, backup_ec);
+    const auto backup_pptx = backup_dir / "before_deckcraft_save.pptx";
+    if (backup_ec || !std::filesystem::copy_file(
+            expected_path, backup_pptx,
+            std::filesystem::copy_options::overwrite_existing, backup_ec) || backup_ec) {
+        if (error_out) *error_out =
+            "No se pudo crear una copia de seguridad de los trazos antes del guardado de DeckCraft.";
+        std::filesystem::remove_all(backup_dir, backup_ec);
+        return false;
+    }
+
     // app.save persiste el documento que está activo en DeckCraft.
     if (!run_app_method("app.save")) {
         if (error_out) *error_out =
             "DeckCraft no pudo ejecutar el guardado nativo de la presentación.";
+        std::filesystem::remove_all(backup_dir, backup_ec);
         return false;
     }
 
@@ -679,6 +697,137 @@ bool DocumentDetector::save_deckcraft_active_pptx(
                 !dirty_it->get<bool>()) {
                 std::error_code ec;
                 if (std::filesystem::is_regular_file(expected_path, ec) && !ec) {
+                    // Restaurar únicamente objetos gráficos MintInk_ de la copia
+                    // previa. Se conserva el contenido actual de DeckCraft y se
+                    // fusionan los overlays por posición de diapositiva.
+                    static const char* restore_script = R"PY(
+import os, posixpath, sys, tempfile, zipfile
+import xml.etree.ElementTree as ET
+backup, target = sys.argv[1], sys.argv[2]
+P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+REL = "http://schemas.openxmlformats.org/package/2006/relationships"
+IMG = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+CT = "http://schemas.openxmlformats.org/package/2006/content-types"
+ET.register_namespace("p", P); ET.register_namespace("a", A)
+ET.register_namespace("r", R); ET.register_namespace("", REL)
+def slides(z):
+    pres = ET.fromstring(z.read("ppt/presentation.xml"))
+    relroot = ET.fromstring(z.read("ppt/_rels/presentation.xml.rels"))
+    rels = {x.attrib.get("Id"):x.attrib.get("Target") for x in relroot}
+    out=[]
+    for sid in pres.findall(f".//{{{P}}}sldId"):
+        rid=sid.attrib.get(f"{{{R}}}id")
+        t=rels.get(rid)
+        if not t: continue
+        p=posixpath.normpath(t.lstrip("/") if t.startswith("/") else
+            (t if t.startswith("ppt/") else posixpath.join("ppt",t)))
+        if p in z.namelist(): out.append(p)
+    return out
+with zipfile.ZipFile(backup) as bz, zipfile.ZipFile(target) as tz:
+    bnames=set(bz.namelist()); tnames=set(tz.namelist())
+    bs=slides(bz); ts=slides(tz)
+    updates={}; media={}
+    for index,(bp,tp) in enumerate(zip(bs,ts),1):
+        broot=ET.fromstring(bz.read(bp))
+        b_rel_name=posixpath.join(posixpath.dirname(bp),"_rels",posixpath.basename(bp)+".rels")
+        if b_rel_name not in bnames: continue
+        brr=ET.fromstring(bz.read(b_rel_name))
+        b_rel={x.attrib.get("Id"):x for x in brr}
+        t_rel_name=posixpath.join(posixpath.dirname(tp),"_rels",posixpath.basename(tp)+".rels")
+        trr=ET.fromstring(tz.read(t_rel_name)) if t_rel_name in tnames else ET.Element(f"{{{REL}}}Relationships")
+        used={x.attrib.get("Id") for x in trr}
+        troot=ET.fromstring(tz.read(tp))
+        tsp=troot.find(f".//{{{P}}}spTree")
+        if tsp is None: continue
+        changed=False
+        for pic in broot.findall(f".//{{{P}}}pic"):
+            nv=pic.find(f".//{{{P}}}cNvPr")
+            if nv is None or not nv.attrib.get("name","").startswith("MintInk_"): continue
+            blip=pic.find(f".//{{{A}}}blip")
+            if blip is None: continue
+            oldrid=blip.attrib.get(f"{{{R}}}embed")
+            oldrel=b_rel.get(oldrid)
+            if oldrel is None or oldrel.attrib.get("Type") != IMG: continue
+            oldtarget=oldrel.attrib.get("Target","")
+            source=posixpath.normpath(posixpath.join(posixpath.dirname(bp),oldtarget))
+            if source not in bnames: continue
+            ext=os.path.splitext(source)[1] or ".bin"
+            media_name=f"mint_ink_preserved_slide_{index}_{len(media)+1}{ext}"
+            new_media=f"ppt/media/{media_name}"
+            media[new_media]=bz.read(source)
+            rid=f"rIdMintInkPreserved{index}_{len(used)+1}"
+            while rid in used: rid += "x"
+            used.add(rid)
+            ET.SubElement(trr,f"{{{REL}}}Relationship",
+                Id=rid,Type=IMG,Target=f"../media/{media_name}")
+            clone=ET.fromstring(ET.tostring(pic))
+            clone_blip=clone.find(f".//{{{A}}}blip")
+            clone_blip.set(f"{{{R}}}embed",rid)
+            clone_nv=clone.find(f".//{{{P}}}cNvPr")
+            ids=[]
+            for node in tsp.iter(f"{{{P}}}cNvPr"):
+                try: ids.append(int(node.attrib.get("id","0")))
+                except ValueError: pass
+            clone_nv.set("id",str(max(ids+[1])+1))
+            extlst=tsp.find(f"{{{P}}}extLst")
+            pos=list(tsp).index(extlst) if extlst is not None else len(tsp)
+            tsp.insert(pos,clone); changed=True
+        if changed:
+            updates[tp]=ET.tostring(troot,encoding="utf-8",xml_declaration=True)
+            updates[t_rel_name]=ET.tostring(trr,encoding="utf-8",xml_declaration=True)
+    if media:
+        ctroot=ET.fromstring(tz.read("[Content_Types].xml"))
+        if not any(x.attrib.get("Extension","").lower()=="png" for x in ctroot):
+            ET.SubElement(ctroot,f"{{{CT}}}Default",Extension="png",ContentType="image/png")
+        updates["[Content_Types].xml"]=ET.tostring(ctroot,encoding="utf-8",xml_declaration=True)
+    fd,tmp=tempfile.mkstemp(suffix=".pptx",dir=os.path.dirname(os.path.abspath(target)))
+    os.close(fd)
+    with zipfile.ZipFile(tmp,"w",zipfile.ZIP_DEFLATED) as out:
+        for item in tz.infolist():
+            if item.filename not in updates and item.filename not in media:
+                out.writestr(item,tz.read(item.filename))
+        for name,data in updates.items(): out.writestr(name,data)
+        for name,data in media.items(): out.writestr(name,data)
+os.replace(tmp,target)
+)PY";
+                    const auto restore_py = backup_dir / "restore_mint_ink.py";
+                    {
+                        std::ofstream script_file(restore_py, std::ios::binary);
+                        script_file << restore_script;
+                    }
+                    gchar* restore_argv[] = {
+                        const_cast<gchar*>("python3"),
+                        const_cast<gchar*>(restore_py.c_str()),
+                        const_cast<gchar*>(backup_pptx.c_str()),
+                        const_cast<gchar*>(expected_path.c_str()),
+                        nullptr
+                    };
+                    gchar* restore_out = nullptr;
+                    gchar* restore_err = nullptr;
+                    gint restore_status = 0;
+                    GError* restore_error = nullptr;
+                    const gboolean restore_spawned = g_spawn_sync(
+                        nullptr, restore_argv, nullptr, G_SPAWN_SEARCH_PATH,
+                        nullptr, nullptr, &restore_out, &restore_err,
+                        &restore_status, &restore_error);
+                    const gboolean restore_ok = restore_spawned &&
+                        g_spawn_check_wait_status(restore_status, nullptr);
+                    g_free(restore_out);
+                    if (restore_err && *restore_err) {
+                        if (error_out) *error_out =
+                            std::string("DeckCraft guardó, pero no se pudieron restaurar los trazos antiguos: ") +
+                            restore_err;
+                    }
+                    g_free(restore_err);
+                    if (restore_error) g_error_free(restore_error);
+                    std::filesystem::remove_all(backup_dir, backup_ec);
+                    if (!restore_ok) {
+                        if (error_out && error_out->empty()) *error_out =
+                            "DeckCraft guardó el archivo, pero falló la restauración de las anotaciones antiguas.";
+                        return false;
+                    }
                     return true;
                 }
             }
@@ -686,6 +835,7 @@ bool DocumentDetector::save_deckcraft_active_pptx(
         g_usleep(100000);
     }
 
+    std::filesystem::remove_all(backup_dir, backup_ec);
     if (error_out) *error_out =
         "DeckCraft recibió la solicitud de guardado, pero no confirmó dirty=false "
         "para el mismo PPTX. No se modificó el archivo con los trazos.";
