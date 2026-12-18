@@ -654,12 +654,11 @@ int main(int argc, char** argv) {
             int native_total = 0;
             if (mint_ink::DocumentDetector::get_deckcraft_selection(
                     presentation.document().file_path, &native_page, &native_total)) {
-                presentation.set_total_pages(native_total);
-                if (native_page != presentation.current_page()) {
-                    presentation.switch_page(native_page, canvas, mon.width, mon.height,
-                                             rx, ry, rw, rh);
-                    redraw_canvas();
-                }
+                const int previous_page = presentation.current_page();
+                presentation.switch_page_from_host(
+                    native_page, native_total, canvas, mon.width, mon.height,
+                    rx, ry, rw, rh);
+                if (native_page != previous_page) redraw_canvas();
             }
         } else
 #endif
@@ -798,21 +797,20 @@ int main(int argc, char** argv) {
             return false;
         }
 
-        presentation.set_total_pages(native_total);
-        if (native_page != presentation.current_page()) {
-            const auto mon = platform_session.current_monitor();
-            const auto& doc = presentation.document();
-            const int rx = std::max(0, doc.win_x - mon.x);
-            const int ry = std::max(0, doc.win_y - mon.y);
-            const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-            const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
-            presentation.switch_page(native_page, canvas, mon.width, mon.height,
-                                     rx, ry, rw, rh);
-            toolbar.sync_presentation_status(
-                true, true, doc.display_name, presentation.current_page(),
-                presentation.total_pages());
-            redraw_canvas();
-        }
+        const int previous_page = presentation.current_page();
+        const auto mon = platform_session.current_monitor();
+        const auto& doc = presentation.document();
+        const int rx = std::max(0, doc.win_x - mon.x);
+        const int ry = std::max(0, doc.win_y - mon.y);
+        const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
+        const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+        presentation.switch_page_from_host(
+            native_page, native_total, canvas, mon.width, mon.height,
+            rx, ry, rw, rh);
+        toolbar.sync_presentation_status(
+            true, true, doc.display_name, presentation.current_page(),
+            presentation.total_pages());
+        if (native_page != previous_page) redraw_canvas();
 #endif
         return true;
     };
