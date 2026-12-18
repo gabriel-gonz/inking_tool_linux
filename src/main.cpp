@@ -9,6 +9,9 @@
 #include "export/thumbnail_loader.hpp"
 #include "graphics/cairo_renderer.hpp"
 #include "platform/document_detector.hpp"
+#ifndef _WIN32
+#include "platform/x11/libreoffice_uno_adapter.hpp"
+#endif
 #include "platform/user_dirs.hpp"
 #include "ui/clipboard.hpp"
 #include "ui/floating_toolbar.hpp"
@@ -196,6 +199,10 @@ int main(int argc, char** argv) {
     bool laser_prev_damage_valid = false;
     mint_ink::PresentationSession presentation;
     mint_ink::VisualPageMatcher page_matcher;
+#ifndef _WIN32
+    mint_ink::LibreOfficeUnoAdapter libreoffice_adapter(
+        std::string(MINT_INK_SOURCE_DIR) + "/packaging/linux/libreoffice_uno_bridge.py");
+#endif
     bool detected_document_available = false;
     bool detected_document_path_valid = false;
     bool detected_document_is_deckcraft = false;
@@ -684,6 +691,20 @@ int main(int argc, char** argv) {
                     rx, ry, rw, rh);
                 if (presentation_changed || native_page != previous_page) redraw_canvas();
             }
+        } else if (
+            mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display()) ==
+                mint_ink::FocusedApp::LIBREOFFICE_IMPRESS &&
+            detected_document_path_valid &&
+            presentation.document().format == mint_ink::DocumentFormat::PPTX) {
+            libreoffice_adapter.set_expected_document(presentation.document());
+            const auto snapshot = libreoffice_adapter.inspect();
+            if (snapshot.has_value()) {
+                const int previous_page = presentation.current_page();
+                const bool changed = presentation.switch_page_from_host(
+                    snapshot->active_slide_number, snapshot->slide_ids,
+                    canvas, mon.width, mon.height, rx, ry, rw, rh);
+                if (changed || previous_page != snapshot->active_slide_number) redraw_canvas();
+            }
         } else
 #endif
         if (run_visual_match && !visual_match_suspended() &&
@@ -812,10 +833,38 @@ int main(int argc, char** argv) {
             session_title_lower.find("deckcraft") != std::string::npos ||
             presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT ||
             focused_app() == mint_ink::FocusedApp::DECKCRAFT;
-        if (!is_deckcraft_session ||
+        const bool is_libreoffice_session =
+            focused_app() == mint_ink::FocusedApp::LIBREOFFICE_IMPRESS;
+        if ((!is_deckcraft_session && !is_libreoffice_session) ||
             presentation.document().format != mint_ink::DocumentFormat::PPTX ||
             !detected_document_path_valid ||
             presentation.document().file_path != detected_document_path) {
+            return true;
+        }
+
+        if (is_libreoffice_session) {
+            libreoffice_adapter.set_expected_document(presentation.document());
+            const auto snapshot = libreoffice_adapter.inspect();
+            if (!snapshot.has_value()) {
+                std::cerr << "Mint Ink Toolbar: Impress no confirmó la diapositiva activa; "
+                             "se canceló el inicio del trazo.\\n";
+                show_desktop_notification(
+                    "No se pudo identificar la diapositiva",
+                    "LibreOffice Impress no confirmó la selección actual. Verifica el listener UNO y vuelve a intentarlo.",
+                    "dialog-warning");
+                return false;
+            }
+            const int previous_page = presentation.current_page();
+            const auto mon = platform_session.current_monitor();
+            const auto& doc = presentation.document();
+            const int rx = std::max(0, doc.win_x - mon.x);
+            const int ry = std::max(0, doc.win_y - mon.y);
+            const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
+            const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+            const bool changed = presentation.switch_page_from_host(
+                snapshot->active_slide_number, snapshot->slide_ids,
+                canvas, mon.width, mon.height, rx, ry, rw, rh);
+            if (changed || previous_page != snapshot->active_slide_number) redraw_canvas();
             return true;
         }
 
@@ -1098,6 +1147,42 @@ int main(int argc, char** argv) {
                 show_desktop_notification(
                     "No se pudo guardar en DeckCraft",
                     deckcraft_error.c_str(),
+                    "dialog-error");
+                return;
+            }
+        }
+        const bool libreoffice_save_target =
+            focused_app() == mint_ink::FocusedApp::LIBREOFFICE_IMPRESS ||
+            (presentation_mode_active &&
+             presentation_mode_app == mint_ink::FocusedApp::LIBREOFFICE_IMPRESS);
+        if (libreoffice_save_target &&
+            presentation.document().format == mint_ink::DocumentFormat::PPTX) {
+            libreoffice_adapter.set_expected_document(presentation.document());
+            const auto snapshot = libreoffice_adapter.inspect();
+            if (!snapshot.has_value()) {
+                show_desktop_notification(
+                    "No se pudo identificar la diapositiva",
+                    "Impress no confirmó el documento y la diapositiva activos. No se guardaron los trazos.",
+                    "dialog-warning");
+                return;
+            }
+            const int previous_page = presentation.current_page();
+            const auto mon = platform_session.current_monitor();
+            const auto& doc = presentation.document();
+            const int rx = std::max(0, doc.win_x - mon.x);
+            const int ry = std::max(0, doc.win_y - mon.y);
+            const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
+            const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+            const bool changed = presentation.switch_page_from_host(
+                snapshot->active_slide_number, snapshot->slide_ids,
+                canvas, mon.width, mon.height, rx, ry, rw, rh);
+            if (changed || previous_page != snapshot->active_slide_number) redraw_canvas();
+
+            std::string save_error;
+            if (!libreoffice_adapter.save(presentation.document(), &save_error)) {
+                show_desktop_notification(
+                    "No se pudo guardar en LibreOffice",
+                    save_error.c_str(),
                     "dialog-error");
                 return;
             }
