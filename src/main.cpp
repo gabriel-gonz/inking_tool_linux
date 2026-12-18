@@ -645,9 +645,15 @@ int main(int argc, char** argv) {
         // DeckCraft proporciona la selección exacta mediante su API nativa.
         // No usar comparación visual en esta aplicación: una miniatura ausente
         // o una transición de renderizado puede devolver una diapositiva errónea.
+        std::string detected_title_lower = detected->window_title;
+        std::transform(detected_title_lower.begin(), detected_title_lower.end(),
+                       detected_title_lower.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
         const bool is_deckcraft =
+            detected_title_lower.find("deckcraft") != std::string::npos ||
+            presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT ||
             mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display()) ==
-            mint_ink::FocusedApp::DECKCRAFT;
+                mint_ink::FocusedApp::DECKCRAFT;
         if (is_deckcraft && detected_document_path_valid &&
             presentation.document().format == mint_ink::DocumentFormat::PPTX) {
             int native_page = 0;
@@ -776,7 +782,15 @@ int main(int argc, char** argv) {
     // el nuevo trazo nunca se etiqueta con un índice desactualizado.
     auto sync_deckcraft_selection_before_ink = [&]() -> bool {
 #ifndef _WIN32
-        if (focused_app() != mint_ink::FocusedApp::DECKCRAFT ||
+        std::string session_title_lower = presentation.document().window_title;
+        std::transform(session_title_lower.begin(), session_title_lower.end(),
+                       session_title_lower.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        const bool is_deckcraft_session =
+            session_title_lower.find("deckcraft") != std::string::npos ||
+            presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT ||
+            focused_app() == mint_ink::FocusedApp::DECKCRAFT;
+        if (!is_deckcraft_session ||
             !presentation.has_document() ||
             presentation.document().format != mint_ink::DocumentFormat::PPTX ||
             !detected_document_path_valid ||
