@@ -641,6 +641,28 @@ int main(int argc, char** argv) {
             }
         }
 
+#ifndef _WIN32
+        // DeckCraft proporciona la selección exacta mediante su API nativa.
+        // No usar comparación visual en esta aplicación: una miniatura ausente
+        // o una transición de renderizado puede devolver una diapositiva errónea.
+        const bool is_deckcraft =
+            mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display()) ==
+            mint_ink::FocusedApp::DECKCRAFT;
+        if (is_deckcraft && detected_document_path_valid &&
+            presentation.document().format == mint_ink::DocumentFormat::PPTX) {
+            int native_page = 0;
+            int native_total = 0;
+            if (mint_ink::DocumentDetector::get_deckcraft_selection(
+                    presentation.document().file_path, &native_page, &native_total)) {
+                presentation.set_total_pages(native_total);
+                if (native_page != presentation.current_page()) {
+                    presentation.switch_page(native_page, canvas, mon.width, mon.height,
+                                             rx, ry, rw, rh);
+                    redraw_canvas();
+                }
+            }
+        } else
+#endif
         if (run_visual_match && !visual_match_suspended() &&
             page_matcher.page_count() > 0 && rw > 20 && rh > 20) {
             mint_ink::MonitorRect cap_rect{mon.name, mon.x + rx, mon.y + ry, rw, rh, mon.primary};
@@ -748,6 +770,51 @@ int main(int argc, char** argv) {
 #else
         return mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display());
 #endif
+    };
+
+    // Sincroniza la diapositiva de DeckCraft justo antes de iniciar una
+    // operación de tinta. Así el canvas anterior se guarda en su página y
+    // el nuevo trazo nunca se etiqueta con un índice desactualizado.
+    auto sync_deckcraft_selection_before_ink = [&]() -> bool {
+#ifndef _WIN32
+        if (focused_app() != mint_ink::FocusedApp::DECKCRAFT ||
+            !presentation.has_document() ||
+            presentation.document().format != mint_ink::DocumentFormat::PPTX ||
+            !detected_document_path_valid ||
+            presentation.document().file_path != detected_document_path) {
+            return true;
+        }
+
+        int native_page = 0;
+        int native_total = 0;
+        if (!mint_ink::DocumentDetector::get_deckcraft_selection(
+                presentation.document().file_path, &native_page, &native_total)) {
+            std::cerr << "Mint Ink Toolbar: no se pudo confirmar la diapositiva activa de DeckCraft; "
+                         "se canceló el inicio del trazo para evitar asignarlo a otra página.\\n";
+            show_desktop_notification(
+                "No se pudo identificar la diapositiva",
+                "DeckCraft no confirmó la selección actual. Vuelve a intentarlo cuando la diapositiva esté activa.",
+                "dialog-warning");
+            return false;
+        }
+
+        presentation.set_total_pages(native_total);
+        if (native_page != presentation.current_page()) {
+            const auto mon = platform_session.current_monitor();
+            const auto& doc = presentation.document();
+            const int rx = std::max(0, doc.win_x - mon.x);
+            const int ry = std::max(0, doc.win_y - mon.y);
+            const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
+            const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+            presentation.switch_page(native_page, canvas, mon.width, mon.height,
+                                     rx, ry, rw, rh);
+            toolbar.sync_presentation_status(
+                true, true, doc.display_name, presentation.current_page(),
+                presentation.total_pages());
+            redraw_canvas();
+        }
+#endif
+        return true;
     };
     auto send_shortcut = [&](const char* windows_combo, const char* x11_combo) {
 #ifdef _WIN32
@@ -1136,6 +1203,16 @@ int main(int argc, char** argv) {
     }
 
     auto on_pointer_event = [&](const mint_ink::PointerInputEvent& ev) {
+        if (ev.type == mint_ink::PointerEventType::DOWN) {
+            const auto incoming_tool = canvas.active_tool();
+            if ((incoming_tool == mint_ink::ToolType::PEN ||
+                 incoming_tool == mint_ink::ToolType::HIGHLIGHTER ||
+                 incoming_tool == mint_ink::ToolType::ERASER_STROKE) &&
+                !sync_deckcraft_selection_before_ink()) {
+                return;
+            }
+        }
+
         if (ev.type == mint_ink::PointerEventType::DEVICE_RESET) {
             if (pointer_is_down) {
                 canvas.end_stroke();
