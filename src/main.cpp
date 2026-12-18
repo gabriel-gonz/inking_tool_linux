@@ -952,13 +952,40 @@ int main(int argc, char** argv) {
             return;
         }
 #ifndef _WIN32
-        // DeckCraft mantiene el documento en memoria. Antes de inyectar los
-        // PNG de Mint Ink, persistimos esa versión para que el exportador lea
-        // todas las diapositivas y no una copia anterior del PPTX en disco.
         const bool deckcraft_save_target =
             focused_app() == mint_ink::FocusedApp::DECKCRAFT ||
             (presentation_mode_active &&
              presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT);
+        if (deckcraft_save_target &&
+            presentation.document().format == mint_ink::DocumentFormat::PPTX) {
+            int native_page = 0;
+            int native_total = 0;
+            if (!mint_ink::DocumentDetector::get_deckcraft_selection(
+                    presentation.document().file_path, &native_page, &native_total)) {
+                show_desktop_notification(
+                    "No se pudo identificar la diapositiva",
+                    "DeckCraft no confirmó la selección actual. No se guardaron los trazos para evitar asignarlos a otra diapositiva.",
+                    "dialog-warning");
+                return;
+            }
+            presentation.set_total_pages(native_total);
+            const auto mon = platform_session.current_monitor();
+            const auto& doc = presentation.document();
+            const int rx = std::max(0, doc.win_x - mon.x);
+            const int ry = std::max(0, doc.win_y - mon.y);
+            const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
+            const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+            if (presentation.current_page() != native_page) {
+                presentation.switch_page(native_page, canvas, mon.width, mon.height,
+                                         rx, ry, rw, rh);
+                redraw_canvas();
+            }
+            presentation.sync_current_page(canvas, mon.width, mon.height,
+                                           rx, ry, rw, rh);
+        }
+        // DeckCraft mantiene el documento en memoria. Antes de inyectar los
+        // PNG de Mint Ink, persistimos esa versión para que el exportador lea
+        // todas las diapositivas y no una copia anterior del PPTX en disco.
         if (deckcraft_save_target &&
             presentation.document().format == mint_ink::DocumentFormat::PPTX) {
             std::string deckcraft_error;
