@@ -179,6 +179,13 @@ def restore_mint_ink_overlays(backup_path, target_path):
                     clone_blip = clone.find(f".//{{{A}}}blip")
                     clone_blip.set(f"{{{R}}}embed", new_rid)
                     clone_nv = clone.find(f".//{{{P}}}cNvPr")
+                    # Historical overlays must not be mistaken for the
+                    # current session layer by PresentationExporter, which
+                    # replaces MintInk_Current_* on touched pages.
+                    clone_nv.set(
+                        "name",
+                        "MintInk_Preserved_" + str(slide_id) + "_" + str(pic_index)
+                    )
                     existing_ids = []
                     for node in sp_tree.iter(f"{{{P}}}cNvPr"):
                         try:
