@@ -856,7 +856,8 @@ int main(int argc, char** argv) {
             const auto snapshot = libreoffice_adapter.inspect();
             if (!snapshot.has_value()) {
                 std::cerr << "Mint Ink Toolbar: Impress no confirmó la diapositiva activa; "
-                             "se canceló el inicio del trazo.\\n";
+                             "se canceló el inicio del trazo. Motivo: "
+                          << libreoffice_adapter.last_error() << "\\n";
                 show_desktop_notification(
                     "No se pudo identificar la diapositiva",
                     "LibreOffice Impress no confirmó la selección actual. Verifica el listener UNO y vuelve a intentarlo.",
