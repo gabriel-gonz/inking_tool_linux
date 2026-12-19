@@ -19,6 +19,7 @@ public:
     [[nodiscard]] FocusedApp application() const noexcept override;
     [[nodiscard]] PresentationAdapterCapabilities capabilities() const noexcept override;
     [[nodiscard]] std::optional<PresentationSnapshot> inspect() override;
+    [[nodiscard]] const std::string& last_error() const noexcept { return last_error_; }
     bool save(const DetectedDocument& document, std::string* error_out = nullptr) override;
 
 private:
@@ -28,6 +29,7 @@ private:
     std::string bridge_script_;
     unsigned int port_{2002};
     DetectedDocument expected_document_{};
+    std::string last_error_;
 };
 
 }  // namespace mint_ink
