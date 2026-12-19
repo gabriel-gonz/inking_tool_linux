@@ -52,7 +52,20 @@ with open(sys.argv[1], "r", encoding="utf-8") as f:
 
 src_pptx = manifest["input"]
 dst_pptx = manifest["output"]
-pages = {int(k): v for k, v in manifest["pages"].items()}
+# Resolve annotations through persistent UNO slide identities, not stale page numbers.
+slide_ids = manifest.get("slide_ids", [])
+id_to_page = {slide_id: index for index, slide_id in enumerate(slide_ids, start=1) if slide_id}
+pages = {}
+for old_page, info in manifest["pages"].items():
+    if isinstance(info, str):
+        raise RuntimeError("Manifiesto sin identidad de diapositiva; vuelve a sincronizar antes de guardar.")
+    slide_id = info.get("slide_id", "")
+    if not slide_id or slide_id not in id_to_page:
+        raise RuntimeError("No se puede resolver la identidad de la diapositiva anotada (página registrada %s, ID %r). Se cancela el guardado para evitar colocar trazos en otra diapositiva." % (old_page, slide_id))
+    current_page = id_to_page[slide_id]
+    if current_page in pages:
+        raise RuntimeError("Dos entradas de anotación apuntan a la misma diapositiva %d." % current_page)
+    pages[current_page] = {k: v for k, v in info.items() if k != "slide_id"}
 
 NS_P = "http://schemas.openxmlformats.org/presentationml/2006/main"
 NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -547,13 +560,14 @@ bool export_pptx(const PresentationSession& session,
     manifest["input"] = session.document().file_path;
     manifest["output"] = output_path.string();
     manifest["pages"] = nlohmann::json::object();
+    manifest["slide_ids"] = session.host_slide_ids();
 
     for (const auto& [page_num, ann] : session.pages()) {
         const std::string key = std::to_string(page_num);
         // Página tocada pero sin trazos: incluirla para que el script elimine
         // cualquier overlay previo de esa página (y no toque las demás).
         if (ann.strokes.empty()) {
-            manifest["pages"][key] = {{"empty", true}};
+            manifest["pages"][key] = {{"empty", true}, {"slide_id", ann.slide_id}};
             continue;
         }
 
@@ -566,7 +580,7 @@ bool export_pptx(const PresentationSession& session,
             // Si no hay nada renderizable, tratar como página vacía tocada.
             if (render_err.find("No hay trazos") != std::string::npos ||
                 render_err.find("fuera del área") != std::string::npos) {
-                manifest["pages"][key] = {{"empty", true}};
+                manifest["pages"][key] = {{"empty", true}, {"slide_id", ann.slide_id}};
                 continue;
             }
             if (error_out) *error_out = render_err;
@@ -580,7 +594,8 @@ bool export_pptx(const PresentationSession& session,
             {"w", info.image_w},
             {"h", info.image_h},
             {"ref_w", ann.ref_w},
-            {"ref_h", ann.ref_h}
+            {"ref_h", ann.ref_h},
+            {"slide_id", ann.slide_id}
         };
     }
 
