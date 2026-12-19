@@ -169,6 +169,39 @@ def repair_ooxml_mc_requires_prefixes(pptx_path):
                 target.comment = source.comment
                 for item in source.infolist():
                     data = source.read(item.filename)
+                    if item.filename == "[Content_Types].xml":
+                        # LibreOffice may serialize the package content-types
+                        # vocabulary with a generated prefix (for example
+                        # ns0:Types). Normalize it to the default namespace:
+                        # this representation is accepted by Impress when
+                        # reopening the PPTX.
+                        content_types_uri = (
+                            b"http://schemas.openxmlformats.org/package/2006/content-types"
+                        )
+                        prefixed_ns = re.search(
+                            rb'xmlns:([A-Za-z_][A-Za-z0-9_.-]*)\\s*=\\s*([\\"\\'])'
+                            + re.escape(content_types_uri) + rb'\\2',
+                            data,
+                        )
+                        if prefixed_ns:
+                            prefix = prefixed_ns.group(1)
+                            tag_prefix_re = re.compile(
+                                rb'(<\\/?)(?:' + re.escape(prefix) +
+                                rb')(:[A-Za-z_][A-Za-z0-9_.-]*)'
+                            )
+                            data = tag_prefix_re.sub(rb'\\1' + rb'\\3', data)
+                            declaration_re = re.compile(
+                                rb'\\s+xmlns:' + re.escape(prefix) +
+                                rb'\\s*=\\s*([\\"\\'])' +
+                                re.escape(content_types_uri) + rb'\\1'
+                            )
+                            data = declaration_re.sub(
+                                lambda match: b' xmlns=' + match.group(1) +
+                                content_types_uri + match.group(1),
+                                data,
+                                count=1,
+                            )
+
                     if item.filename.endswith(".xml"):
                         declarations = {
                             match.group(1).decode("ascii"):
