@@ -179,21 +179,21 @@ def repair_ooxml_mc_requires_prefixes(pptx_path):
                             b"http://schemas.openxmlformats.org/package/2006/content-types"
                         )
                         prefixed_ns = re.search(
-                            rb'xmlns:([A-Za-z_][A-Za-z0-9_.-]*)\\s*=\\s*([\\"\\'])'
-                            + re.escape(content_types_uri) + rb'\\2',
+                            rb'xmlns:([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(["\'])'
+                            + re.escape(content_types_uri) + rb'\2',
                             data,
                         )
                         if prefixed_ns:
                             prefix = prefixed_ns.group(1)
                             tag_prefix_re = re.compile(
-                                rb'(<\\/?)(?:' + re.escape(prefix) +
+                                rb'(<\/?)(?:' + re.escape(prefix) +
                                 rb')(:[A-Za-z_][A-Za-z0-9_.-]*)'
                             )
-                            data = tag_prefix_re.sub(rb'\\1' + rb'\\3', data)
+                            data = tag_prefix_re.sub(rb'\1' + rb'\3', data)
                             declaration_re = re.compile(
-                                rb'\\s+xmlns:' + re.escape(prefix) +
-                                rb'\\s*=\\s*([\\"\\'])' +
-                                re.escape(content_types_uri) + rb'\\1'
+                                rb'\s+xmlns:' + re.escape(prefix) +
+                                rb'\s*=\s*(["\'])' +
+                                re.escape(content_types_uri) + rb'\1'
                             )
                             data = declaration_re.sub(
                                 lambda match: b' xmlns=' + match.group(1) +
