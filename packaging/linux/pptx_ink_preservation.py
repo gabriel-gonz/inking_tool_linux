@@ -9,6 +9,7 @@ import os
 import posixpath
 import tempfile
 import zipfile
+import hashlib
 import xml.etree.ElementTree as ET
 
 P = "http://schemas.openxmlformats.org/presentationml/2006/main"
@@ -56,6 +57,21 @@ def _relationship_target(slide_path, target):
     if target.startswith("/"):
         return target.lstrip("/")
     return posixpath.normpath(posixpath.join(posixpath.dirname(slide_path), target))
+
+
+def _overlay_fingerprint(picture, image_bytes):
+    """Stable identity for an overlay, ignoring package-local IDs and names."""
+    clone = ET.fromstring(ET.tostring(picture, encoding="utf-8"))
+    for node in clone.iter(f"{{{P}}}cNvPr"):
+        node.attrib.pop("id", None)
+        node.attrib.pop("name", None)
+    blip = clone.find(f".//{{{A}}}blip")
+    if blip is not None:
+        blip.attrib.pop(f"{{{R}}}embed", None)
+    digest = hashlib.sha256()
+    digest.update(ET.tostring(clone, encoding="utf-8"))
+    digest.update(image_bytes)
+    return digest.hexdigest()
 
 
 def restore_mint_ink_overlays(backup_path, target_path):
@@ -118,6 +134,34 @@ def restore_mint_ink_overlays(backup_path, target_path):
                     current_rels_root = ET.Element(f"{{{REL}}}Relationships")
                 used_rids = {node.attrib.get("Id") for node in current_rels_root}
 
+                # A previous save may already have produced duplicate identical
+                # Mint Ink pictures. Build a stable content identity (geometry +
+                # image bytes) and restore each visual overlay only once.
+                unique_pictures = []
+                seen_fingerprints = set()
+                for picture in ink_pictures:
+                    blip = picture.find(f".//{{{A}}}blip")
+                    old_rid = blip.attrib.get(f"{{{R}}}embed") if blip is not None else None
+                    old_rel = before_rels.get(old_rid)
+                    if old_rel is None or old_rel.attrib.get("Type") != IMG:
+                        raise RuntimeError(
+                            "Una anotación Mint Ink no tiene una relación de imagen válida."
+                        )
+                    source_media = _relationship_target(
+                        before_slide, old_rel.attrib.get("Target", "")
+                    )
+                    if source_media not in before_names:
+                        raise RuntimeError(
+                            "No se encontró la imagen de una anotación Mint Ink: " +
+                            source_media
+                        )
+                    image_bytes = before.read(source_media)
+                    fingerprint = _overlay_fingerprint(picture, image_bytes)
+                    if fingerprint in seen_fingerprints:
+                        continue
+                    seen_fingerprints.add(fingerprint)
+                    unique_pictures.append((picture, source_media, image_bytes))
+
                 current_root = ET.fromstring(current.read(current_slide))
                 sp_tree = current_root.find(f".//{{{P}}}spTree")
                 if sp_tree is None:
@@ -131,23 +175,10 @@ def restore_mint_ink_overlays(backup_path, target_path):
                         sp_tree.remove(existing)
                         changed = True
 
-                for pic_index, picture in enumerate(ink_pictures, 1):
+                for pic_index, (picture, source_media, image_bytes) in enumerate(unique_pictures, 1):
                     blip = picture.find(f".//{{{A}}}blip")
                     if blip is None:
                         continue
-                    old_rid = blip.attrib.get(f"{{{R}}}embed")
-                    old_rel = before_rels.get(old_rid)
-                    if old_rel is None or old_rel.attrib.get("Type") != IMG:
-                        raise RuntimeError(
-                            "Una anotación Mint Ink no tiene una relación de imagen válida."
-                        )
-                    old_target = old_rel.attrib.get("Target", "")
-                    source_media = _relationship_target(before_slide, old_target)
-                    if source_media not in before_names:
-                        raise RuntimeError(
-                            "No se encontró la imagen de una anotación Mint Ink: " +
-                            source_media
-                        )
 
                     ext = os.path.splitext(source_media)[1] or ".bin"
                     media_name = (
@@ -163,7 +194,7 @@ def restore_mint_ink_overlays(backup_path, target_path):
                             str(suffix) + ext
                         )
                         suffix += 1
-                    media[media_name] = before.read(source_media)
+                    media[media_name] = image_bytes
 
                     new_rid = "rIdMintInkPreserved" + str(slide_id) + "_" + str(pic_index)
                     while new_rid in used_rids:
