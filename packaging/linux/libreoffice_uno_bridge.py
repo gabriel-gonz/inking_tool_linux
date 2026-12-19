@@ -148,10 +148,10 @@ def repair_ooxml_mc_requires_prefixes(pptx_path):
         "p15": "http://schemas.microsoft.com/office/powerpoint/2012/main",
     }
     xmlns_re = re.compile(
-        rb'xmlns:([A-Za-z_][A-Za-z0-9_.-]*)\\s*=\\s*([\'"])(.*?)\\2'
+        rb'xmlns:([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*([\'"])(.*?)\\2'
     )
     requires_re = re.compile(
-        rb'((?:[A-Za-z_][A-Za-z0-9_.-]*:)?Choice\\b[^>]*?\\bRequires\\s*=\\s*)([\'"])(.*?)\\2',
+        rb'((?:[A-Za-z_][A-Za-z0-9_.-]*:)?Choice\b[^>]*?\bRequires\s*=\s*)([\'"])(.*?)\\2',
         re.DOTALL,
     )
 
