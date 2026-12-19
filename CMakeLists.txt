@@ -149,6 +149,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
         DESTINATION ${CMAKE_INSTALL_DATADIR}/mint-ink-toolbar
         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
     )
+    install(FILES packaging/linux/pptx_ink_preservation.py
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/mint-ink-toolbar
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
+    )
     install(FILES packaging/linux/README-libreoffice-uno.md
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/mint-ink-toolbar
     )
