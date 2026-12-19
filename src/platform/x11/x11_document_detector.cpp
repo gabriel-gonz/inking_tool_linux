@@ -702,118 +702,30 @@ bool DocumentDetector::save_deckcraft_active_pptx(
                     // previa. Se conserva el contenido actual de DeckCraft y se
                     // fusionan los overlays por posición de diapositiva.
                     static const char* restore_script = R"PY(
-import os, posixpath, sys, tempfile, zipfile
-import xml.etree.ElementTree as ET
-backup, target = sys.argv[1], sys.argv[2]
-P = "http://schemas.openxmlformats.org/presentationml/2006/main"
-A = "http://schemas.openxmlformats.org/drawingml/2006/main"
-R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-REL = "http://schemas.openxmlformats.org/package/2006/relationships"
-IMG = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
-CT = "http://schemas.openxmlformats.org/package/2006/content-types"
-ET.register_namespace("p", P); ET.register_namespace("a", A)
-ET.register_namespace("r", R); ET.register_namespace("", REL)
-def slides(z):
-    pres = ET.fromstring(z.read("ppt/presentation.xml"))
-    relroot = ET.fromstring(z.read("ppt/_rels/presentation.xml.rels"))
-    rels = {x.attrib.get("Id"):x.attrib.get("Target") for x in relroot}
-    out={}
-    for sid in pres.findall(f".//{{{P}}}sldId"):
-        # p:sldId/@id is the presentation-level identity of an existing
-        # slide. It survives slide reordering and avoids pairing overlays
-        # with a different slide merely because its numeric position changed.
-        slide_id=sid.attrib.get("id")
-        rid=sid.attrib.get(f"{{{R}}}id")
-        t=rels.get(rid)
-        if not slide_id or not t: continue
-        p=posixpath.normpath(t.lstrip("/") if t.startswith("/") else
-            (t if t.startswith("ppt/") else posixpath.join("ppt",t)))
-        if p in z.namelist(): out[slide_id]=p
-    return out
-with zipfile.ZipFile(backup) as bz, zipfile.ZipFile(target) as tz:
-    bnames=set(bz.namelist()); tnames=set(tz.namelist())
-    bs=slides(bz); ts=slides(tz)
-    updates={}; media={}
-    for index,(slide_id,bp) in enumerate(bs.items(),1):
-        tp=ts.get(slide_id)
-        if tp is None: continue
-        broot=ET.fromstring(bz.read(bp))
-        b_rel_name=posixpath.join(posixpath.dirname(bp),"_rels",posixpath.basename(bp)+".rels")
-        if b_rel_name not in bnames: continue
-        brr=ET.fromstring(bz.read(b_rel_name))
-        b_rel={x.attrib.get("Id"):x for x in brr}
-        t_rel_name=posixpath.join(posixpath.dirname(tp),"_rels",posixpath.basename(tp)+".rels")
-        trr=ET.fromstring(tz.read(t_rel_name)) if t_rel_name in tnames else ET.Element(f"{{{REL}}}Relationships")
-        used={x.attrib.get("Id") for x in trr}
-        troot=ET.fromstring(tz.read(tp))
-        tsp=troot.find(f".//{{{P}}}spTree")
-        if tsp is None: continue
-        changed=False
-        # The post-save file may still contain overlays. Replace them with
-        # the backup copies rather than appending duplicates on every save.
-        for existing in list(tsp.findall(f"{{{P}}}pic")):
-            nv=existing.find(f".//{{{P}}}cNvPr")
-            if nv is not None and nv.attrib.get("name","").startswith("MintInk_"):
-                tsp.remove(existing)
-                changed=True
-        for pic in broot.findall(f".//{{{P}}}pic"):
-            nv=pic.find(f".//{{{P}}}cNvPr")
-            if nv is None or not nv.attrib.get("name","").startswith("MintInk_"): continue
-            blip=pic.find(f".//{{{A}}}blip")
-            if blip is None: continue
-            oldrid=blip.attrib.get(f"{{{R}}}embed")
-            oldrel=b_rel.get(oldrid)
-            if oldrel is None or oldrel.attrib.get("Type") != IMG: continue
-            oldtarget=oldrel.attrib.get("Target","")
-            source=posixpath.normpath(posixpath.join(posixpath.dirname(bp),oldtarget))
-            if source not in bnames: continue
-            ext=os.path.splitext(source)[1] or ".bin"
-            media_name=f"mint_ink_preserved_slide_{index}_{len(media)+1}{ext}"
-            new_media=f"ppt/media/{media_name}"
-            media[new_media]=bz.read(source)
-            rid=f"rIdMintInkPreserved{index}_{len(used)+1}"
-            while rid in used: rid += "x"
-            used.add(rid)
-            ET.SubElement(trr,f"{{{REL}}}Relationship",
-                Id=rid,Type=IMG,Target=f"../media/{media_name}")
-            clone=ET.fromstring(ET.tostring(pic))
-            clone_blip=clone.find(f".//{{{A}}}blip")
-            clone_blip.set(f"{{{R}}}embed",rid)
-            clone_nv=clone.find(f".//{{{P}}}cNvPr")
-            ids=[]
-            for node in tsp.iter(f"{{{P}}}cNvPr"):
-                try: ids.append(int(node.attrib.get("id","0")))
-                except ValueError: pass
-            clone_nv.set("id",str(max(ids+[1])+1))
-            extlst=tsp.find(f"{{{P}}}extLst")
-            pos=list(tsp).index(extlst) if extlst is not None else len(tsp)
-            tsp.insert(pos,clone); changed=True
-        if changed:
-            updates[tp]=ET.tostring(troot,encoding="utf-8",xml_declaration=True)
-            updates[t_rel_name]=ET.tostring(trr,encoding="utf-8",xml_declaration=True)
-    if media:
-        ctroot=ET.fromstring(tz.read("[Content_Types].xml"))
-        if not any(x.attrib.get("Extension","").lower()=="png" for x in ctroot):
-            ET.SubElement(ctroot,f"{{{CT}}}Default",Extension="png",ContentType="image/png")
-        updates["[Content_Types].xml"]=ET.tostring(ctroot,encoding="utf-8",xml_declaration=True)
-    fd,tmp=tempfile.mkstemp(suffix=".pptx",dir=os.path.dirname(os.path.abspath(target)))
-    os.close(fd)
-    with zipfile.ZipFile(tmp,"w",zipfile.ZIP_DEFLATED) as out:
-        for item in tz.infolist():
-            if item.filename not in updates and item.filename not in media:
-                out.writestr(item,tz.read(item.filename))
-        for name,data in updates.items(): out.writestr(name,data)
-        for name,data in media.items(): out.writestr(name,data)
-os.replace(tmp,target)
+import sys
+module_dir, backup, target = sys.argv[1], sys.argv[2], sys.argv[3]
+sys.path.insert(0, module_dir)
+from pptx_ink_preservation import restore_mint_ink_overlays
+count = restore_mint_ink_overlays(backup, target)
+print(count)
 )PY";
                     const auto restore_py = backup_dir / "restore_mint_ink.py";
                     {
                         std::ofstream script_file(restore_py, std::ios::binary);
                         script_file << restore_script;
                     }
+                    const std::filesystem::path preservation_module_dir =
+#ifdef MINT_INK_INSTALL_DATA_DIR
+                        std::filesystem::path(MINT_INK_INSTALL_DATA_DIR);
+#elif defined(MINT_INK_SOURCE_DIR)
+                        std::filesystem::path(MINT_INK_SOURCE_DIR) / "packaging/linux";
+#else
+                        std::filesystem::path("packaging/linux");
+#endif
                     gchar* restore_argv[] = {
                         const_cast<gchar*>("python3"),
                         const_cast<gchar*>(restore_py.c_str()),
+                        const_cast<gchar*>(preservation_module_dir.c_str()),
                         const_cast<gchar*>(backup_pptx.c_str()),
                         const_cast<gchar*>(expected_path.c_str()),
                         nullptr
