@@ -179,6 +179,18 @@ bool PresentationSession::switch_page_from_host(
         }
     }
 
+    // A slide created through Mint Ink has no host UUID until UNO
+    // observes it for the first time. If the host confirms that the currently
+    // selected index is that newly-created page, bind its pending annotation
+    // to the confirmed UUID before rebuilding the page map. Without this,
+    // the first stroke on the inserted page is discarded as an empty identity.
+    if (current_slide_id_.empty()) {
+        auto pending = pages_.find(target);
+        if (pending != pages_.end() && pending->second.slide_id.empty()) {
+            pending->second.slide_id = target_id;
+        }
+    }
+
     std::map<std::string, PageAnnotations> by_identity;
     for (const auto& [old_number, annotations] : pages_) {
         (void)old_number;
