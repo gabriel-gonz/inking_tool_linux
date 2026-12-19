@@ -129,13 +129,118 @@ def inspect(uno, doc, expected_path):
     })
 
 
+
+def repair_ooxml_mc_requires_prefixes(pptx_path):
+    """Repair QName prefixes in mc:Choice/@Requires after LibreOffice OOXML export.
+
+    LibreOffice may rename namespace prefixes (for example p14 -> ns4) while
+    leaving the QName-valued Requires attribute unchanged. XML remains
+    well-formed, but the unbound prefix makes the Markup Compatibility
+    declaration invalid for OOXML consumers.
+    """
+    import re
+    import tempfile
+    import zipfile
+
+    # Prefixes commonly used by PowerPoint in Markup Compatibility Requires.
+    known_uris = {
+        "p14": "http://schemas.microsoft.com/office/powerpoint/2010/main",
+        "p15": "http://schemas.microsoft.com/office/powerpoint/2012/main",
+    }
+    xmlns_re = re.compile(
+        rb'xmlns:([A-Za-z_][A-Za-z0-9_.-]*)\\s*=\\s*([\'"])(.*?)\\2'
+    )
+    requires_re = re.compile(
+        rb'((?:[A-Za-z_][A-Za-z0-9_.-]*:)?Choice\\b[^>]*?\\bRequires\\s*=\\s*)([\'"])(.*?)\\2',
+        re.DOTALL,
+    )
+
+    source_path = os.path.abspath(pptx_path)
+    directory = os.path.dirname(source_path) or "."
+    fd, temporary_path = tempfile.mkstemp(
+        prefix=".mintink-ooxml-", suffix=".pptx", dir=directory
+    )
+    os.close(fd)
+
+    changed_entries = 0
+    try:
+        with zipfile.ZipFile(source_path, "r") as source:
+            with zipfile.ZipFile(temporary_path, "w") as target:
+                target.comment = source.comment
+                for item in source.infolist():
+                    data = source.read(item.filename)
+                    if item.filename.endswith(".xml"):
+                        declarations = {
+                            match.group(1).decode("ascii"):
+                                match.group(3).decode("utf-8")
+                            for match in xmlns_re.finditer(data)
+                        }
+                        uri_to_prefix = {
+                            uri: prefix for prefix, uri in declarations.items()
+                        }
+
+                        def repair_requires(match):
+                            raw_value = match.group(3)
+                            try:
+                                tokens = raw_value.decode("ascii").split()
+                            except UnicodeDecodeError:
+                                return match.group(0)
+
+                            repaired = []
+                            changed = False
+                            for token in tokens:
+                                if token not in declarations and token in known_uris:
+                                    replacement = uri_to_prefix.get(known_uris[token])
+                                    if replacement:
+                                        token = replacement
+                                        changed = True
+                                repaired.append(token)
+
+                            if not changed:
+                                return match.group(0)
+                            value = " ".join(repaired).encode("ascii")
+                            return match.group(1) + match.group(2) + value + match.group(2)
+
+                        updated = requires_re.sub(repair_requires, data)
+                        if updated != data:
+                            data = updated
+                            changed_entries += 1
+                    target.writestr(item, data)
+
+        with zipfile.ZipFile(temporary_path, "r") as check:
+            bad_entry = check.testzip()
+            if bad_entry is not None:
+                raise RuntimeError(
+                    "El PPTX temporal quedó dañado en la entrada %s" % bad_entry
+                )
+
+        if changed_entries:
+            os.replace(temporary_path, source_path)
+        else:
+            os.unlink(temporary_path)
+        return changed_entries
+    except Exception:
+        try:
+            os.unlink(temporary_path)
+        except OSError:
+            pass
+        raise
+
+
 def save(uno, doc, expected_path):
     actual_path = system_path(uno, doc)
     expected = str(Path(expected_path).resolve(strict=False))
     if os.path.normcase(actual_path) != os.path.normcase(expected):
         emit({"ok": False, "error": "Se rechazó el guardado: el documento activo no coincide."}, 10)
     doc.store()
-    emit({"ok": True, "path": actual_path})
+    try:
+        repaired = repair_ooxml_mc_requires_prefixes(actual_path)
+    except Exception as exc:
+        emit({"ok": False, "error": (
+            "Impress guardó el documento, pero falló la reparación de "
+            "compatibilidad OOXML: %s" % exc
+        )}, 12)
+    emit({"ok": True, "path": actual_path, "repaired_xml_parts": repaired})
 
 
 def main():
