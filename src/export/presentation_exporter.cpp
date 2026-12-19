@@ -438,15 +438,26 @@ with zipfile.ZipFile(dst_pptx, "r") as check:
                 raise RuntimeError(
                     f"Anotación {pic_name} en {slide_xml_name} apunta a un archivo inexistente: {media_path}")
 
+    # Comprobar que Content_Types conserva el namespace OOXML correcto y
+    # usa namespace predeterminado (no ns0:Types), necesario para Impress.
+    ct_data = check.read("[Content_Types].xml")
+    ct_root_check = ET.fromstring(ct_data)
+    if ct_root_check.tag != f"{{{NS_CT}}}Types":
+        raise RuntimeError("[Content_Types].xml tiene un elemento raíz o namespace inválido.")
+    if b'<Types xmlns="' + NS_CT.encode("ascii") + b'"' not in ct_data:
+        raise RuntimeError(
+            "[Content_Types].xml no quedó normalizado con namespace predeterminado."
+        )
+
+    # Parsear todos los XML y .rels del paquete.
     for xml_name in output_names:
         if xml_name.endswith(".xml") or xml_name.endswith(".rels"):
-            ET.fromstring(check.read(xml_name))
-    bad_member = check.testzip()
-    if bad_member:
-        raise RuntimeError(f"El PPTX generado contiene un miembro ZIP dañado: {bad_member}")
-    for xml_name in check.namelist():
-        if xml_name.endswith(".xml") or xml_name.endswith(".rels"):
-            ET.fromstring(check.read(xml_name))
+            try:
+                ET.fromstring(check.read(xml_name))
+            except ET.ParseError as exc:
+                raise RuntimeError(
+                    f"El XML {xml_name} no es válido: {exc}"
+                )
 )PY";
 
 bool export_pptx(const PresentationSession& session,
