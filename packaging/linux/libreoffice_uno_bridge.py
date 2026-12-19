@@ -75,7 +75,6 @@ def inspect(uno, doc, expected_path):
 
     controller = doc.getCurrentController()
     current_page = controller.getCurrentPage()
-    active_index = -1
     ids = []
     for index in range(total):
         page = pages.getByIndex(index)
@@ -103,8 +102,20 @@ def inspect(uno, doc, expected_path):
         if not slide_id:
             emit({"ok": False, "error": "Impress devolvió una identidad vacía."}, 8)
         ids.append("lo:" + slide_id)
-        if uno.areSame(page, current_page):
-            active_index = index
+
+    # Compare the persistent UUID stored on the current page. PyUNO does not
+    # expose uno.areSame() in all supported LibreOffice builds, and comparing
+    # proxy objects directly is not a reliable cross-process identity check.
+    current_attrs = current_page.getPropertyValue("UserDefinedAttributes")
+    attr_name = "mintink:slide-id"
+    if not current_attrs.hasByName(attr_name):
+        emit({"ok": False, "error": "La diapositiva activa no tiene una identidad persistente."}, 9)
+    current_attribute = current_attrs.getByName(attr_name)
+    current_id = "lo:" + str(current_attribute.Value)
+    try:
+        active_index = ids.index(current_id)
+    except ValueError:
+        emit({"ok": False, "error": "La identidad de la diapositiva activa no coincide con ninguna página del documento."}, 9)
 
     if len(set(ids)) != len(ids) or active_index < 0:
         emit({"ok": False, "error": "No se pudo identificar inequívocamente la diapositiva activa."}, 9)
