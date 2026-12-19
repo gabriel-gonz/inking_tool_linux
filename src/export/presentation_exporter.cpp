@@ -58,6 +58,7 @@ NS_P = "http://schemas.openxmlformats.org/presentationml/2006/main"
 NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 NS_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 NS_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
+NS_CT = "http://schemas.openxmlformats.org/package/2006/content-types"
 REL_IMAGE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
 
 ET.register_namespace("p", NS_P)
@@ -76,9 +77,35 @@ def is_mint_ink_pic(pic):
     return False
 
 
+if os.path.abspath(src_pptx) == os.path.abspath(dst_pptx):
+    raise RuntimeError("El archivo temporal de salida no puede ser el mismo que el PPTX de entrada.")
+
 with zipfile.ZipFile(src_pptx, "r") as zin:
     names = set(zin.namelist())
-    pres_xml = ET.fromstring(zin.read("ppt/presentation.xml"))
+    required_parts = {
+        "[Content_Types].xml",
+        "ppt/presentation.xml",
+        "ppt/_rels/presentation.xml.rels",
+    }
+    missing_parts = sorted(required_parts - names)
+    if missing_parts:
+        raise RuntimeError(
+            "El archivo de entrada no es un paquete PPTX OOXML válido. "
+            "Faltan: " + ", ".join(missing_parts) +
+            ". Si el documento es ODP con extensión .pptx, guárdalo/exportalo "
+            "realmente como PowerPoint antes de usar el exporter."
+        )
+    try:
+        pres_xml = ET.fromstring(zin.read("ppt/presentation.xml"))
+        pres_rels_root = ET.fromstring(zin.read("ppt/_rels/presentation.xml.rels"))
+        content_types_root = ET.fromstring(zin.read("[Content_Types].xml"))
+    except ET.ParseError as exc:
+        raise RuntimeError("El PPTX de entrada contiene XML inválido: " + str(exc))
+
+    if pres_xml.tag.rsplit("}", 1)[-1] != "presentation":
+        raise RuntimeError("ppt/presentation.xml no contiene el elemento presentation.")
+    if content_types_root.tag.rsplit("}", 1)[-1] != "Types":
+        raise RuntimeError("[Content_Types].xml no contiene el elemento Types.")
     pres_rels_name = "ppt/_rels/presentation.xml.rels"
     pres_rels_root = ET.fromstring(zin.read(pres_rels_name))
     # Read relationship attributes by local name as some producers serialize
@@ -127,10 +154,12 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
     touched = set()
     for page_num, page_info in pages.items():
         if isinstance(page_info, str):
-            has_new_ink = bool(page_info)
+            page_was_touched = bool(page_info)
         else:
-            has_new_ink = bool(page_info.get("png")) and not page_info.get("empty")
-        if has_new_ink:
+            # Una página vaciada también está modificada: debemos retirar
+            # su overlay Mint Ink anterior, aunque no haya un PNG nuevo.
+            page_was_touched = bool(page_info.get("empty")) or bool(page_info.get("png"))
+        if page_was_touched:
             touched.add(int(page_num))
 
     # Remove previous MintInk media only for pages with a new rendered overlay.
@@ -351,8 +380,13 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
         ct_root = ET.fromstring(zin.read(ct_name))
     has_png = any(el.attrib.get("Extension", "").lower() == "png" for el in ct_root)
     if not has_png:
-        ET.SubElement(ct_root, "Default", Extension="png", ContentType="image/png")
+        ET.SubElement(ct_root, f"{{{NS_CT}}}Default",
+                  Extension="png", ContentType="image/png") if not has_png else None
     skip_names.add(ct_name)
+    # ElementTree usa un registro global de prefijos. El namespace por defecto
+    # debe ser el de Content_Types al serializar este archivo; de lo contrario
+    # genera ns0:Types, una forma que provocó errores al reabrir en Impress.
+    ET.register_namespace("", NS_CT)
     injected[ct_name] = ET.tostring(ct_root, encoding="utf-8", xml_declaration=True)
 
     with zipfile.ZipFile(dst_pptx, "w", compression=zipfile.ZIP_DEFLATED) as zout:
