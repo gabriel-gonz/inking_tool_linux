@@ -68,21 +68,28 @@ def inspect(uno, doc, expected_path):
     if os.path.normcase(actual_path) != os.path.normcase(expected):
         emit({"ok": False, "error": "El documento activo no coincide con el PPTX detectado."}, 6)
 
+    ids, active_index = get_slide_identity_sequence(uno, doc)
+    emit({
+        "ok": True,
+        "path": actual_path,
+        "active_slide": active_index + 1,
+        "total_slides": len(ids),
+        "slide_ids": ids,
+    })
+
+
+def get_slide_identity_sequence(uno, doc):
+    """Return a complete, unique UUID sequence and the active page index."""
     pages = doc.getDrawPages()
     total = pages.getCount()
     if total < 1:
-        emit({"ok": False, "error": "La presentación no contiene diapositivas."}, 7)
+        raise RuntimeError("La presentación no contiene diapositivas.")
 
-    controller = doc.getCurrentController()
-    current_page = controller.getCurrentPage()
     ids = []
+    attr_name = "mintink:slide-id"
     for index in range(total):
         page = pages.getByIndex(index)
-        # Store our UUID as a namespaced XML attribute on the DrawPage. Unlike
-        # the editable slide name or its position, this metadata travels with
-        # the page when it is reordered or renamed.
         attrs = page.getPropertyValue("UserDefinedAttributes")
-        attr_name = "mintink:slide-id"
         if attrs.hasByName(attr_name):
             attribute = attrs.getByName(attr_name)
         else:
@@ -92,41 +99,34 @@ def inspect(uno, doc, expected_path):
             attribute.Value = str(uuid.uuid4())
             attrs.insertByName(attr_name, attribute)
             page.setPropertyValue("UserDefinedAttributes", attrs)
-            # Read back to ensure Impress accepted the custom attribute.
             attrs = page.getPropertyValue("UserDefinedAttributes")
             if not attrs.hasByName(attr_name):
-                emit({"ok": False, "error": "Impress no permitió guardar la identidad persistente de una diapositiva."}, 8)
+                raise RuntimeError(
+                    "Impress no permitió guardar la identidad persistente de una diapositiva."
+                )
             attribute = attrs.getByName(attr_name)
 
-        slide_id = str(attribute.Value)
+        slide_id = str(attribute.Value).strip()
         if not slide_id:
-            emit({"ok": False, "error": "Impress devolvió una identidad vacía."}, 8)
+            raise RuntimeError("Impress devolvió una identidad vacía.")
         ids.append("lo:" + slide_id)
 
-    # Compare the persistent UUID stored on the current page. PyUNO does not
-    # expose uno.areSame() in all supported LibreOffice builds, and comparing
-    # proxy objects directly is not a reliable cross-process identity check.
+    controller = doc.getCurrentController()
+    current_page = controller.getCurrentPage()
     current_attrs = current_page.getPropertyValue("UserDefinedAttributes")
-    attr_name = "mintink:slide-id"
     if not current_attrs.hasByName(attr_name):
-        emit({"ok": False, "error": "La diapositiva activa no tiene una identidad persistente."}, 9)
-    current_attribute = current_attrs.getByName(attr_name)
-    current_id = "lo:" + str(current_attribute.Value)
+        raise RuntimeError("La diapositiva activa no tiene una identidad persistente.")
+    current_id = "lo:" + str(current_attrs.getByName(attr_name).Value)
     try:
         active_index = ids.index(current_id)
     except ValueError:
-        emit({"ok": False, "error": "La identidad de la diapositiva activa no coincide con ninguna página del documento."}, 9)
+        raise RuntimeError(
+            "La identidad de la diapositiva activa no coincide con ninguna página del documento."
+        )
 
-    if len(set(ids)) != len(ids) or active_index < 0:
-        emit({"ok": False, "error": "No se pudo identificar inequívocamente la diapositiva activa."}, 9)
-
-    emit({
-        "ok": True,
-        "path": actual_path,
-        "active_slide": active_index + 1,
-        "total_slides": total,
-        "slide_ids": ids,
-    })
+    if len(set(ids)) != len(ids):
+        raise RuntimeError("Impress devolvió identidades duplicadas para las diapositivas.")
+    return ids, active_index
 
 
 
@@ -321,15 +321,26 @@ def save(uno, doc, expected_path):
         )}, 12)
 
     try:
+        # The source PPTX on disk represents the last persisted slide order.
+        # Capture the live UNO sequence before and after store; the new order
+        # is authoritative for the target package. The source sequence is read
+        # from persisted Mint Ink metadata by the preservation module.
+        target_slide_ids, _ = get_slide_identity_sequence(uno, doc)
         doc.store()
         repaired = repair_ooxml_mc_requires_prefixes(actual_path)
+        stored_slide_ids, _ = get_slide_identity_sequence(uno, doc)
+        if stored_slide_ids != target_slide_ids:
+            raise RuntimeError(
+                "El orden o la identidad de las diapositivas cambió durante doc.store(); "
+                "se cancela la restauración para evitar mezclar anotaciones."
+            )
 
-        # Shared Strategy used by native hosts: restore only MintInk_ picture
-        # objects from the pre-save snapshot, matched by p:sldId identity.
-        # Host-edited slide content remains the version written by Impress.
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from pptx_ink_preservation import restore_mint_ink_overlays
-        restored = restore_mint_ink_overlays(backup_path, actual_path)
+        restored = restore_mint_ink_overlays(
+            backup_path, actual_path,
+            target_slide_ids=stored_slide_ids
+        )
     except Exception as exc:
         emit({"ok": False, "error": (
             "Impress guardó el documento, pero no se pudieron conservar "
