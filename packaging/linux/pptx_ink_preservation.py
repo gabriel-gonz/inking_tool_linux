@@ -117,16 +117,32 @@ def restore_mint_ink_overlays(backup_path, target_path, source_slide_ids=None, t
              zipfile.ZipFile(target_path, "r") as current:
             before_names = set(before.namelist())
             current_names = set(current.namelist())
-            if (source_slide_ids is None) != (target_slide_ids is None):
-                raise RuntimeError("Se requieren las identidades UNO de origen y destino conjuntamente.")
-            before_slides = _slide_map(before, source_slide_ids)
-            current_slides = _slide_map(current, target_slide_ids)
+            if target_slide_ids is None:
+                before_slides = _slide_map(before)
+                current_slides = _slide_map(current)
+                source_to_target = {key: key for key in before_slides if key in current_slides}
+            else:
+                # The pre-save package may predate the current UUID metadata
+                # (notably on the first save after inserting a slide). Match
+                # those legacy slides by their OOXML slide ID, which normally
+                # remains attached to the same slide across an insertion, then
+                # use UNO UUIDs for all subsequent saves.
+                before_slides = _slide_map(before)
+                current_ooxml = _slide_map(current)
+                current_slides = _slide_map(current, target_slide_ids)
+                target_by_path = {path: stable_id for stable_id, path in current_slides.items()}
+                source_to_target = {}
+                for source_id, source_path in before_slides.items():
+                    target_path = current_ooxml.get(source_id)
+                    if target_path in target_by_path:
+                        source_to_target[source_id] = target_by_path[target_path]
             updates = {}
             media = {}
             preserved_count = 0
             unmatched_with_ink = []
 
-            for slide_id, before_slide in before_slides.items():
+            for source_slide_id, before_slide in before_slides.items():
+                slide_id = source_to_target.get(source_slide_id)
                 before_root = ET.fromstring(before.read(before_slide))
                 ink_pictures = []
                 for pic in before_root.findall(f".//{{{P}}}pic"):
@@ -134,6 +150,9 @@ def restore_mint_ink_overlays(backup_path, target_path, source_slide_ids=None, t
                     if nv is not None and nv.attrib.get("name", "").startswith("MintInk_"):
                         ink_pictures.append(pic)
                 if not ink_pictures:
+                    continue
+                if slide_id is None:
+                    unmatched_with_ink.append(source_slide_id)
                     continue
 
                 current_slide = current_slides.get(slide_id)
