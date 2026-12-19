@@ -81,7 +81,8 @@ bool LibreOfficeUnoAdapter::run_bridge(const char* action, const std::string& ex
         return false;
     }
 
-    if (stdout_text) *stdout_text = out ? out : "";
+    const std::string stdout_value = out ? out : "";
+    if (stdout_text) *stdout_text = stdout_value;
     std::string stderr_text = err ? err : "";
     g_free(out);
     g_free(err);
@@ -90,6 +91,17 @@ bool LibreOfficeUnoAdapter::run_bridge(const char* action, const std::string& ex
     const gboolean exited_ok = g_spawn_check_wait_status(status, &status_error);
     if (!exited_ok) {
         std::string message = stderr_text;
+        if (!stdout_value.empty()) {
+            try {
+                const auto response = nlohmann::json::parse(stdout_value);
+                if (response.is_object() && response.contains("error") &&
+                    response["error"].is_string()) {
+                    message = response["error"].get<std::string>();
+                }
+            } catch (const nlohmann::json::exception&) {
+                if (message.empty()) message = stdout_value;
+            }
+        }
         if (message.empty() && status_error) message = status_error->message;
         if (status_error) g_error_free(status_error);
         set_error(error_out, message.empty() ? "El puente UNO terminó con error." : message);
@@ -99,6 +111,7 @@ bool LibreOfficeUnoAdapter::run_bridge(const char* action, const std::string& ex
 }
 
 std::optional<PresentationSnapshot> LibreOfficeUnoAdapter::inspect() {
+    last_error_.clear();
     if (!expected_document_.valid() ||
         expected_document_.format != DocumentFormat::PPTX) {
         return std::nullopt;
@@ -107,15 +120,22 @@ std::optional<PresentationSnapshot> LibreOfficeUnoAdapter::inspect() {
     std::string output;
     std::string error;
     if (!run_bridge("inspect", expected_document_.file_path, &output, &error)) {
+        last_error_ = error.empty() ? "El puente UNO no pudo inspeccionar Impress." : error;
         return std::nullopt;
     }
 
     try {
         const auto json = nlohmann::json::parse(output);
-        if (!json.is_object() || !json.value("ok", false)) return std::nullopt;
+        if (!json.is_object() || !json.value("ok", false)) {
+            last_error_ = json.is_object()
+                ? json.value("error", "Respuesta UNO sin confirmación.")
+                : "La respuesta UNO no es un objeto JSON.";
+            return std::nullopt;
+        }
         if (!json.contains("path") || !json["path"].is_string() ||
             canonical_path(json["path"].get<std::string>()) !=
                 canonical_path(expected_document_.file_path)) {
+            last_error_ = "La ruta del documento devuelta por UNO no coincide con el PPTX detectado.";
             return std::nullopt;
         }
 
@@ -134,10 +154,12 @@ std::optional<PresentationSnapshot> LibreOfficeUnoAdapter::inspect() {
 
         if (!snapshot.has_valid_slide_selection() ||
             !snapshot.has_stable_slide_identities()) {
+            last_error_ = "UNO devolvió una selección o identidades de diapositiva inválidas.";
             return std::nullopt;
         }
         return snapshot;
-    } catch (const nlohmann::json::exception&) {
+    } catch (const nlohmann::json::exception& ex) {
+        last_error_ = std::string("No se pudo interpretar la respuesta UNO: ") + ex.what();
         return std::nullopt;
     }
 }
