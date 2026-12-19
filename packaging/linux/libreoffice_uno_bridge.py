@@ -186,10 +186,10 @@ def repair_ooxml_mc_requires_prefixes(pptx_path):
                         if prefixed_ns:
                             prefix = prefixed_ns.group(1)
                             tag_prefix_re = re.compile(
-                                rb'(<\/?)(?:' + re.escape(prefix) +
-                                rb')(:[A-Za-z_][A-Za-z0-9_.-]*)'
+                                rb'(<\/?)' + re.escape(prefix) +
+                                rb':([A-Za-z_][A-Za-z0-9_.-]*)'
                             )
-                            data = tag_prefix_re.sub(rb'\1' + rb'\3', data)
+                            data = tag_prefix_re.sub(rb'\1' + rb'\2', data)
                             declaration_re = re.compile(
                                 rb'\s+xmlns:' + re.escape(prefix) +
                                 rb'\s*=\s*(["\'])' +
