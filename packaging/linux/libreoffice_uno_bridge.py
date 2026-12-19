@@ -294,19 +294,59 @@ def repair_ooxml_mc_requires_prefixes(pptx_path):
 
 
 def save(uno, doc, expected_path):
+    import shutil
+    import tempfile
+
     actual_path = system_path(uno, doc)
     expected = str(Path(expected_path).resolve(strict=False))
     if os.path.normcase(actual_path) != os.path.normcase(expected):
         emit({"ok": False, "error": "Se rechazó el guardado: el documento activo no coincide."}, 10)
-    doc.store()
+
+    # Snapshot the PPTX before Impress serializes it. Some Impress versions
+    # drop custom Mint Ink pictures while storing the presentation.
+    backup_fd, backup_path = tempfile.mkstemp(
+        prefix="mintink-impress-before-", suffix=".pptx"
+    )
+    os.close(backup_fd)
     try:
+        shutil.copy2(actual_path, backup_path)
+    except Exception as exc:
+        try:
+            os.unlink(backup_path)
+        except OSError:
+            pass
+        emit({"ok": False, "error": (
+            "No se pudo crear la copia previa para conservar los trazos "
+            "antiguos: %s" % exc
+        )}, 12)
+
+    try:
+        doc.store()
         repaired = repair_ooxml_mc_requires_prefixes(actual_path)
+
+        # Shared Strategy used by native hosts: restore only MintInk_ picture
+        # objects from the pre-save snapshot, matched by p:sldId identity.
+        # Host-edited slide content remains the version written by Impress.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from pptx_ink_preservation import restore_mint_ink_overlays
+        restored = restore_mint_ink_overlays(backup_path, actual_path)
     except Exception as exc:
         emit({"ok": False, "error": (
-            "Impress guardó el documento, pero falló la reparación de "
-            "compatibilidad OOXML: %s" % exc
-        )}, 12)
-    emit({"ok": True, "path": actual_path, "repaired_xml_parts": repaired})
+            "Impress guardó el documento, pero no se pudieron conservar "
+            "los trazos antiguos de Mint Ink: %s" % exc
+        )}, 13)
+    finally:
+        try:
+            os.unlink(backup_path)
+        except OSError:
+            pass
+
+    emit({
+        "ok": True,
+        "path": actual_path,
+        "repaired_xml_parts": repaired,
+        "restored_ink_objects": restored,
+    })
 
 
 def main():
