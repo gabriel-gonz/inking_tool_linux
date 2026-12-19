@@ -99,6 +99,7 @@ public:
     [[nodiscard]] int current_page() const noexcept { return current_page_; }
     [[nodiscard]] int total_pages() const noexcept { return total_pages_; }
     [[nodiscard]] const std::map<int, PageAnnotations>& pages() const noexcept { return pages_; }
+    [[nodiscard]] const std::vector<std::string>& host_slide_ids() const noexcept { return host_slide_ids_; }
     [[nodiscard]] bool has_any_annotations() const noexcept;
 
     [[nodiscard]] std::filesystem::path annotated_output_path() const;
