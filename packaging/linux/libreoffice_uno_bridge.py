@@ -131,29 +131,29 @@ def inspect(uno, doc, expected_path):
 
 
 def repair_ooxml_mc_requires_prefixes(pptx_path):
-    """Repair QName prefixes in mc:Choice/@Requires after LibreOffice OOXML export.
+    """Repair namespace prefixes used as QNames in mc:Choice/@Requires.
 
-    LibreOffice may rename namespace prefixes (for example p14 -> ns4) while
-    leaving the QName-valued Requires attribute unchanged. XML remains
-    well-formed, but the unbound prefix makes the Markup Compatibility
-    declaration invalid for OOXML consumers.
+    LibreOffice can rename an extension namespace declaration (p14 -> ns4)
+    without updating the QName stored in Requires. If no alias remains, restore
+    the known p14/p15 declaration on the document root.
     """
     import re
     import tempfile
     import zipfile
 
-    # Prefixes commonly used by PowerPoint in Markup Compatibility Requires.
     known_uris = {
         "p14": "http://schemas.microsoft.com/office/powerpoint/2010/main",
         "p15": "http://schemas.microsoft.com/office/powerpoint/2012/main",
     }
     xmlns_re = re.compile(
-        rb'xmlns:([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*([\'"])(.*?)\2'
-    )
-    requires_re = re.compile(
-        rb'((?:[A-Za-z_][A-Za-z0-9_.-]*:)?Choice\b[^>]*?\bRequires\s*=\s*)([\'"])(.*?)\2',
+        rb'xmlns:([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(["\'])(.*?)\2',
         re.DOTALL,
     )
+    choice_re = re.compile(
+        rb'((?:[A-Za-z_][A-Za-z0-9_.-]*:)?Choice\b[^>]*?\bRequires\s*=\s*)(["\'])(.*?)\2',
+        re.DOTALL,
+    )
+    root_re = re.compile(rb'<(?!\?|!)([A-Za-z_][A-Za-z0-9_.:-]*)\b')
 
     source_path = os.path.abspath(pptx_path)
     directory = os.path.dirname(source_path) or "."
@@ -178,30 +178,63 @@ def repair_ooxml_mc_requires_prefixes(pptx_path):
                         uri_to_prefix = {
                             uri: prefix for prefix, uri in declarations.items()
                         }
+                        additions = set()
 
                         def repair_requires(match):
-                            raw_value = match.group(3)
                             try:
-                                tokens = raw_value.decode("ascii").split()
+                                tokens = match.group(3).decode("ascii").split()
                             except UnicodeDecodeError:
                                 return match.group(0)
 
                             repaired = []
                             changed = False
                             for token in tokens:
-                                if token not in declarations and token in known_uris:
-                                    replacement = uri_to_prefix.get(known_uris[token])
-                                    if replacement:
-                                        token = replacement
-                                        changed = True
-                                repaired.append(token)
+                                if token in declarations:
+                                    repaired.append(token)
+                                    continue
+
+                                uri = known_uris.get(token)
+                                if uri is None:
+                                    repaired.append(token)
+                                    continue
+
+                                replacement_prefix = uri_to_prefix.get(uri)
+                                if replacement_prefix:
+                                    repaired.append(replacement_prefix)
+                                else:
+                                    # Restore the canonical prefix if LibreOffice
+                                    # removed every declaration for this namespace.
+                                    additions.add(token)
+                                    repaired.append(token)
+                                changed = changed or (not replacement_prefix or replacement_prefix != token)
 
                             if not changed:
                                 return match.group(0)
                             value = " ".join(repaired).encode("ascii")
-                            return match.group(1) + match.group(2) + value + match.group(2)
+                            return (
+                                match.group(1) + match.group(2) + value +
+                                match.group(2)
+                            )
 
-                        updated = requires_re.sub(repair_requires, data)
+                        updated = choice_re.sub(repair_requires, data)
+                        if additions:
+                            root_match = root_re.search(updated)
+                            if root_match is None:
+                                raise RuntimeError(
+                                    "No se encontró el elemento raíz en %s" %
+                                    item.filename
+                                )
+                            declarations_text = b"".join(
+                                b' xmlns:' + prefix.encode("ascii") +
+                                b'="' + known_uris[prefix].encode("ascii") + b'"'
+                                for prefix in sorted(additions)
+                            )
+                            insert_at = root_match.end()
+                            updated = (
+                                updated[:insert_at] + declarations_text +
+                                updated[insert_at:]
+                            )
+
                         if updated != data:
                             data = updated
                             changed_entries += 1
