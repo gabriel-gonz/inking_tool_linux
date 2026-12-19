@@ -285,6 +285,19 @@ def restore_mint_ink_overlays(backup_path, target_path, source_slide_ids=None, t
                     current_rels_root, encoding="utf-8", xml_declaration=True
                 )
 
+            # Stamp every slide, including slides without ink, so the
+            # complete UNO identity sequence is persisted for the next save.
+            if target_slide_ids is not None:
+                for stable_id, slide_path in current_slides.items():
+                    slide_root = ET.fromstring(
+                        updates[slide_path] if slide_path in updates else current.read(slide_path)
+                    )
+                    if slide_root.attrib.get("{" + MINT + "}slide-id") != stable_id:
+                        slide_root.set("{" + MINT + "}slide-id", str(stable_id))
+                        updates[slide_path] = ET.tostring(
+                            slide_root, encoding="utf-8", xml_declaration=True
+                        )
+
             if unmatched_with_ink:
                 raise RuntimeError(
                     "Impress cambió la identidad de diapositivas que contenían trazos "
