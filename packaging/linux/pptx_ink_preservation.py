@@ -18,6 +18,7 @@ R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 IMG = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
 CT = "http://schemas.openxmlformats.org/package/2006/content-types"
+MINT = "https://mint-ink-toolbar.local/ns"
 
 ET.register_namespace("p", P)
 ET.register_namespace("a", A)
@@ -50,7 +51,9 @@ def _slide_map(package, stable_slide_ids=None):
         )
         if path not in names:
             raise RuntimeError("No existe el archivo XML de una diapositiva: " + path)
-        ordered_slides.append((ooxml_id, path))
+        root = ET.fromstring(package.read(path))
+        persisted_id = root.attrib.get("{" + MINT + "}slide-id")
+        ordered_slides.append((persisted_id or ooxml_id, path))
 
     if stable_slide_ids is not None:
         ids = list(stable_slide_ids)
@@ -251,13 +254,17 @@ def restore_mint_ink_overlays(backup_path, target_path, source_slide_ids=None, t
                     preserved_count += 1
                     changed = True
 
-                if changed:
-                    updates[current_slide] = ET.tostring(
-                        current_root, encoding="utf-8", xml_declaration=True
-                    )
-                    updates[current_rels_name] = ET.tostring(
-                        current_rels_root, encoding="utf-8", xml_declaration=True
-                    )
+                # Persist the stable UNO identity inside the slide part.
+                # It survives future package rewrites and lets the next save
+                # map the pre-save snapshot even if p:sldId/@id is regenerated.
+                current_root.set("{" + MINT + "}slide-id", str(slide_id))
+                changed = True
+                updates[current_slide] = ET.tostring(
+                    current_root, encoding="utf-8", xml_declaration=True
+                )
+                updates[current_rels_name] = ET.tostring(
+                    current_rels_root, encoding="utf-8", xml_declaration=True
+                )
 
             if unmatched_with_ink:
                 raise RuntimeError(
