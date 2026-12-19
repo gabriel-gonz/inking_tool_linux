@@ -44,7 +44,7 @@ std::filesystem::path make_export_temp_dir() {
 }
 
 const char* kPptxInjectPythonScript = R"PY(
-import json, os, posixpath, sys, zipfile
+import json, os, posixpath, sys, zipfile, hashlib
 import xml.etree.ElementTree as ET
 
 with open(sys.argv[1], "r", encoding="utf-8") as f:
@@ -279,6 +279,80 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
             slide_root = ET.fromstring(injected[slide_xml_name])
         else:
             slide_root = ET.fromstring(zin.read(slide_xml_name))
+        # Idempotencia: si la misma capa raster (mismos bytes y geometría)
+        # ya existe como overlay Mint Ink en esta diapositiva, no volver a insertarla.
+        # Esto evita que varios clics en Guardar acumulen imágenes idénticas.
+        with open(png_path, "rb") as pf:
+            candidate_png = pf.read()
+        candidate_hash = hashlib.sha256(candidate_png).hexdigest()
+        candidate_geometry = (x_emu, y_emu, cx_emu, cy_emu)
+        rel_by_id_for_dedupe = {
+            rel.attrib.get("Id"): rel for rel in list(rels_root)
+        }
+        duplicate_overlay = False
+        for existing_pic in slide_root.findall(f".//{{{NS_P}}}pic"):
+            existing_name_node = existing_pic.find(f".//{{{NS_P}}}cNvPr")
+            existing_name = (
+                existing_name_node.attrib.get("name", "")
+                if existing_name_node is not None else ""
+            )
+            if not existing_name.startswith("MintInk_"):
+                continue
+            existing_blip = existing_pic.find(f".//{{{NS_A}}}blip")
+            existing_rid = (
+                existing_blip.attrib.get(f"{{{NS_R}}}embed")
+                if existing_blip is not None else None
+            )
+            existing_rel = rel_by_id_for_dedupe.get(existing_rid)
+            if existing_rel is None or existing_rel.attrib.get("Type") != REL_IMAGE:
+                continue
+            existing_target = existing_rel.attrib.get("Target", "")
+            if existing_target.startswith("/"):
+                existing_media = existing_target.lstrip("/")
+            else:
+                existing_media = posixpath.normpath(
+                    posixpath.join(posixpath.dirname(slide_xml_name), existing_target)
+                )
+            if existing_media not in names:
+                continue
+            existing_hash = hashlib.sha256(zin.read(existing_media)).hexdigest()
+            if existing_hash != candidate_hash:
+                continue
+            existing_xfrm = existing_pic.find(f".//{{{NS_A}}}xfrm")
+            existing_off = (
+                existing_xfrm.find(f"{{{NS_A}}}off")
+                if existing_xfrm is not None else None
+            )
+            existing_ext = (
+                existing_xfrm.find(f"{{{NS_A}}}ext")
+                if existing_xfrm is not None else None
+            )
+            if existing_off is None or existing_ext is None:
+                continue
+            try:
+                existing_geometry = (
+                    int(existing_off.attrib.get("x", "0")),
+                    int(existing_off.attrib.get("y", "0")),
+                    int(existing_ext.attrib.get("cx", "0")),
+                    int(existing_ext.attrib.get("cy", "0")),
+                )
+            except ValueError:
+                continue
+            if existing_geometry == candidate_geometry:
+                duplicate_overlay = True
+                break
+
+        if duplicate_overlay:
+            # El .rels se había preparado para la inserción; descartarlo también.
+            for rel in list(rels_root):
+                if rel.attrib.get("Id") == rid:
+                    rels_root.remove(rel)
+            injected[rels_name] = ET.tostring(
+                rels_root, encoding="utf-8", xml_declaration=True
+            )
+            skip_names.add(rels_name)
+            continue
+
         sp_tree = slide_root.find(f".//{{{NS_P}}}spTree")
         if sp_tree is not None:
             used_ids = set()
