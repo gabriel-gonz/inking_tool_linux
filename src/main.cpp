@@ -331,6 +331,18 @@ int main(int argc, char** argv) {
         return changed;
     };
 
+    auto undo_and_redraw = [&]() {
+        const bool changed = canvas.undo();
+        redraw_canvas();
+        return changed;
+    };
+
+    auto redo_and_redraw = [&]() {
+        const bool changed = canvas.redo();
+        redraw_canvas();
+        return changed;
+    };
+
     auto ensure_laser_loop = [&]() {
         if (laser_anim_source_id == 0 && !canvas.laser_points().empty()) {
             laser_anim_source_id = g_timeout_add(16, +[](gpointer data) -> gboolean {
@@ -506,9 +518,7 @@ int main(int argc, char** argv) {
         return clear_canvas_and_redraw();
     };
     ipc_handlers.undo = [&]() {
-        const bool ok = canvas.undo();
-        redraw_canvas();
-        return ok;
+        return undo_and_redraw();
     };
     ipc_handlers.export_snapshot = do_export_snapshot;
     ipc_handlers.timer_start = [&]() {
@@ -575,12 +585,10 @@ int main(int argc, char** argv) {
         toolbar.sync_tool_state(canvas.active_tool(), canvas.backdrop_mode(), canvas.selected_color());
     };
     ui_cbs.on_undo = [&]() {
-        canvas.undo();
-        redraw_canvas();
+        (void)undo_and_redraw();
     };
     ui_cbs.on_redo = [&]() {
-        canvas.redo();
-        redraw_canvas();
+        (void)redo_and_redraw();
     };
     ui_cbs.on_clear = [&]() {
         (void)clear_canvas_and_redraw();
@@ -1464,12 +1472,10 @@ int main(int argc, char** argv) {
                 (void)clear_canvas_and_redraw();
                 break;
             case mint_ink::HotkeyAction::UNDO:
-                canvas.undo();
-                redraw_canvas();
+                (void)undo_and_redraw();
                 break;
             case mint_ink::HotkeyAction::REDO:
-                canvas.redo();
-                redraw_canvas();
+                (void)redo_and_redraw();
                 break;
             case mint_ink::HotkeyAction::TIMER_TOGGLE_START_PAUSE:
                 timer.toggle_start_pause();
