@@ -39,6 +39,14 @@ DIST=$(cd "$DIST" && pwd)
 echo "==> Copiando ejecutable a $DIST"
 cp -f "$EXE" "$DIST/"
 
+echo "==> Copiando plugin de sincronización ONLYOFFICE"
+if [ -d "$ROOT/integrations/onlyoffice-plugin" ]; then
+    cp -a "$ROOT/integrations/onlyoffice-plugin" "$DIST/onlyoffice-plugin"
+else
+    echo "   error: falta $ROOT/integrations/onlyoffice-plugin." >&2
+    exit 1
+fi
+
 echo "==> Copiando iconos de la interfaz"
 mkdir -p "$DIST/assets"
 if [ -d "$ROOT/assets/icons" ]; then

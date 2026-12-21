@@ -1,0 +1,17 @@
+{
+  "name": "Mint Ink Slide Sync",
+  "guid": "asc.{8B6C3D72-9E41-4B8B-A1F4-6D2F0C7A915E}",
+  "version": "0.1.0",
+  "minVersion": "7.4.0",
+  "variations": [
+    {
+      "description": "Synchronizes the active presentation slide with Mint Ink Toolbar in the background.",
+      "EditorsSupport": [
+        "slide"
+      ],
+      "isDisplayedInViewer": false,
+      "type": "system",
+      "url": "index.html"
+    }
+  ]
+}

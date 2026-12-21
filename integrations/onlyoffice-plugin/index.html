@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mint Ink Slide Sync</title>
+  <style>
+    :root { color-scheme: light dark; font-family: sans-serif; }
+    body { margin: 0; padding: 18px; font-size: 14px; }
+    h1 { margin: 0 0 8px; font-size: 18px; }
+    p { line-height: 1.45; }
+    .status { margin-top: 16px; padding: 12px; border-radius: 8px; background: rgba(127,127,127,.13); }
+    #slide { font-size: 24px; font-weight: 700; }
+    #detail { opacity: .75; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <h1>Mint Ink Slide Sync</h1>
+  <p>Prueba de detección nativa de diapositivas mediante la API de ONLYOFFICE.</p>
+  <div class="status" role="status" aria-live="polite">
+    <div id="slide">Esperando cambio…</div>
+    <p id="detail">Selecciona otra diapositiva en el editor para comprobar el evento.</p>
+  </div>
+  <script src="https://onlyoffice.github.io/sdkjs-plugins/v1/plugins.js"></script>
+  <script src="index.js"></script>
+</body>
+</html>
