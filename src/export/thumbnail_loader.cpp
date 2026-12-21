@@ -118,6 +118,37 @@ std::string xml_escape(const std::string& value) {
     return escaped;
 }
 
+std::filesystem::path find_onlyoffice_allfonts(const std::filesystem::path& x2t) {
+    std::vector<std::filesystem::path> candidates;
+#ifdef _WIN32
+    if (const char* local_app_data = std::getenv("LOCALAPPDATA")) {
+        candidates.emplace_back(std::filesystem::path(local_app_data) /
+                                "ONLYOFFICE/DesktopEditors/data/fonts/AllFonts.js");
+    }
+#else
+    if (const char* xdg_data_home = std::getenv("XDG_DATA_HOME")) {
+        candidates.emplace_back(std::filesystem::path(xdg_data_home) /
+                                "onlyoffice/desktopeditors/data/fonts/AllFonts.js");
+    }
+    if (const char* home = std::getenv("HOME")) {
+        candidates.emplace_back(std::filesystem::path(home) /
+                                ".local/share/onlyoffice/desktopeditors/data/fonts/AllFonts.js");
+    }
+#endif
+
+    // Algunos paquetes distribuyen el catálogo junto a los recursos del editor.
+    const auto desktop_editors_dir = x2t.parent_path().parent_path();
+    candidates.emplace_back(desktop_editors_dir /
+                            "data/fonts/AllFonts.js");
+
+    std::error_code ec;
+    for (const auto& candidate : candidates) {
+        if (std::filesystem::is_regular_file(candidate, ec)) return candidate;
+        ec.clear();
+    }
+    return {};
+}
+
 std::string read_diagnostic_log(const std::filesystem::path& path) {
     std::ifstream input(path);
     if (!input) return {};
@@ -144,8 +175,30 @@ bool convert_pptx_with_onlyoffice_x2t(const std::filesystem::path& source,
         return false;
     }
 
+    // El motor DoctRenderer necesita el catálogo de fuentes y los temas de SDKJS.
+    // AllFonts.js se genera/actualiza en el directorio de datos del usuario.
+    const auto all_fonts = find_onlyoffice_allfonts(x2t);
+    if (all_fonts.empty()) {
+        if (error_out) {
+            *error_out = "No se encontró AllFonts.js en los datos de ONLYOFFICE. "
+                         "Se buscó en XDG_DATA_HOME/HOME y junto a la instalación.";
+        }
+        return false;
+    }
+    const auto font_dir = all_fonts.parent_path();
+    const auto desktop_editors_dir = x2t.parent_path().parent_path();
+    const auto theme_dir = desktop_editors_dir / "editors/sdkjs/slide/themes";
+    std::error_code resource_ec;
+    if (!std::filesystem::is_directory(theme_dir, resource_ec)) {
+        if (error_out) {
+            *error_out = "No se encontró el directorio de temas de ONLYOFFICE: " +
+                         theme_dir.string();
+        }
+        return false;
+    }
+
     // x2t no recibe directamente origen y destino: espera un único XML
-    // TaskQueueDataConvert con los parámetros de conversión.
+    // TaskQueueDataConvert con los recursos requeridos por DoctRenderer.
     const auto params_file = output.parent_path() / "x2t_params.xml";
     const auto log_file = output.parent_path() / "x2t.log";
     {
@@ -160,7 +213,11 @@ bool convert_pptx_with_onlyoffice_x2t(const std::filesystem::path& source,
                << "  <m_sFileTo>" << xml_escape(output.string()) << "</m_sFileTo>\n"
                << "  <m_nFormatFrom>129</m_nFormatFrom>\n"
                << "  <m_nFormatTo>513</m_nFormatTo>\n"
+               << "  <m_sFontDir>" << xml_escape(font_dir.string()) << "</m_sFontDir>\n"
+               << "  <m_sAllFontsPath>" << xml_escape(all_fonts.string()) << "</m_sAllFontsPath>\n"
+               << "  <m_sThemeDir>" << xml_escape(theme_dir.string()) << "</m_sThemeDir>\n"
                << "  <m_bIsNoBase64>true</m_bIsNoBase64>\n"
+               << "  <m_bDontSaveAdditional>true</m_bDontSaveAdditional>\n"
                << "</TaskQueueDataConvert>\n";
         if (!params.good()) {
             if (error_out) *error_out = "No se pudo escribir el XML de parámetros de x2t.";
