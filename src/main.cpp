@@ -3,6 +3,7 @@
 #include "core/path_sanitizer.hpp"
 #include "core/presentation_session.hpp"
 #include "core/presentation_host.hpp"
+#include "core/document_fingerprint.hpp"
 #include "core/presentation_viewport.hpp"
 #include "core/timer_engine.hpp"
 #include "core/utf8_paths.hpp"
@@ -663,9 +664,7 @@ int main(int argc, char** argv) {
         // is rewritten/reopened with a different slide sequence. The old
         // implementation refreshed thumbnails only when the path changed,
         // allowing stale page indices (e.g. page 5) to survive a 2-slide file.
-        static std::string indexed_document_path;
-        static std::uintmax_t indexed_document_size = 0;
-        static std::filesystem::file_time_type indexed_document_mtime{};
+        static mint_ink::DocumentFingerprint indexed_document_fingerprint;
         bool document_content_changed = false;
         if (detected->valid()) {
             std::error_code fingerprint_ec;
@@ -675,13 +674,8 @@ int main(int argc, char** argv) {
                 ? std::filesystem::file_time_type{}
                 : std::filesystem::last_write_time(detected->file_path, fingerprint_ec);
             if (!fingerprint_ec) {
-                document_content_changed =
-                    indexed_document_path != detected->file_path ||
-                    indexed_document_size != file_size ||
-                    indexed_document_mtime != file_mtime;
-                indexed_document_path = detected->file_path;
-                indexed_document_size = file_size;
-                indexed_document_mtime = file_mtime;
+                document_content_changed = indexed_document_fingerprint.observe(
+                    detected->file_path, file_size, file_mtime);
             }
         }
 
