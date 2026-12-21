@@ -27,6 +27,14 @@
     window.Asc.plugin.callCommand(function () {
       const presentation = Api.GetPresentation();
       const slides = presentation.GetAllSlides();
+      function hashInEditor(value) {
+        let hash = 2166136261;
+        for (let k = 0; k < value.length; k += 1) {
+          hash ^= value.charCodeAt(k);
+          hash = Math.imul(hash, 16777619);
+        }
+        return (hash >>> 0).toString(16).padStart(8, "0");
+      }
       const ids = [];
       const occurrences = Object.create(null);
       for (let i = 0; i < slides.length; i += 1) {
@@ -54,7 +62,7 @@
           } catch (e) {}
         }
         if (!identity) {
-          try { identity = "fingerprint-" + hashIdentity(JSON.stringify(slide.ToJSON())); }
+          try { identity = "fingerprint-" + hashInEditor(JSON.stringify(slide.ToJSON())); }
           catch (e) { identity = "position-" + i; }
         }
         const occurrence = occurrences[identity] || 0;
