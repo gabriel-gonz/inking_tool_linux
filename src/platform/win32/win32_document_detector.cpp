@@ -1,5 +1,6 @@
 #include "platform/document_detector.hpp"
 #include "core/document_title_parser.hpp"
+#include "core/presentation_host.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -192,27 +193,11 @@ std::optional<std::string> resolve_recent_by_stem(const std::string& stem, Docum
 }
 
 bool is_deckcraft_identity(const std::string& title, const std::string& class_name) {
-    const std::string t = to_lower_ascii(title);
-    const std::string c = to_lower_ascii(class_name);
-    return t.find("deckcraft") != std::string::npos ||
-           c.find("deckcraft") != std::string::npos;
+    return identify_presentation_host(title, class_name) == FocusedApp::DECKCRAFT;
 }
 
 bool looks_like_known_document_editor(const std::string& title, const std::string& class_name) {
-    const std::string t = to_lower_ascii(title);
-    const std::string c = to_lower_ascii(class_name);
-    return t.find("onlyoffice") != std::string::npos ||
-           t.find("desktopeditors") != std::string::npos ||
-           c.find("onlyoffice") != std::string::npos ||
-           c.find("desktopeditors") != std::string::npos ||
-           t.find("libreoffice impress") != std::string::npos ||
-           c.find("libreoffice-impress") != std::string::npos ||
-           c.find("impress") != std::string::npos ||
-           t.find("powerpoint") != std::string::npos ||
-           t.find("powerpnt") != std::string::npos ||
-           c.find("powerpoint") != std::string::npos ||
-           c.find("powerpnt") != std::string::npos ||
-           is_deckcraft_identity(title, class_name);
+    return is_known_presentation_host(title, class_name);
 }
 
 }  // namespace
