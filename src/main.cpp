@@ -392,6 +392,12 @@ int main(int argc, char** argv) {
                        platform_session.current_monitor(), anchor);
     };
 
+    auto save_config_and_sync_overlay_ui = [&]() {
+        (void)config_mgr.save(cfg);
+        sync_overlay_interactivity();
+        sync_timer_ui();
+    };
+
     auto reset_timer_and_sync_ui = [&]() {
         timer.reset();
         sync_timer_ui();
@@ -1270,9 +1276,7 @@ int main(int argc, char** argv) {
     ui_cbs.on_timer_visibility_changed = [&](bool visible) {
         timer.set_visible(visible);
         cfg.timer.visible_in_toolbar = visible;
-        (void)config_mgr.save(cfg);
-        sync_overlay_interactivity();
-        sync_timer_ui();
+        save_config_and_sync_overlay_ui();
     };
     ui_cbs.on_timer_config_visibility = [&](bool open) {
         timer_hud.set_suspended(open);
@@ -1282,15 +1286,11 @@ int main(int argc, char** argv) {
     };
     ui_cbs.on_orientation_changed = [&](mint_ink::Orientation ori) {
         cfg.ui.orientation = ori;
-        (void)config_mgr.save(cfg);
-        sync_overlay_interactivity();
-        sync_timer_ui();
+        save_config_and_sync_overlay_ui();
     };
     ui_cbs.on_collapsed_changed = [&](bool col) {
         cfg.ui.collapsed = col;
-        (void)config_mgr.save(cfg);
-        sync_overlay_interactivity();
-        sync_timer_ui();
+        save_config_and_sync_overlay_ui();
     };
     ui_cbs.on_moved = [&](int x, int y, int, int) {
         cfg.ui.toolbar_x = x;
