@@ -323,7 +323,7 @@ FocusedApp GlobalHotkeys::detect_focused_app(Display* dpy) {
     }
 
     identity += window_title(dpy, identity_window);
-    return classify_identity(identity);
+    return identify_focused_app(identity, {});
 }
 
 }  // namespace mint_ink
