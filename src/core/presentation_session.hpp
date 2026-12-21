@@ -108,6 +108,9 @@ public:
     [[nodiscard]] std::filesystem::path annotated_output_path() const;
 
 private:
+    // Applies the selected page identity and restores its saved ink to the canvas.
+    void activate_page(int page, CanvasState& canvas);
+
     DetectedDocument document_{};
     int current_page_{1};
     int total_pages_{0};
