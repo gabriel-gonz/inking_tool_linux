@@ -1,4 +1,5 @@
 #include "platform/x11/global_hotkeys.hpp"
+#include "core/presentation_host.hpp"
 
 #include <X11/extensions/XTest.h>
 #include <X11/Xatom.h>
