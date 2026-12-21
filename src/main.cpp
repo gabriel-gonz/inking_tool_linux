@@ -811,22 +811,26 @@ int main(int argc, char** argv) {
         }, task);
     };
 
-    auto navigate_presentation_page = [&](int delta) {
+    auto switch_presentation_page_directly = [&](int page) {
         if (!presentation.has_document()) return;
         const auto mon = platform_session.current_monitor();
+        const auto& doc = presentation.document();
+        const auto viewport = mint_ink::make_presentation_viewport(
+            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+            mon.x, mon.y, mon.width, mon.height);
+        presentation.switch_page(
+            page, canvas, mon.width, mon.height,
+            viewport.x, viewport.y, viewport.width, viewport.height);
+        toolbar.sync_presentation_status(
+            true, is_pptx_document(), doc.display_name,
+            presentation.current_page(), presentation.total_pages());
+        redraw_canvas();
+    };
+
+    auto navigate_presentation_page = [&](int delta) {
+        if (!presentation.has_document()) return;
         if (page_matcher.page_count() == 0) {
-            const auto& doc = presentation.document();
-            const auto viewport = mint_ink::make_presentation_viewport(
-                doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-                mon.x, mon.y, mon.width, mon.height);
-            presentation.switch_page(
-                presentation.current_page() + delta, canvas,
-                mon.width, mon.height, viewport.x, viewport.y,
-                viewport.width, viewport.height);
-            toolbar.sync_presentation_status(
-                true, is_pptx_document(), doc.display_name,
-                presentation.current_page(), presentation.total_pages());
-            redraw_canvas();
+            switch_presentation_page_directly(presentation.current_page() + delta);
         } else {
             schedule_presentation_resync();
         }
@@ -1227,21 +1231,7 @@ int main(int argc, char** argv) {
     };
     ui_cbs.on_adjust_page = [&](int delta) {
         if (!presentation.has_document()) return;
-        const auto mon = platform_session.current_monitor();
-        const auto& doc = presentation.document();
-        const auto viewport = mint_ink::make_presentation_viewport(
-                    doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-                    mon.x, mon.y, mon.width, mon.height);
-                const int rx = viewport.x;
-                const int ry = viewport.y;
-                const int rw = viewport.width;
-                const int rh = viewport.height;
-        presentation.switch_page(presentation.current_page() + delta, canvas,
-                                 mon.width, mon.height, rx, ry, rw, rh);
-        toolbar.sync_presentation_status(true, is_pptx_document(), doc.display_name,
-                                         presentation.current_page(),
-                                         presentation.total_pages());
-        redraw_canvas();
+        switch_presentation_page_directly(presentation.current_page() + delta);
     };
     ui_cbs.on_timer_toggle_start_pause = [&]() {
         timer.toggle_start_pause();
