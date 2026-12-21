@@ -11,9 +11,10 @@ namespace mint_ink {
  *
  * Unlike DeckCraft, ONLYOFFICE does not expose a supported local API that
  * reports the document's dirty state. This adapter therefore sends the
- * application's normal Save shortcut and verifies that the target PPTX is
- * readable and its on-disk metadata has settled. It deliberately does not
- * claim that the editor acknowledged the save.
+ * application's normal Save shortcut and waits until the PPTX on disk is
+ * stable and its presentation.xml contains the same number of slides as the
+ * editor currently reports. It deliberately does not claim that the editor
+ * acknowledged the save.
  */
 class OnlyOfficeSaveAdapter {
 public:
