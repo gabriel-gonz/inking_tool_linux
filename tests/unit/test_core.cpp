@@ -15,6 +15,8 @@
 #include "ui/toolbar_layout.hpp"
 
 #include <gtest/gtest.h>
+
+#include <chrono>
 #include <sys/stat.h>
 
 #include <filesystem>
