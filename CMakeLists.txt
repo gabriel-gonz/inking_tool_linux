@@ -105,7 +105,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
             src/platform/x11/user_dirs.cpp
             src/platform/x11/x11_document_detector.cpp
             src/platform/deckcraft/deckcraft_adapter.cpp
-        src/platform/onlyoffice/onlyoffice_save_adapter.cpp
+            src/platform/onlyoffice/onlyoffice_adapter.cpp
+            src/platform/onlyoffice/onlyoffice_save_adapter.cpp
             src/platform/onlyoffice/onlyoffice_plugin_bridge.cpp
             src/ipc/dbus_controller.cpp
         )
