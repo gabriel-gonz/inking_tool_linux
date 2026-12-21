@@ -1260,9 +1260,7 @@ int main(int argc, char** argv) {
         switch_presentation_page_directly(presentation.current_page() + delta);
     };
     ui_cbs.on_timer_toggle_start_pause = [&]() {
-        timer.toggle_start_pause();
-        sync_timer_ui();
-        ensure_timer_loop();
+        toggle_timer_and_sync_ui();
     };
     ui_cbs.on_timer_reset = [&]() {
         reset_timer_and_sync_ui();
@@ -1490,9 +1488,7 @@ int main(int argc, char** argv) {
                 (void)redo_and_redraw();
                 break;
             case mint_ink::HotkeyAction::TIMER_TOGGLE_START_PAUSE:
-                timer.toggle_start_pause();
-                sync_timer_ui();
-                ensure_timer_loop();
+                toggle_timer_and_sync_ui();
                 break;
             case mint_ink::HotkeyAction::TIMER_RESET:
                 reset_timer_and_sync_ui();
