@@ -649,7 +649,7 @@ int main(int argc, char** argv) {
 
         const auto mon = platform_session.current_monitor();
         const auto viewport = mint_ink::make_presentation_viewport(
-            *detected.win_x, *detected.win_y, *detected.win_w, *detected.win_h,
+            detected->win_x, detected->win_y, detected->win_w, detected->win_h,
             mon.x, mon.y, mon.width, mon.height);
         const int rx = viewport.x;
         const int ry = viewport.y;
@@ -829,12 +829,12 @@ int main(int argc, char** argv) {
             if (page_matcher.page_count() == 0) {
                 const auto& doc = presentation.document();
                 const auto viewport = mint_ink::make_presentation_viewport(
-            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-            mon.x, mon.y, mon.width, mon.height);
-        const int rx = viewport.x;
-        const int ry = viewport.y;
-        const int rw = viewport.width;
-        const int rh = viewport.height;
+                    doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+                    mon.x, mon.y, mon.width, mon.height);
+                const int rx = viewport.x;
+                const int ry = viewport.y;
+                const int rw = viewport.width;
+                const int rh = viewport.height;
                 presentation.switch_page(presentation.current_page() - 1, canvas,
                                          mon.width, mon.height, rx, ry, rw, rh);
                 toolbar.sync_presentation_status(true, is_pptx_document(), doc.display_name,
@@ -858,12 +858,12 @@ int main(int argc, char** argv) {
             if (page_matcher.page_count() == 0) {
                 const auto& doc = presentation.document();
                 const auto viewport = mint_ink::make_presentation_viewport(
-            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-            mon.x, mon.y, mon.width, mon.height);
-        const int rx = viewport.x;
-        const int ry = viewport.y;
-        const int rw = viewport.width;
-        const int rh = viewport.height;
+                    doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+                    mon.x, mon.y, mon.width, mon.height);
+                const int rx = viewport.x;
+                const int ry = viewport.y;
+                const int rw = viewport.width;
+                const int rh = viewport.height;
                 presentation.switch_page(presentation.current_page() + 1, canvas,
                                          mon.width, mon.height, rx, ry, rw, rh);
                 toolbar.sync_presentation_status(true, is_pptx_document(), doc.display_name,
@@ -920,12 +920,12 @@ int main(int argc, char** argv) {
         const auto mon = platform_session.current_monitor();
         const auto& doc = presentation.document();
         const auto viewport = mint_ink::make_presentation_viewport(
-            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-            mon.x, mon.y, mon.width, mon.height);
-        const int rx = viewport.x;
-        const int ry = viewport.y;
-        const int rw = viewport.width;
-        const int rh = viewport.height;
+                    doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+                    mon.x, mon.y, mon.width, mon.height);
+                const int rx = viewport.x;
+                const int ry = viewport.y;
+                const int rw = viewport.width;
+                const int rh = viewport.height;
         const bool presentation_changed = presentation.switch_page_from_host(
             native_selection.page_number, native_selection.slide_ids, canvas, mon.width, mon.height,
             rx, ry, rw, rh);
@@ -1162,12 +1162,12 @@ int main(int argc, char** argv) {
             const auto mon = platform_session.current_monitor();
             const auto& doc = presentation.document();
             const auto viewport = mint_ink::make_presentation_viewport(
-            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-            mon.x, mon.y, mon.width, mon.height);
-        const int rx = viewport.x;
-        const int ry = viewport.y;
-        const int rw = viewport.width;
-        const int rh = viewport.height;
+                    doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+                    mon.x, mon.y, mon.width, mon.height);
+                const int rx = viewport.x;
+                const int ry = viewport.y;
+                const int rw = viewport.width;
+                const int rh = viewport.height;
             const bool presentation_changed = presentation.switch_page_from_host(
                 native_selection.page_number, native_selection.slide_ids, canvas, mon.width, mon.height,
                 rx, ry, rw, rh);
@@ -1234,12 +1234,12 @@ int main(int argc, char** argv) {
         const auto mon = platform_session.current_monitor();
         const auto& doc = presentation.document();
         const auto viewport = mint_ink::make_presentation_viewport(
-            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-            mon.x, mon.y, mon.width, mon.height);
-        const int rx = viewport.x;
-        const int ry = viewport.y;
-        const int rw = viewport.width;
-        const int rh = viewport.height;
+                    doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+                    mon.x, mon.y, mon.width, mon.height);
+                const int rx = viewport.x;
+                const int ry = viewport.y;
+                const int rw = viewport.width;
+                const int rh = viewport.height;
         presentation.sync_current_page(canvas, mon.width, mon.height, rx, ry, rw, rh);
 
         std::filesystem::path saved_path;
@@ -1255,12 +1255,12 @@ int main(int argc, char** argv) {
         const auto mon = platform_session.current_monitor();
         const auto& doc = presentation.document();
         const auto viewport = mint_ink::make_presentation_viewport(
-            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-            mon.x, mon.y, mon.width, mon.height);
-        const int rx = viewport.x;
-        const int ry = viewport.y;
-        const int rw = viewport.width;
-        const int rh = viewport.height;
+                    doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+                    mon.x, mon.y, mon.width, mon.height);
+                const int rx = viewport.x;
+                const int ry = viewport.y;
+                const int rw = viewport.width;
+                const int rh = viewport.height;
         presentation.switch_page(presentation.current_page() + delta, canvas,
                                  mon.width, mon.height, rx, ry, rw, rh);
         toolbar.sync_presentation_status(true, is_pptx_document(), doc.display_name,
@@ -1643,12 +1643,12 @@ int main(int argc, char** argv) {
                 const auto mon = platform_session.current_monitor();
                 const auto& doc = presentation.document();
                 const auto viewport = mint_ink::make_presentation_viewport(
-            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-            mon.x, mon.y, mon.width, mon.height);
-        const int rx = viewport.x;
-        const int ry = viewport.y;
-        const int rw = viewport.width;
-        const int rh = viewport.height;
+                    doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+                    mon.x, mon.y, mon.width, mon.height);
+                const int rx = viewport.x;
+                const int ry = viewport.y;
+                const int rw = viewport.width;
+                const int rh = viewport.height;
                 onlyoffice_plugin_event_received = true;
                 const bool remapped = presentation.switch_page_from_host(
                     target_page, slide_ids, canvas, mon.width, mon.height, rx, ry, rw, rh);
