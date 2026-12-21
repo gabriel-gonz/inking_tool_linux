@@ -26,7 +26,8 @@ public:
     [[nodiscard]] static Result request_save_and_wait(
         const std::string& expected_pptx,
         const std::function<void()>& send_save_shortcut,
-        std::chrono::milliseconds timeout = std::chrono::milliseconds{5000});
+        int expected_slide_count,
+        std::chrono::milliseconds timeout = std::chrono::milliseconds{8000});
 };
 
 }  // namespace mint_ink
