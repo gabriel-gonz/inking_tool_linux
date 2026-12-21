@@ -623,6 +623,13 @@ int main(int argc, char** argv) {
         }
         return presentation.document().display_name;
     };
+
+    auto sync_presentation_status = [&](bool has_document, bool is_pptx,
+                                        const std::string& document_name) {
+        toolbar.sync_presentation_status(
+            has_document, is_pptx, document_name,
+            presentation.current_page(), presentation.total_pages());
+    };
     auto reset_presentation_mode = [&]() {
         if (!presentation_mode_active || new_slide_in_progress) return;
         presentation_mode_active = false;
@@ -647,12 +654,8 @@ int main(int argc, char** argv) {
             if (!presentation.has_document()) {
                 reset_presentation_mode();
             }
-            toolbar.sync_presentation_status(
-                presentation.has_document(),
-                is_pptx_document(),
-                current_document_name(),
-                presentation.current_page(),
-                presentation.total_pages());
+            sync_presentation_status(
+                presentation.has_document(), is_pptx_document(), current_document_name());
             return;
         }
 
@@ -771,9 +774,7 @@ int main(int argc, char** argv) {
                 mint_ink::identify_presentation_host(detected->window_title, {}) ==
                 mint_ink::FocusedApp::ONLYOFFICE;
             if (is_onlyoffice_window && onlyoffice_plugin_event_received) {
-                toolbar.sync_presentation_status(
-                    true, is_pptx_document(), current_document_name(),
-                    presentation.current_page(), presentation.total_pages());
+                sync_presentation_status(true, is_pptx_document(), current_document_name());
                 return;
             }
 #endif
@@ -813,9 +814,7 @@ int main(int argc, char** argv) {
             }
         }
 
-        toolbar.sync_presentation_status(
-            true, is_pptx_document(), current_document_name(),
-            presentation.current_page(), presentation.total_pages());
+        sync_presentation_status(true, is_pptx_document(), current_document_name());
     };
 
     auto schedule_presentation_resync = [&]() {
@@ -851,9 +850,7 @@ int main(int argc, char** argv) {
         presentation.switch_page(
             page, canvas, mon.width, mon.height,
             viewport.x, viewport.y, viewport.width, viewport.height);
-        toolbar.sync_presentation_status(
-            true, is_pptx_document(), doc.display_name,
-            presentation.current_page(), presentation.total_pages());
+        sync_presentation_status(true, is_pptx_document(), doc.display_name);
         redraw_canvas();
     };
 
@@ -938,9 +935,7 @@ int main(int argc, char** argv) {
         const bool presentation_changed = presentation.switch_page_from_host(
             native_selection.page_number, native_selection.slide_ids, canvas, mon.width, mon.height,
             rx, ry, rw, rh);
-        toolbar.sync_presentation_status(
-            true, true, doc.display_name, presentation.current_page(),
-            presentation.total_pages());
+        sync_presentation_status(true, true, doc.display_name);
         if (presentation_changed || native_selection.page_number != previous_page) redraw_canvas();
 #endif
         return true;
@@ -1077,9 +1072,7 @@ int main(int argc, char** argv) {
             if (has_annotatable_doc) {
                 target_page = presentation.insert_page_after_current(
                     canvas, mon.width, mon.height, rx, ry, rw, rh);
-                toolbar.sync_presentation_status(
-                    true, is_pptx_document(), current_document_name(),
-                    presentation.current_page(), presentation.total_pages());
+                sync_presentation_status(true, is_pptx_document(), current_document_name());
                 redraw_canvas();
             }
             const int steps = mint_ink::presentation_navigation_steps(app, target_page);
@@ -1628,8 +1621,7 @@ int main(int argc, char** argv) {
                 onlyoffice_plugin_event_received = true;
                 const bool remapped = presentation.switch_page_from_host(
                     target_page, slide_ids, canvas, mon.width, mon.height, rx, ry, rw, rh);
-                toolbar.sync_presentation_status(true, true, doc.display_name,
-                    presentation.current_page(), presentation.total_pages());
+                sync_presentation_status(true, true, doc.display_name);
                 if (remapped || presentation.current_page() != previous_page) {
                     std::cerr << "Mint Ink: secuencia ONLYOFFICE sincronizada; página "
                               << previous_page << " -> " << presentation.current_page()
