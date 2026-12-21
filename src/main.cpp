@@ -1634,21 +1634,23 @@ int main(int argc, char** argv) {
             // GSocketService invokes its callback from a worker thread. Move
             // every presentation/GTK mutation onto the GLib main context.
             auto* task = new std::function<void()>([&, slide_index_zero_based]() {
-                if (!presentation.has_document() ||
-                    presentation.document().format != mint_ink::DocumentFormat::PPTX) {
-                    return;
-                }
-                std::string title = presentation.document().window_title;
-                std::transform(title.begin(), title.end(), title.begin(),
-                               [](unsigned char ch) {
-                                   return static_cast<char>(std::tolower(ch));
-                               });
-                if (title.find("onlyoffice") == std::string::npos &&
-                    title.find("desktopeditors") == std::string::npos) {
-                    return;
-                }
-
                 const int target_page = slide_index_zero_based + 1;
+                std::cerr << "Mint Ink: evento del plugin ONLYOFFICE recibido; índice="
+                          << slide_index_zero_based << ", diapositiva=" << target_page << "\\n";
+                if (!presentation.has_document()) {
+                    std::cerr << "Mint Ink: evento ignorado: no hay un documento de presentación "
+                                 "vinculado en PresentationSession.\\n";
+                    return;
+                }
+                if (presentation.document().format != mint_ink::DocumentFormat::PPTX) {
+                    std::cerr << "Mint Ink: evento ignorado: el documento vinculado no es PPTX; ruta="
+                              << presentation.document().file_path << "\\n";
+                    return;
+                }
+                // El evento solo puede originarse en el plugin de ONLYOFFICE.
+                // No dependemos del título de ventana, que puede variar según
+                // idioma, versión o nombre del documento.
+                
                 const int previous_page = presentation.current_page();
                 const auto mon = platform_session.current_monitor();
                 const auto& doc = presentation.document();
@@ -1664,9 +1666,13 @@ int main(int argc, char** argv) {
                     true, true, doc.display_name, presentation.current_page(),
                     presentation.total_pages());
                 if (presentation.current_page() != previous_page) {
-                    std::cerr << "Mint Ink: ONLYOFFICE plugin confirmó diapositiva "
-                              << target_page << "\\n";
+                    std::cerr << "Mint Ink: trazos sincronizados; página "
+                              << previous_page << " -> " << presentation.current_page()
+                              << ", páginas anotadas=" << presentation.pages().size() << "\\n";
                     redraw_canvas();
+                } else {
+                    std::cerr << "Mint Ink: evento recibido, pero la página activa ya era "
+                              << presentation.current_page() << "\\n";
                 }
             });
             g_idle_add(+[](gpointer data) -> gboolean {
