@@ -666,18 +666,26 @@ int main(int argc, char** argv) {
             viewport.x, viewport.y, viewport.width, viewport.height);
     };
 
+    auto apply_host_slide_selection = [&](int page_number,
+                                          const std::vector<std::string>& slide_ids,
+                                          const auto& monitor,
+                                          const auto& viewport) {
+        const int previous_page = presentation.current_page();
+        const bool presentation_changed = presentation.switch_page_from_host(
+            page_number, slide_ids, canvas,
+            monitor.width, monitor.height,
+            viewport.x, viewport.y, viewport.width, viewport.height);
+        if (presentation_changed || page_number != previous_page) {
+            redraw_canvas();
+        }
+    };
+
 #ifndef _WIN32
     auto apply_deckcraft_selection = [&](const mint_ink::DeckCraftSlideSelection& selection,
                                          const auto& monitor,
                                          const auto& viewport) {
-        const int previous_page = presentation.current_page();
-        const bool presentation_changed = presentation.switch_page_from_host(
-            selection.page_number, selection.slide_ids, canvas,
-            monitor.width, monitor.height,
-            viewport.x, viewport.y, viewport.width, viewport.height);
-        if (presentation_changed || selection.page_number != previous_page) {
-            redraw_canvas();
-        }
+        apply_host_slide_selection(
+            selection.page_number, selection.slide_ids, monitor, viewport);
     };
 #endif
     auto reset_presentation_mode = [&]() {
@@ -1190,14 +1198,11 @@ int main(int argc, char** argv) {
                     "dialog-warning");
                 return;
             }
-            const int previous_page = presentation.current_page();
             const auto mon = platform_session.current_monitor();
             const auto& doc = presentation.document();
             const auto viewport = make_document_viewport(doc, mon);
-            const bool presentation_changed = presentation.switch_page_from_host(
-                native_selection.page_number, native_selection.slide_ids, canvas, mon.width, mon.height,
-                viewport.x, viewport.y, viewport.width, viewport.height);
-            if (presentation_changed || previous_page != native_selection.page_number) redraw_canvas();
+            apply_host_slide_selection(
+                native_selection.page_number, native_selection.slide_ids, mon, viewport);
             sync_current_presentation_page();
         }
         // DeckCraft mantiene el documento en memoria. Antes de inyectar los
