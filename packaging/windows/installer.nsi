@@ -68,6 +68,15 @@ Section "Mint Ink Toolbar" SecMain
 
     File /r "${SRC_DIR}\*.*"
 
+    ; Instala el plugin en las ubicaciones oficiales de ONLYOFFICE Desktop Editors.
+    ; El nombre de carpeta es el GUID sin el prefijo "asc.".
+    IfFileExists "${SRC_DIR}\onlyoffice-plugin\config.json" 0 onlyoffice_plugin_done
+    SetOutPath "$PROGRAMFILES64\ONLYOFFICE\DesktopEditors\editors\sdkjs-plugins\{8B6C3D72-9E41-4B8B-A1F4-6D2F0C7A915E}"
+    File /r "${SRC_DIR}\onlyoffice-plugin\*.*"
+    SetOutPath "$LOCALAPPDATA\ONLYOFFICE\DesktopEditors\data\sdkjs-plugins\{8B6C3D72-9E41-4B8B-A1F4-6D2F0C7A915E}"
+    File /r "${SRC_DIR}\onlyoffice-plugin\*.*"
+onlyoffice_plugin_done:
+
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
     CreateDirectory "$SMPROGRAMS\${APP_NAME}"
@@ -101,8 +110,8 @@ Section "Uninstall"
     Delete "$DESKTOP\${APP_NAME}.lnk"
     RMDir /r "$SMPROGRAMS\${APP_NAME}"
     RMDir /r "$INSTDIR"
-    RMDir /r "$PROGRAMFILES64\\ONLYOFFICE\\DesktopEditors\\editors\\sdkjs-plugins\\{8B6C3D72-9E41-4B8B-A1F4-6D2F0C7A915E}"
-    RMDir /r "$LOCALAPPDATA\\ONLYOFFICE\\DesktopEditors\\data\\sdkjs-plugins\\{8B6C3D72-9E41-4B8B-A1F4-6D2F0C7A915E}"
+    RMDir /r "$PROGRAMFILES64\ONLYOFFICE\DesktopEditors\editors\sdkjs-plugins\{8B6C3D72-9E41-4B8B-A1F4-6D2F0C7A915E}"
+    RMDir /r "$LOCALAPPDATA\ONLYOFFICE\DesktopEditors\data\sdkjs-plugins\{8B6C3D72-9E41-4B8B-A1F4-6D2F0C7A915E}"
 
     DeleteRegKey HKLM "${UNINST_REG_KEY}"
     DeleteRegKey HKLM "${APP_REG_KEY}"
