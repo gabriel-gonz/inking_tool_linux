@@ -9,7 +9,6 @@
 #include <sstream>
 #include <string>
 #include <vector>
-#include <cstdlib>
 #ifdef _WIN32
 #include <io.h>
 #else
@@ -45,7 +44,7 @@ std::filesystem::path find_onlyoffice_x2t() {
 #ifdef _WIN32
     if (const char* program_files = std::getenv("ProgramFiles")) {
         candidates.emplace_back(std::filesystem::path(program_files) /
-                                "ONLYOFFICE/ DesktopEditors/converter/x2t.exe");
+                                "ONLYOFFICE/DesktopEditors/converter/x2t.exe");
         candidates.emplace_back(std::filesystem::path(program_files) /
                                 "ONLYOFFICE/DesktopEditors/converter/x2t.exe");
     }
