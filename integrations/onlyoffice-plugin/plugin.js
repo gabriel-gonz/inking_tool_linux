@@ -1,0 +1,1 @@
+/* The ONLYOFFICE desktop editor provides this SDK at runtime. */
