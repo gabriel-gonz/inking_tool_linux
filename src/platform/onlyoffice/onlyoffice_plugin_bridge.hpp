@@ -2,7 +2,9 @@
 
 #ifndef _WIN32
 #include <gio/gio.h>
-#include <functional>\n#include <string>\n#include <vector>
+#include <functional>
+#include <string>
+#include <vector>
 
 namespace mint_ink {
 
