@@ -7,14 +7,6 @@
   let requestInProgress = false;
   let pendingIndex = null;
   function showStatus(message) { detailElement.textContent = message; }
-  function hashIdentity(value) {
-    let hash = 2166136261;
-    for (let i = 0; i < value.length; i += 1) {
-      hash ^= value.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
-    }
-    return (hash >>> 0).toString(16).padStart(8, "0");
-  }
   function collectSlideState(requestedIndex) {
     if (requestInProgress) { pendingIndex = requestedIndex; return; }
     requestInProgress = true;
@@ -71,14 +63,17 @@
         ids.push(identity);
       }
       return { currentIndex: presentation.GetCurSlideIndex(), slideIds: ids };
-    }, false, true, function (state) {
+    }, false, false, function (state) {
       requestInProgress = false;
       if (!state || !Array.isArray(state.slideIds) || state.slideIds.length === 0) {
         showStatus("ONLYOFFICE no devolvió una secuencia válida de diapositivas.");
         return;
       }
-      const index = Number.isInteger(state.currentIndex) && state.currentIndex >= 0
-        ? state.currentIndex : requestedIndex;
+      // El evento onChangeCurrentSlide ya entrega el índice exacto (base cero).
+      // Usarlo evita que una consulta asíncrona devuelva un índice anterior.
+      // Solo el bootstrap inicial consulta GetCurSlideIndex().
+      const index = Number.isInteger(requestedIndex) && requestedIndex >= 0
+        ? requestedIndex : state.currentIndex;
       if (!Number.isInteger(index) || index < 0 || index >= state.slideIds.length) {
         showStatus("ONLYOFFICE devolvió un índice fuera de la secuencia.");
         return;
@@ -136,7 +131,7 @@
       eventMode = "event_onChangeCurrentSlide";
       this.event_onChangeCurrentSlide = onCurrentSlideChanged;
     }
-    collectSlideState(0);
+    collectSlideState(null);
   };
   window.Asc.plugin.button = function () {};
   window.Asc.plugin.onDestroy = function () {
