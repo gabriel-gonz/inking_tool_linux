@@ -219,9 +219,11 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
             ) or "(ninguna relación de diapositiva pudo resolverse)"
             raise RuntimeError(
                 f"No se encontró la diapositiva {page_num} en la secuencia real del PPTX. "
+                f"Archivo de entrada: {src_pptx!r}. "
+                f"Páginas solicitadas por Mint Ink: {sorted(pages.keys())}. "
                 f"Ruta resuelta: {slide_xml_name!r}. Diapositivas reconocidas: {available}. "
-                "Comprueba que ppt/presentation.xml y ppt/_rels/presentation.xml.rels "
-                "contengan relaciones válidas."
+                "Comprueba que el documento activo detectado por Mint Ink sea el mismo "
+                "PPTX abierto en ONLYOFFICE y que sus relaciones OOXML sean válidas."
             )
         rels_name = posixpath.join(posixpath.dirname(slide_xml_name), "_rels",
                                    posixpath.basename(slide_xml_name) + ".rels")
