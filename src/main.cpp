@@ -348,6 +348,10 @@ int main(int argc, char** argv) {
         return changed;
     };
 
+    auto reset_timer_and_sync_ui = [&]() {
+        reset_timer_and_sync_ui();
+    };
+
     auto ensure_laser_loop = [&]() {
         if (laser_anim_source_id == 0 && !canvas.laser_points().empty()) {
             laser_anim_source_id = g_timeout_add(16, +[](gpointer data) -> gboolean {
@@ -537,8 +541,7 @@ int main(int argc, char** argv) {
         return true;
     };
     ipc_handlers.timer_reset = [&]() {
-        timer.reset();
-        sync_timer_ui();
+        reset_timer_and_sync_ui();
         return true;
     };
     ipc_handlers.timer_configure = [&](mint_ink::TimerMode m, uint32_t sec) {
@@ -1255,8 +1258,7 @@ int main(int argc, char** argv) {
         ensure_timer_loop();
     };
     ui_cbs.on_timer_reset = [&]() {
-        timer.reset();
-        sync_timer_ui();
+        reset_timer_and_sync_ui();
     };
     ui_cbs.on_timer_configured = [&](mint_ink::TimerMode m, uint32_t sec) {
         timer.configure(m, sec);
