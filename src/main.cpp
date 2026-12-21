@@ -274,6 +274,18 @@ int main(int argc, char** argv) {
                         mint_ink::TimerEngine::monotonic_now_ms());
     };
 
+    auto refresh_compositor_state_and_redraw = [&]() {
+        const bool was_active = platform_session.compositor_active();
+        platform_session.refresh_compositor_state();
+        const bool now_active = platform_session.compositor_active();
+        if (was_active && !now_active) {
+            renderer.set_static_snapshot(platform_session.capture_root_rect(platform_session.current_monitor()));
+        } else if (!was_active && now_active) {
+            renderer.clear_static_snapshot();
+        }
+        redraw_canvas();
+    };
+
     auto laser_bounds = [&](bool& valid, mint_ink::BoundingBox& box) {
         valid = false;
         for (const auto& pt : canvas.laser_points()) {
@@ -497,8 +509,7 @@ int main(int argc, char** argv) {
             return {};
         }
 
-        std::error_code ec;
-        std::filesystem::create_directories(sanitized.resolved_path.parent_path(), ec);
+        std::error_code ec;        std::filesystem::create_directories(sanitized.resolved_path.parent_path(), ec);
 
         toolbar.hide_for_snapshot(true);
         timer_hud.hide();
@@ -997,8 +1008,7 @@ int main(int argc, char** argv) {
     };
     auto send_deckcraft_new_page_shortcut = [&]() {
         send_shortcut("Control+Shift+N", "Control+Shift+n");
-    };
-    auto send_next_slide_key = [&]() {
+    };    auto send_next_slide_key = [&]() {
 #ifdef _WIN32
         mint_ink::GlobalHotkeys::send_virtual_key(VK_NEXT);
 #else
@@ -1497,8 +1507,7 @@ int main(int argc, char** argv) {
             case mint_ink::HotkeyAction::TIMER_TOGGLE_START_PAUSE:
                 toggle_timer_and_sync_ui();
                 break;
-            case mint_ink::HotkeyAction::TIMER_RESET:
-                reset_timer_and_sync_ui();
+            case mint_ink::HotkeyAction::TIMER_RESET:                reset_timer_and_sync_ui();
                 break;
         }
     };
@@ -1535,15 +1544,7 @@ int main(int argc, char** argv) {
             } else if (msg == WM_DISPLAYCHANGE) {
                 handle_display_configuration_changed();
             } else if (msg == WM_DWMCOMPOSITIONCHANGED) {
-                const bool was_active = platform_session.compositor_active();
-                platform_session.refresh_compositor_state();
-                const bool now_active = platform_session.compositor_active();
-                if (was_active && !now_active) {
-                    renderer.set_static_snapshot(platform_session.capture_root_rect(platform_session.current_monitor()));
-                } else if (!was_active && now_active) {
-                    renderer.clear_static_snapshot();
-                }
-                redraw_canvas();
+                refresh_compositor_state_and_redraw();
             }
             return false;
         });
@@ -1576,15 +1577,7 @@ int main(int argc, char** argv) {
             } else if (ev.type == Expose && ev.xexpose.count == 0) {
                 redraw_canvas();
             } else if (ev.type == platform_session.xfixes_event_base() + XFixesSelectionNotify) {
-                const bool was_active = platform_session.compositor_active();
-                platform_session.refresh_compositor_state();
-                const bool now_active = platform_session.compositor_active();
-                if (was_active && !now_active) {
-                    renderer.set_static_snapshot(platform_session.capture_root_rect(platform_session.current_monitor()));
-                } else if (!was_active && now_active) {
-                    renderer.clear_static_snapshot();
-                }
-                redraw_canvas();
+                refresh_compositor_state_and_redraw();
             } else if (ev.type == platform_session.xrandr_event_base() + RRScreenChangeNotify) {
                 XRRUpdateConfiguration(&ev);
                 handle_display_configuration_changed();
