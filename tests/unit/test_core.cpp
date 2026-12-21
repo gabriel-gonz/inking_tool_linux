@@ -6,6 +6,7 @@
 #include "core/presentation_session.hpp"
 #include "core/presentation_host.hpp"
 #include "core/presentation_viewport.hpp"
+#include "core/document_fingerprint.hpp"
 #include "core/slide_identity_reconciler.hpp"
 #include "core/timer_engine.hpp"
 #include "core/types.hpp"
@@ -68,6 +69,26 @@ TEST(PresentationHostTest, FocusedAppClassificationAlsoRecognizesWordCraft) {
     EXPECT_EQ(identify_focused_app("DeckCraft - Slides", "ai.storyteller.deckcraft"),
               FocusedApp::DECKCRAFT);
     EXPECT_EQ(identify_focused_app("Browser", "chrome"), FocusedApp::OTHER);
+}
+
+TEST(DocumentFingerprintTest, DetectsFirstObservationAndUnchangedFile) {
+    DocumentFingerprint fingerprint;
+    const auto modified = std::filesystem::file_time_type{} + std::chrono::seconds(1);
+
+    EXPECT_TRUE(fingerprint.observe("/tmp/deck.pptx", 1024, modified));
+    EXPECT_FALSE(fingerprint.observe("/tmp/deck.pptx", 1024, modified));
+}
+
+TEST(DocumentFingerprintTest, DetectsPathSizeAndModificationTimeChanges) {
+    DocumentFingerprint fingerprint;
+    const auto modified = std::filesystem::file_time_type{} + std::chrono::seconds(1);
+    const auto later = modified + std::chrono::seconds(1);
+
+    EXPECT_TRUE(fingerprint.observe("/tmp/first.pptx", 1024, modified));
+    EXPECT_TRUE(fingerprint.observe("/tmp/second.pptx", 1024, modified));
+    EXPECT_TRUE(fingerprint.observe("/tmp/second.pptx", 2048, modified));
+    EXPECT_TRUE(fingerprint.observe("/tmp/second.pptx", 2048, later));
+    EXPECT_FALSE(fingerprint.observe("/tmp/second.pptx", 2048, later));
 }
 
 TEST(PresentationViewportTest, ClipsWindowGeometryToMonitorCoordinates) {
