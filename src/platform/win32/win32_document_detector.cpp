@@ -229,13 +229,9 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         const std::string class_name = class_len > 0
             ? wide_to_utf8(std::wstring(class_w, static_cast<std::size_t>(class_len)))
             : std::string{};
-        const std::string lower_title = to_lower_ascii(title);
-        const std::string lower_class = to_lower_ascii(class_name);
-        const bool onlyoffice_window =
-            lower_title.find("onlyoffice") != std::string::npos ||
-            lower_title.find("desktopeditors") != std::string::npos ||
-            lower_class.find("onlyoffice") != std::string::npos ||
-            lower_class.find("desktopeditors") != std::string::npos;
+        const FocusedApp host = identify_presentation_host(title, class_name);
+        const bool resolves_document_stem =
+            host == FocusedApp::ONLYOFFICE || host == FocusedApp::POWERPOINT;
 
         std::error_code ec;
         std::optional<std::string> resolved;
@@ -253,9 +249,11 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
             if (!resolved) resolved = resolve_from_common_win_dirs(cand->filename);
         }
 
-        // Fallback para OnlyOffice cuando el título no trae extensión.
+        // PowerPoint y ONLYOFFICE suelen omitir la extensión del archivo
+        // en el título. Reutilizar la resolución por nombre base evita exigir
+        // una integración específica de PowerPoint para identificar el PPTX.
         std::string title_stem;
-        if (!resolved && onlyoffice_window) {
+        if (!resolved && resolves_document_stem) {
             title_stem = cand ? std::filesystem::path(cand->filename).stem().string()
                               : document_stem_from_title(title);
             if (title_stem.empty()) title_stem = document_stem_from_title(title);
@@ -267,12 +265,15 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
                 } else if (fmt == DocumentFormat::PPTX) {
                     resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PPTX);
                     if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PPTX);
-                } else if (fmt == DocumentFormat::PDF) {
+                } else if (fmt == DocumentFormat::PDF && host == FocusedApp::ONLYOFFICE) {
                     resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PDF);
                     if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PDF);
                 }
 
-                if (!resolved && fmt == DocumentFormat::UNKNOWN) {
+                // ONLYOFFICE también puede presentar PDFs sin extensión; no
+                // inferir PDF para PowerPoint a partir de un nombre ambiguo.
+                if (!resolved && fmt == DocumentFormat::UNKNOWN &&
+                    host == FocusedApp::ONLYOFFICE) {
                     resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PDF);
                     if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PDF);
                     if (resolved) fmt = DocumentFormat::PDF;
