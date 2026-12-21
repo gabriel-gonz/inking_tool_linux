@@ -6,20 +6,11 @@
   "variations": [
     {
       "description": "Reports the active presentation slide to Mint Ink Toolbar.",
-      "EditorsSupport": ["slide"],
-      "isDisplayedInViewer": false,
-      "type": "window",
-      "size": [360, 220],
-      "buttons": [
-        {
-          "text": "Cerrar",
-          "primary": false,
-          "isViewer": false,
-          "textLocale": {
-            "es": "Cerrar"
-          }
-        }
+      "EditorsSupport": [
+        "slide"
       ],
+      "isDisplayedInViewer": false,
+      "type": "panelRight",
       "url": "index.html"
     }
   ]
