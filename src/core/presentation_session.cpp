@@ -156,6 +156,21 @@ bool PresentationSession::switch_page_from_host(
         sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
     }
 
+    // En la primera sincronización no podemos deducir la identidad de
+    // páginas antiguas a partir de su índice. Solo la página que coincide
+    // con la selección confirmada por el host puede conservar su tinta.
+    // Las demás entradas legacy se descartan para evitar transferencias.
+    if (host_slide_ids_.empty()) {
+        std::map<int, PageAnnotations> confirmed_pages;
+        if (current_page_ == target) {
+            const auto current = pages_.find(current_page_);
+            if (current != pages_.end()) {
+                confirmed_pages.emplace(current->first, current->second);
+            }
+        }
+        pages_ = std::move(confirmed_pages);
+    }
+
     pages_ = SlideIdentityReconciler::reconcile(
         pages_, host_slide_ids_, host_slide_ids);
     host_slide_ids_ = host_slide_ids;
