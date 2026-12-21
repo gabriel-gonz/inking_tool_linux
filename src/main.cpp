@@ -349,7 +349,8 @@ int main(int argc, char** argv) {
     };
 
     auto reset_timer_and_sync_ui = [&]() {
-        reset_timer_and_sync_ui();
+        timer.reset();
+        sync_timer_ui();
     };
 
     auto ensure_laser_loop = [&]() {
@@ -1488,8 +1489,7 @@ int main(int argc, char** argv) {
                 ensure_timer_loop();
                 break;
             case mint_ink::HotkeyAction::TIMER_RESET:
-                timer.reset();
-                sync_timer_ui();
+                reset_timer_and_sync_ui();
                 break;
         }
     };
