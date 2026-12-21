@@ -9,8 +9,10 @@
 #include <sstream>
 #include <string>
 #include <vector>
-#ifndef _WIN32
 #include <cstdlib>
+#ifdef _WIN32
+#include <io.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -38,9 +40,21 @@ std::string shell_quote(const std::string& s) {
 #endif
 }
 
-#ifndef _WIN32
 std::filesystem::path find_onlyoffice_x2t() {
-    const std::vector<std::filesystem::path> candidates = {
+    std::vector<std::filesystem::path> candidates;
+#ifdef _WIN32
+    if (const char* program_files = std::getenv("ProgramFiles")) {
+        candidates.emplace_back(std::filesystem::path(program_files) /
+                                "ONLYOFFICE/ DesktopEditors/converter/x2t.exe");
+        candidates.emplace_back(std::filesystem::path(program_files) /
+                                "ONLYOFFICE/DesktopEditors/converter/x2t.exe");
+    }
+    if (const char* program_files_x86 = std::getenv("ProgramFiles(x86)")) {
+        candidates.emplace_back(std::filesystem::path(program_files_x86) /
+                                "ONLYOFFICE/DesktopEditors/converter/x2t.exe");
+    }
+#else
+    candidates = {
         "/opt/onlyoffice/desktopeditors/converter/x2t",
         "/usr/lib/onlyoffice/desktopeditors/converter/x2t",
         "/usr/share/onlyoffice/desktopeditors/converter/x2t",
@@ -48,10 +62,18 @@ std::filesystem::path find_onlyoffice_x2t() {
         "/var/lib/flatpak/app/org.onlyoffice.desktopeditors/current/active/files/opt/onlyoffice/desktopeditors/converter/x2t",
         "/usr/bin/x2t"
     };
+#endif
+
+    auto is_executable = [](const std::filesystem::path& path) {
+#ifdef _WIN32
+        return _access(path.string().c_str(), 0) == 0;
+#else
+        return ::access(path.c_str(), X_OK) == 0;
+#endif
+    };
     std::error_code ec;
     for (const auto& candidate : candidates) {
-        if (std::filesystem::is_regular_file(candidate, ec) &&
-            ::access(candidate.c_str(), X_OK) == 0) {
+        if (std::filesystem::is_regular_file(candidate, ec) && is_executable(candidate)) {
             return candidate;
         }
         ec.clear();
@@ -59,13 +81,21 @@ std::filesystem::path find_onlyoffice_x2t() {
 
     const char* path_env = std::getenv("PATH");
     if (path_env) {
+#ifdef _WIN32
+        constexpr char path_separator = ';';
+#else
+        constexpr char path_separator = ':';
+#endif
         std::stringstream paths(path_env);
         std::string directory;
-        while (std::getline(paths, directory, ':')) {
+        while (std::getline(paths, directory, path_separator)) {
             if (directory.empty()) continue;
+#ifdef _WIN32
+            const auto candidate = std::filesystem::path(directory) / "x2t.exe";
+#else
             const auto candidate = std::filesystem::path(directory) / "x2t";
-            if (std::filesystem::is_regular_file(candidate, ec) &&
-                ::access(candidate.c_str(), X_OK) == 0) {
+#endif
+            if (std::filesystem::is_regular_file(candidate, ec) && is_executable(candidate)) {
                 return candidate;
             }
             ec.clear();
@@ -81,34 +111,38 @@ bool convert_pptx_with_onlyoffice_x2t(const std::filesystem::path& source,
     if (x2t.empty()) {
         if (error_out) {
             *error_out = "No se encontró el conversor x2t de ONLYOFFICE. "
-                         "No se utilizará LibreOffice como alternativa.";
+                         "No se utilizará otro motor de oficina como alternativa.";
         }
         return false;
     }
 
-    // x2t se distribuye junto al motor de ONLYOFFICE Desktop Editors. Ejecutarlo
-    // desde su propio directorio permite resolver las bibliotecas compartidas
-    // que acompañan a la instalación.
+    // Ejecutar x2t desde su propio directorio permite resolver las bibliotecas
+    // compartidas que acompañan a la instalación de ONLYOFFICE Desktop Editors.
+#ifdef _WIN32
+    const std::string command =
+        "cd /d " + shell_quote(x2t.parent_path().string()) + " && " +
+        shell_quote(x2t.string()) + " " +
+        shell_quote(source.string()) + " " +
+        shell_quote(output.string()) + " >nul 2>nul";
+#else
     const std::string command =
         "cd " + shell_quote(x2t.parent_path().string()) + " && " +
         shell_quote(x2t.string()) + " " +
         shell_quote(source.string()) + " " +
-        shell_quote(output.string()) +
-        " >/dev/null 2>&1";
+        shell_quote(output.string()) + " >/dev/null 2>&1";
+#endif
     const int rc = std::system(command.c_str());
     std::error_code ec;
     if (rc != 0 || !std::filesystem::is_regular_file(output, ec) ||
         std::filesystem::file_size(output, ec) == 0) {
         if (error_out) {
             *error_out = "El conversor x2t de ONLYOFFICE no pudo generar el PDF "
-                         "de miniaturas (código de salida " + std::to_string(rc) + "). "
-                         "No se utilizará LibreOffice como alternativa.";
+                         "de miniaturas (código de salida " + std::to_string(rc) + ").";
         }
         return false;
     }
     return true;
 }
-#endif
 
 std::filesystem::path make_unique_temp_dir() {
     const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -140,25 +174,12 @@ bool ThumbnailLoader::load_thumbnails(const DetectedDocument& doc,
     if (doc.format == DocumentFormat::PPTX) {
         const std::filesystem::path converted =
             tmp_dir / (std::filesystem::path(doc.file_path).stem().string() + ".pdf");
-#ifdef _WIN32
-        const std::string cmd = "soffice --headless --convert-to pdf --outdir " +
-                                shell_quote(tmp_dir.string()) + " " +
-                                shell_quote(doc.file_path) + " >nul 2>nul";
-        const int rc = std::system(cmd.c_str());
-        std::error_code ec;
-        if (rc != 0 || !std::filesystem::exists(converted, ec)) {
-            cleanup();
-            if (error_out) *error_out = "No se pudo convertir el PPTX para generar miniaturas.";
-            return false;
-        }
-#else
         std::string conversion_error;
         if (!convert_pptx_with_onlyoffice_x2t(doc.file_path, converted, &conversion_error)) {
             cleanup();
             if (error_out) *error_out = conversion_error;
             return false;
         }
-#endif
         pdf_path = converted;
     }
 
