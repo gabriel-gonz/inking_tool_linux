@@ -105,13 +105,23 @@ DECKCRAFT_BIN="$(command -v deckcraft || true)"
 # If the control endpoint is already active, reuse the running DeckCraft
 # instance's normal single-instance file-open path.
 if command -v deckcraft-cli >/dev/null 2>&1 &&
-   deckcraft-cli app --method ui.inspect '{}' >/dev/null 2>&1; then
+   deckcraft-cli app --port 7979 --method ui.inspect '{}' >/dev/null 2>&1; then
+    # Reuse the controlled single instance. DeckCraft handles file arguments
+    # through its normal single-instance/open-file path.
     exec "$DECKCRAFT_BIN" "$@"
 fi
 
 # Never launch a second uncontrolled copy over an already-open presentation.
-# The user can close that old instance and reopen the file through this launcher.
-if command -v pgrep >/dev/null 2>&1 && pgrep -x deckcraft >/dev/null 2>&1; then
+# Check both the process name and its full command line: some package formats
+# expose a different comm name even though the executable is DeckCraft.
+deckcraft_running=false
+if command -v pgrep >/dev/null 2>&1; then
+    if pgrep -x deckcraft >/dev/null 2>&1 ||
+       pgrep -f '(^|/)deckcraft([[:space:]]|$)' >/dev/null 2>&1; then
+        deckcraft_running=true
+    fi
+fi
+if [[ "$deckcraft_running" == true ]]; then
     message="DeckCraft ya está abierto, pero no responde en el puerto de control 7979.\n\nCierra DeckCraft por completo y vuelve a abrir la presentación desde el menú o haciendo doble clic en el PPTX."
     if command -v zenity >/dev/null 2>&1; then
         zenity --warning --title="Mint Ink Toolbar" --text="$message" 2>/dev/null || true
@@ -134,17 +144,30 @@ awk -v wrapper="$WRAPPER" '
     /^\[/ { in_main=0 }
     in_main && /^Exec=/ && !replaced {
         original=substr($0, 6)
-        if (original ~ /^deckcraft([[:space:]]|$)/) {
-            sub(/^deckcraft[[:space:]]*/, "", original)
-        } else if (original ~ /^"[^"]*deckcraft"([[:space:]]|$)/) {
-            sub(/^"[^"]*deckcraft"[[:space:]]*/, "", original)
+        # Desktop Exec may use "deckcraft", /usr/bin/deckcraft, or a
+        # quoted absolute path. Replace only the executable token and retain
+        # every vendor argument and field code (%F, %U, etc.).
+        if (substr(original, 1, 1) == "\"") {
+            closing=index(substr(original, 2), "\"")
+            if (closing == 0) {
+                print "Exec=" original
+                next
+            }
+            executable=substr(original, 2, closing - 1)
+            remainder=substr(original, closing + 2)
         } else {
+            executable=original
+            sub(/[[:space:]].*$/, "", executable)
+            remainder=substr(original, length(executable) + 1)
+        }
+        basename=executable
+        sub(/^.*\//, "", basename)
+        if (basename != "deckcraft") {
             print "Exec=" original
             next
         }
-        # Keep vendor arguments and desktop field codes such as %F or %U.
-        if (original == "") print "Exec=\"" wrapper "\""
-        else print "Exec=\"" wrapper "\" " original
+        if (remainder == "") print "Exec=\"" wrapper "\""
+        else print "Exec=\"" wrapper "\"" remainder
         replaced=1
         next
     }
