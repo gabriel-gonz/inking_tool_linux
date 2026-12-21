@@ -451,6 +451,12 @@ int main(int argc, char** argv) {
         }
     };
 
+    auto handle_display_configuration_changed = [&]() {
+        toolbar.handle_screen_changed();
+        relocate_overlay_to_toolbar_monitor();
+        sync_overlay_interactivity();
+    };
+
     auto do_export_snapshot = [&](const std::string& requested_path,
                                   std::string& err_name,
                                   std::string& err_msg) -> std::string {
@@ -1515,9 +1521,7 @@ int main(int argc, char** argv) {
                     return true;
                 }
             } else if (msg == WM_DISPLAYCHANGE) {
-                toolbar.handle_screen_changed();
-                relocate_overlay_to_toolbar_monitor();
-                sync_overlay_interactivity();
+                handle_display_configuration_changed();
             } else if (msg == WM_DWMCOMPOSITIONCHANGED) {
                 const bool was_active = platform_session.compositor_active();
                 platform_session.refresh_compositor_state();
@@ -1571,9 +1575,7 @@ int main(int argc, char** argv) {
                 redraw_canvas();
             } else if (ev.type == platform_session.xrandr_event_base() + RRScreenChangeNotify) {
                 XRRUpdateConfiguration(&ev);
-                toolbar.handle_screen_changed();
-                relocate_overlay_to_toolbar_monitor();
-                sync_overlay_interactivity();
+                handle_display_configuration_changed();
             }
         }
     };
