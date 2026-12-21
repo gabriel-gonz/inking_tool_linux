@@ -26,7 +26,7 @@ ET.register_namespace("r", R)
 ET.register_namespace("", REL)
 
 
-def _slide_map(package, stable_slide_ids=None):
+def _slide_map(package, stable_slide_ids=None, prefer_persisted=True):
     """Map slide identity to package path, preserving presentation order.
 
     When UNO identities are supplied, they are authoritative. OOXML
@@ -51,7 +51,11 @@ def _slide_map(package, stable_slide_ids=None):
         )
         if path not in names:
             raise RuntimeError("No existe el archivo XML de una diapositiva: " + path)
-        ordered_slides.append((ooxml_id, path))
+        identity = ooxml_id
+        if prefer_persisted:
+            slide_root = ET.fromstring(package.read(path))
+            identity = slide_root.attrib.get("{" + MINT + "}slide-id") or ooxml_id
+        ordered_slides.append((identity, path))
 
     if stable_slide_ids is not None:
         ids = list(stable_slide_ids)
@@ -126,12 +130,25 @@ def restore_mint_ink_overlays(backup_path, target_path, source_slide_ids=None, t
                 # remains attached to the same slide across an insertion, then
                 # use UNO UUIDs for all subsequent saves.
                 before_slides = _slide_map(before)
-                current_ooxml = _slide_map(current)
+                before_ooxml = _slide_map(before, prefer_persisted=False)
+                current_ooxml = _slide_map(current, prefer_persisted=False)
                 current_slides = _slide_map(current, target_slide_ids)
                 target_by_path = {path: stable_id for stable_id, path in current_slides.items()}
                 source_to_target = {}
                 for source_id, source_path in before_slides.items():
-                    target_path = current_ooxml.get(source_id)
+                    # Preferred path: match the UUID embedded in the source
+                    # slide part to the current UNO sequence.
+                    if source_id in current_slides:
+                        source_to_target[source_id] = source_id
+                        continue
+                    # Migration path for PPTX files created before UUID
+                    # metadata was introduced. Retain OOXML slide ID matching
+                    # only for those legacy source pages.
+                    legacy_id = next(
+                        (key for key, value in before_ooxml.items() if value == source_path),
+                        None
+                    )
+                    target_path = current_ooxml.get(legacy_id)
                     if target_path in target_by_path:
                         source_to_target[source_id] = target_by_path[target_path]
             updates = {}
