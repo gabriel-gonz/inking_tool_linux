@@ -398,6 +398,16 @@ int main(int argc, char** argv) {
         sync_timer_ui();
     };
 
+    auto persist_timer_configuration_and_sync_ui = [&](mint_ink::TimerMode mode,
+                                                       uint32_t seconds) {
+        cfg.timer.default_mode = mode;
+        if (mode == mint_ink::TimerMode::COUNTDOWN) {
+            cfg.timer.default_countdown_sec = seconds;
+        }
+        (void)config_mgr.save(cfg);
+        sync_timer_ui();
+    };
+
     auto reset_timer_and_sync_ui = [&]() {
         timer.reset();
         sync_timer_ui();
@@ -569,11 +579,8 @@ int main(int argc, char** argv) {
     };
     ipc_handlers.timer_configure = [&](mint_ink::TimerMode m, uint32_t sec) {
         if (!timer.configure(m, sec)) return false;
-        cfg.timer.default_mode = m;
-        if (m == mint_ink::TimerMode::COUNTDOWN) cfg.timer.default_countdown_sec = sec;
-        (void)config_mgr.save(cfg);
+        persist_timer_configuration_and_sync_ui(m, sec);
         toolbar.set_timer_config_values(m, sec);
-        sync_timer_ui();
         return true;
     };
     ipc_handlers.get_timer_state = [&](std::string& mode, std::string& status, int64_t& display_ms, bool& running) {
@@ -1268,10 +1275,7 @@ int main(int argc, char** argv) {
     };
     ui_cbs.on_timer_configured = [&](mint_ink::TimerMode m, uint32_t sec) {
         timer.configure(m, sec);
-        cfg.timer.default_mode = m;
-        if (m == mint_ink::TimerMode::COUNTDOWN) cfg.timer.default_countdown_sec = sec;
-        (void)config_mgr.save(cfg);
-        sync_timer_ui();
+        persist_timer_configuration_and_sync_ui(m, sec);
     };
     ui_cbs.on_timer_visibility_changed = [&](bool visible) {
         timer.set_visible(visible);
