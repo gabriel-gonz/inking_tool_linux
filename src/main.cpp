@@ -416,6 +416,10 @@ int main(int argc, char** argv) {
         }
     };
 
+    auto toggle_timer_and_sync_ui = [&]() {
+        toggle_timer_and_sync_ui();
+    };
+
     auto relocate_overlay_to_toolbar_monitor = [&]() {
         int cx = 0, cy = 0;
         toolbar.center_position(cx, cy);
