@@ -665,6 +665,22 @@ int main(int argc, char** argv) {
             canvas, monitor.width, monitor.height,
             viewport.x, viewport.y, viewport.width, viewport.height);
     };
+
+#ifndef _WIN32
+    auto apply_deckcraft_selection = [&](const mint_ink::DeckCraftSlideSelection& selection,
+                                         const auto& monitor,
+                                         const auto& viewport) {
+        const int previous_page = presentation.current_page();
+        const bool presentation_changed = presentation.switch_page_from_host(
+            selection.page_number, selection.slide_ids, canvas,
+            monitor.width, monitor.height,
+            viewport.x, viewport.y, viewport.width, viewport.height);
+        if (presentation_changed || selection.page_number != previous_page) {
+            redraw_canvas();
+        }
+        return presentation_changed || selection.page_number != previous_page;
+    };
+#endif
     auto reset_presentation_mode = [&]() {
         if (!presentation_mode_active || new_slide_in_progress) return;
         presentation_mode_active = false;
@@ -789,11 +805,7 @@ int main(int argc, char** argv) {
             mint_ink::DeckCraftSlideSelection native_selection;
             if (mint_ink::DeckCraftAdapter::query_selection(
                     presentation.document().file_path, native_selection)) {
-                const int previous_page = presentation.current_page();
-                const bool presentation_changed = presentation.switch_page_from_host(
-                    native_selection.page_number, native_selection.slide_ids, canvas, mon.width, mon.height,
-                    rx, ry, rw, rh);
-                if (presentation_changed || native_selection.page_number != previous_page) redraw_canvas();
+                apply_deckcraft_selection(native_selection, mon, viewport);
             }
         } else
 #endif
@@ -953,19 +965,11 @@ int main(int argc, char** argv) {
             return false;
         }
 
-        const int previous_page = presentation.current_page();
         const auto mon = platform_session.current_monitor();
         const auto& doc = presentation.document();
         const auto viewport = make_document_viewport(doc, mon);
-                const int rx = viewport.x;
-                const int ry = viewport.y;
-                const int rw = viewport.width;
-                const int rh = viewport.height;
-        const bool presentation_changed = presentation.switch_page_from_host(
-            native_selection.page_number, native_selection.slide_ids, canvas, mon.width, mon.height,
-            rx, ry, rw, rh);
+        apply_deckcraft_selection(native_selection, mon, viewport);
         sync_presentation_status(true, true, doc.display_name);
-        if (presentation_changed || native_selection.page_number != previous_page) redraw_canvas();
 #endif
         return true;
     };
