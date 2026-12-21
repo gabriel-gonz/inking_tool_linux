@@ -94,6 +94,10 @@ public:
 
     void set_total_pages(int total_pages);
 
+    // Reconciles session indices with a freshly reloaded document sequence.
+    // Pages beyond the new end are discarded and the visible canvas is updated.
+    void reconcile_total_pages(int total_pages, CanvasState& canvas);
+
     [[nodiscard]] bool has_document() const noexcept { return document_.valid(); }
     [[nodiscard]] const DetectedDocument& document() const noexcept { return document_; }
     [[nodiscard]] int current_page() const noexcept { return current_page_; }
