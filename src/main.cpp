@@ -746,64 +746,28 @@ int main(int argc, char** argv) {
                 identity_lower.find("onlyoffice") != std::string::npos ||
                 identity_lower.find("desktopeditors") != std::string::npos;
 
-            // ONLYOFFICE tiene una interfaz con cinta superior y panel de
-            // miniaturas. Comparar toda la ventana con la diapositiva provoca
-            // que el matcher confunda el contenido o no detecte el clic.
-            // Limitamos la captura al área central del lienzo, excluyendo la
-            // mayor parte de la cinta y del panel lateral. Esta rama es
-            // deliberadamente específica de ONLYOFFICE; DeckCraft conserva
-            // su selección nativa y su flujo actual sin modificaciones.
-            int capture_x = rx;
-            int capture_y = ry;
-            int capture_w = rw;
-            int capture_h = rh;
-            if (is_onlyoffice) {
-                capture_x = rx + static_cast<int>(std::lround(rw * 0.18));
-                capture_y = ry + static_cast<int>(std::lround(rh * 0.14));
-                capture_w = static_cast<int>(std::lround(rw * 0.78));
-                capture_h = static_cast<int>(std::lround(rh * 0.78));
-                capture_w = std::min(capture_w, mon.width - capture_x);
-                capture_h = std::min(capture_h, mon.height - capture_y);
+            // ONLYOFFICE no ofrece una API pública de selección en esta integración.
+            // Buscamos la diapositiva dentro de toda la ventana de la aplicación,
+            // sin asumir una posición fija para el lienzo.
+            const mint_ink::MonitorRect capture_rect{
+                mon.name, mon.x + rx, mon.y + ry, rw, rh, mon.primary};
+            cairo_surface_t* capture = platform_session.capture_root_rect(capture_rect);
+            if (capture) {
+                cairo_surface_flush(capture);
+                const auto* pixels = cairo_image_surface_get_data(capture);
+                const int capture_w = cairo_image_surface_get_width(capture);
+                const int capture_h = cairo_image_surface_get_height(capture);
+                const int stride = cairo_image_surface_get_stride(capture);
+                const auto matched = page_matcher.match_page_in_capture(
+                    pixels, capture_w, capture_h, stride);
+                cairo_surface_destroy(capture);
 
-                // Las miniaturas del PPTX se normalizan a 16:9. Recortar la
-                // región al mismo formato evita incluir paneles y barras.
-                if (capture_w > 0 && capture_h > 0) {
-                    const double target_ratio = 16.0 / 9.0;
-                    const double current_ratio =
-                        static_cast<double>(capture_w) / static_cast<double>(capture_h);
-                    if (current_ratio > target_ratio) {
-                        const int adjusted_w = static_cast<int>(capture_h * target_ratio);
-                        capture_x += (capture_w - adjusted_w) / 2;
-                        capture_w = adjusted_w;
-                    } else {
-                        const int adjusted_h = static_cast<int>(capture_w / target_ratio);
-                        capture_y += (capture_h - adjusted_h) / 2;
-                        capture_h = adjusted_h;
-                    }
-                }
-            }
-
-            if (capture_w > 20 && capture_h > 20) {
-                mint_ink::MonitorRect cap_rect{
-                    mon.name, mon.x + capture_x, mon.y + capture_y,
-                    capture_w, capture_h, mon.primary};
-                cairo_surface_t* cap = platform_session.capture_root_rect(cap_rect);
-                if (cap) {
-                    cairo_surface_flush(cap);
-                    const auto thumb = mint_ink::VisualPageMatcher::downsample_bgra(
-                        cairo_image_surface_get_data(cap),
-                        cairo_image_surface_get_width(cap),
-                        cairo_image_surface_get_height(cap),
-                        cairo_image_surface_get_stride(cap));
-                    cairo_surface_destroy(cap);
-                    if (auto matched = page_matcher.match_page(thumb)) {
-                        if (*matched != presentation.current_page()) {
-                            presentation.switch_page(
-                                *matched, canvas, mon.width, mon.height,
-                                rx, ry, rw, rh);
-                            redraw_canvas();
-                        }
-                    }
+                if (matched && *matched != presentation.current_page()) {
+                    std::cerr << "Mint Ink ONLYOFFICE: cambio visual de diapositiva "
+                              << presentation.current_page() << " -> " << *matched << "\n";
+                    presentation.switch_page(
+                        *matched, canvas, mon.width, mon.height, rx, ry, rw, rh);
+                    redraw_canvas();
                 }
             }
         }
