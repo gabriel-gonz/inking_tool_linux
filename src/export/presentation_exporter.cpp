@@ -133,53 +133,100 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
         if has_new_ink:
             touched.add(int(page_num))
 
-    # Remove previous MintInk media only for pages with a new rendered overlay.
-    # Empty pages are preserved: an empty Mint Ink canvas is not proof that
-    # the original PPTX had no historical annotation.
-    for name in zin.namelist():
-        base = os.path.basename(name)
-        if base.startswith("mint_ink_session_slide_") and base.lower().endswith(".png"):
-            try:
-                n = int(base[len("mint_ink_session_slide_"):-len(".png")])
-            except Exception:
-                continue
-            if n in touched:
-                skip_names.add(name)
-
-    # Clean only touched slides/rels of previous MintInk overlays.
+    # Preserve the previous session overlay on touched slides before installing
+    # the new one. The old picture is renamed as history and its relationship is
+    # redirected to a unique copy of its original PNG. This is essential because
+    # the new session PNG contains only strokes drawn in the current Mint Ink
+    # session; it does not contain annotations already embedded in the PPTX.
     for page_num in touched:
         slide_xml_name = slide_paths.get(page_num)
-        if not slide_xml_name:
+        if not slide_xml_name or slide_xml_name not in names:
             continue
+
         rels_name = posixpath.join(posixpath.dirname(slide_xml_name), "_rels",
                                    posixpath.basename(slide_xml_name) + ".rels")
-        if rels_name in names:
+        if rels_name in injected:
+            rels_root = ET.fromstring(injected[rels_name])
+        elif rels_name in names:
             rels_root = ET.fromstring(zin.read(rels_name))
-            removed_ids = set()
-            changed = False
-            for rel in list(rels_root):
-                target = rel.attrib.get("Target", "")
-                rid = rel.attrib.get("Id", "")
-                if "mint_ink_session_slide_" in target:
-                    removed_ids.add(rid)
-                    rels_root.remove(rel)
-                    changed = True
-            if changed:
-                injected[rels_name] = ET.tostring(rels_root, encoding="utf-8", xml_declaration=True)
-                skip_names.add(rels_name)
+        else:
+            rels_root = ET.Element(f"{{{NS_REL}}}Relationships")
 
-        if slide_xml_name in names:
-            slide_root = ET.fromstring(zin.read(slide_xml_name))
-            sp_tree = slide_root.find(f".//{{{NS_P}}}spTree")
-            if sp_tree is not None:
-                changed = False
-                for pic in list(sp_tree.findall(f"{{{NS_P}}}pic")):
-                    if is_mint_ink_pic(pic):
-                        sp_tree.remove(pic)
-                        changed = True
-                if changed:
-                    injected[slide_xml_name] = ET.tostring(slide_root, encoding="utf-8", xml_declaration=True)
-                    skip_names.add(slide_xml_name)
+        rel_by_id = {rel.attrib.get("Id"): rel for rel in list(rels_root)}
+        slide_root = ET.fromstring(
+            injected[slide_xml_name] if slide_xml_name in injected
+            else zin.read(slide_xml_name)
+        )
+        changed_slide = False
+        changed_rels = False
+        history_index = 1
+
+        for pic in slide_root.findall(f".//{{{NS_P}}}pic"):
+            c_nv_pr = pic.find(f".//{{{NS_P}}}cNvPr")
+            if c_nv_pr is None:
+                continue
+            old_name = c_nv_pr.attrib.get("name", "")
+            if not old_name.startswith("MintInk_Current_"):
+                continue
+
+            blip = pic.find(f".//{{{NS_A}}}blip")
+            embed = blip.attrib.get(f"{{{NS_R}}}embed") if blip is not None else None
+            rel = rel_by_id.get(embed)
+            if rel is None or rel.attrib.get("Type") != REL_IMAGE:
+                raise RuntimeError(
+                    f"No se puede preservar la anotación anterior {old_name}: "
+                    "su relación de imagen no existe."
+                )
+
+            target = rel.attrib.get("Target", "")
+            if not target or rel.attrib.get("TargetMode") == "External":
+                raise RuntimeError(
+                    f"No se puede preservar la anotación anterior {old_name}: "
+                    "su destino de imagen no es válido."
+                )
+            if target.startswith("/"):
+                old_media_path = posixpath.normpath(target.lstrip("/"))
+            else:
+                old_media_path = posixpath.normpath(
+                    posixpath.join(posixpath.dirname(slide_xml_name), target)
+                )
+            if old_media_path not in names and old_media_path not in injected:
+                raise RuntimeError(
+                    f"No se puede preservar la anotación anterior {old_name}: "
+                    f"no existe {old_media_path}."
+                )
+            old_media_data = (
+                injected[old_media_path] if old_media_path in injected
+                else zin.read(old_media_path)
+            )
+
+            while True:
+                history_media_name = (
+                    f"ppt/media/mint_ink_history_slide_{page_num}_{history_index}.png"
+                )
+                if history_media_name not in names and history_media_name not in injected:
+                    break
+                history_index += 1
+
+            injected[history_media_name] = old_media_data
+            rel.attrib["Target"] = posixpath.relpath(
+                history_media_name, posixpath.dirname(slide_xml_name)
+            )
+            c_nv_pr.attrib["name"] = f"MintInk_History_{page_num}_{history_index}"
+            history_index += 1
+            changed_slide = True
+            changed_rels = True
+
+        if changed_slide:
+            injected[slide_xml_name] = ET.tostring(
+                slide_root, encoding="utf-8", xml_declaration=True
+            )
+            skip_names.add(slide_xml_name)
+        if changed_rels:
+            injected[rels_name] = ET.tostring(
+                rels_root, encoding="utf-8", xml_declaration=True
+            )
+            skip_names.add(rels_name)
 
     # Drop helper keys from injected map.
     for k in [k for k in injected.keys() if k.startswith("__removed_ids__")]:
