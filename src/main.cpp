@@ -1630,13 +1630,13 @@ int main(int argc, char** argv) {
 
 #ifndef _WIN32
     mint_ink::OnlyOfficePluginBridge onlyoffice_plugin_bridge;
-    if (onlyoffice_plugin_bridge.start([&](int slide_index_zero_based) {
-            // GSocketService invokes its callback from a worker thread. Move
-            // every presentation/GTK mutation onto the GLib main context.
-            auto* task = new std::function<void()>([&, slide_index_zero_based]() {
+    if (onlyoffice_plugin_bridge.start([&](int slide_index_zero_based,
+                                                        const std::vector<std::string>& slide_ids) {
+            auto* task = new std::function<void()>([&, slide_index_zero_based, slide_ids]() {
                 const int target_page = slide_index_zero_based + 1;
                 std::cerr << "Mint Ink: evento del plugin ONLYOFFICE recibido; índice="
-                          << slide_index_zero_based << ", diapositiva=" << target_page << "\\n";
+                          << slide_index_zero_based << ", diapositiva=" << target_page
+                          << ", secuencia=" << slide_ids.size() << "\\n";
                 if (!presentation.has_document()) {
                     std::cerr << "Mint Ink: evento ignorado: no hay un documento de presentación "
                                  "vinculado en PresentationSession.\\n";
@@ -1647,10 +1647,6 @@ int main(int argc, char** argv) {
                               << presentation.document().file_path << "\\n";
                     return;
                 }
-                // El evento solo puede originarse en el plugin de ONLYOFFICE.
-                // No dependemos del título de ventana, que puede variar según
-                // idioma, versión o nombre del documento.
-                
                 const int previous_page = presentation.current_page();
                 const auto mon = platform_session.current_monitor();
                 const auto& doc = presentation.document();
@@ -1658,21 +1654,21 @@ int main(int argc, char** argv) {
                 const int ry = std::max(0, doc.win_y - mon.y);
                 const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
                 const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
-
                 onlyoffice_plugin_event_received = true;
-                presentation.switch_page(
-                    target_page, canvas, mon.width, mon.height, rx, ry, rw, rh);
-                toolbar.sync_presentation_status(
-                    true, true, doc.display_name, presentation.current_page(),
-                    presentation.total_pages());
-                if (presentation.current_page() != previous_page) {
-                    std::cerr << "Mint Ink: trazos sincronizados; página "
+                const bool remapped = presentation.switch_page_from_host(
+                    target_page, slide_ids, canvas, mon.width, mon.height, rx, ry, rw, rh);
+                toolbar.sync_presentation_status(true, true, doc.display_name,
+                    presentation.current_page(), presentation.total_pages());
+                if (remapped || presentation.current_page() != previous_page) {
+                    std::cerr << "Mint Ink: secuencia ONLYOFFICE sincronizada; página "
                               << previous_page << " -> " << presentation.current_page()
+                              << ", diapositivas=" << presentation.total_pages()
                               << ", páginas anotadas=" << presentation.pages().size() << "\\n";
                     redraw_canvas();
                 } else {
-                    std::cerr << "Mint Ink: evento recibido, pero la página activa ya era "
-                              << presentation.current_page() << "\\n";
+                    std::cerr << "Mint Ink: secuencia recibida; página activa="
+                              << presentation.current_page() << ", diapositivas="
+                              << presentation.total_pages() << "\\n";
                 }
             });
             g_idle_add(+[](gpointer data) -> gboolean {
