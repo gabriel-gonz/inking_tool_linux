@@ -2,6 +2,7 @@
 #include "core/config_manager.hpp"
 #include "core/path_sanitizer.hpp"
 #include "core/presentation_session.hpp"
+#include "core/presentation_host.hpp"
 #include "core/timer_engine.hpp"
 #include "core/utf8_paths.hpp"
 #include "core/visual_page_matcher.hpp"
@@ -626,12 +627,9 @@ int main(int argc, char** argv) {
         detected_document_available = true;
         detected_document_path_valid = detected->valid();
 #ifndef _WIN32
-        std::string detected_identity = detected->window_title;
-        std::transform(detected_identity.begin(), detected_identity.end(),
-                       detected_identity.begin(),
-                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
         detected_document_is_deckcraft =
-            detected_identity.find("deckcraft") != std::string::npos ||
+            mint_ink::identify_presentation_host(detected->window_title, {}) ==
+                mint_ink::FocusedApp::DECKCRAFT ||
             mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display()) ==
                 mint_ink::FocusedApp::DECKCRAFT ||
             presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT;
@@ -716,12 +714,9 @@ int main(int argc, char** argv) {
         // DeckCraft proporciona la selección exacta mediante su API nativa.
         // No usar comparación visual en esta aplicación: una miniatura ausente
         // o una transición de renderizado puede devolver una diapositiva errónea.
-        std::string detected_title_lower = detected->window_title;
-        std::transform(detected_title_lower.begin(), detected_title_lower.end(),
-                       detected_title_lower.begin(),
-                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
         const bool is_deckcraft =
-            detected_title_lower.find("deckcraft") != std::string::npos ||
+            mint_ink::identify_presentation_host(detected->window_title, {}) ==
+                mint_ink::FocusedApp::DECKCRAFT ||
             presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT ||
             mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display()) ==
                 mint_ink::FocusedApp::DECKCRAFT;
@@ -744,14 +739,9 @@ int main(int argc, char** argv) {
             // Once the official plugin has reported a slide, its native event
             // becomes authoritative. Visual matching remains a fallback only
             // until the first plugin event is received.
-            std::string title_for_plugin = detected->window_title;
-            std::transform(title_for_plugin.begin(), title_for_plugin.end(),
-                           title_for_plugin.begin(), [](unsigned char ch) {
-                               return static_cast<char>(std::tolower(ch));
-                           });
             const bool is_onlyoffice_window =
-                title_for_plugin.find("onlyoffice") != std::string::npos ||
-                title_for_plugin.find("desktopeditors") != std::string::npos;
+                mint_ink::identify_presentation_host(detected->window_title, {}) ==
+                mint_ink::FocusedApp::ONLYOFFICE;
             if (is_onlyoffice_window && onlyoffice_plugin_event_received) {
                 toolbar.sync_presentation_status(
                     true, is_pptx_document(), current_document_name(),
@@ -759,15 +749,9 @@ int main(int argc, char** argv) {
                 return;
             }
 #endif
-            const std::string identity = detected->window_title;
-            std::string identity_lower = identity;
-            std::transform(identity_lower.begin(), identity_lower.end(),
-                           identity_lower.begin(), [](unsigned char ch) {
-                               return static_cast<char>(std::tolower(ch));
-                           });
             const bool is_onlyoffice =
-                identity_lower.find("onlyoffice") != std::string::npos ||
-                identity_lower.find("desktopeditors") != std::string::npos;
+                mint_ink::identify_presentation_host(detected->window_title, {}) ==
+                mint_ink::FocusedApp::ONLYOFFICE;
 
             // La geometría adaptativa se usa solo para ONLYOFFICE.
             // Las demás aplicaciones conservan la comparación de ventana anterior.
@@ -897,13 +881,10 @@ int main(int argc, char** argv) {
         // No consultar document() hasta confirmar que la sesión sigue activa.
         if (!presentation.has_document()) return true;
 
-        std::string session_title_lower = presentation.document().window_title;
-        std::transform(session_title_lower.begin(), session_title_lower.end(),
-                       session_title_lower.begin(),
-                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
         const bool is_deckcraft_session =
             detected_document_is_deckcraft ||
-            session_title_lower.find("deckcraft") != std::string::npos ||
+            mint_ink::identify_presentation_host(
+                presentation.document().window_title, {}) == mint_ink::FocusedApp::DECKCRAFT ||
             presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT ||
             focused_app() == mint_ink::FocusedApp::DECKCRAFT;
         if (!is_deckcraft_session ||
@@ -1191,13 +1172,9 @@ int main(int argc, char** argv) {
             }
         }
 
-        std::string onlyoffice_window_title = presentation.document().window_title;
-        std::transform(onlyoffice_window_title.begin(), onlyoffice_window_title.end(),
-                       onlyoffice_window_title.begin(),
-                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
         const bool onlyoffice_title_match =
-            onlyoffice_window_title.find("onlyoffice") != std::string::npos ||
-            onlyoffice_window_title.find("desktopeditors") != std::string::npos;
+            mint_ink::identify_presentation_host(
+                presentation.document().window_title, {}) == mint_ink::FocusedApp::ONLYOFFICE;
         const bool onlyoffice_save_target =
             focused_app() == mint_ink::FocusedApp::ONLYOFFICE ||
             onlyoffice_title_match ||
@@ -1390,13 +1367,9 @@ int main(int argc, char** argv) {
             // camino de selección nativa de DeckCraft.
             if (presentation.has_document() &&
                 presentation.document().format == mint_ink::DocumentFormat::PPTX) {
-                std::string title_lower = presentation.document().window_title;
-                std::transform(title_lower.begin(), title_lower.end(),
-                               title_lower.begin(), [](unsigned char ch) {
-                                   return static_cast<char>(std::tolower(ch));
-                               });
-                if (title_lower.find("onlyoffice") != std::string::npos ||
-                    title_lower.find("desktopeditors") != std::string::npos) {
+                if (mint_ink::identify_presentation_host(
+                        presentation.document().window_title, {}) ==
+                    mint_ink::FocusedApp::ONLYOFFICE) {
                     detect_and_sync_presentation(true);
                 }
             }
