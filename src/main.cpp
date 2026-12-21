@@ -678,7 +678,6 @@ int main(int argc, char** argv) {
         if (presentation_changed || selection.page_number != previous_page) {
             redraw_canvas();
         }
-        return presentation_changed || selection.page_number != previous_page;
     };
 #endif
     auto reset_presentation_mode = [&]() {
