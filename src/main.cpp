@@ -1636,15 +1636,15 @@ int main(int argc, char** argv) {
                 const int target_page = slide_index_zero_based + 1;
                 std::cerr << "Mint Ink: evento del plugin ONLYOFFICE recibido; índice="
                           << slide_index_zero_based << ", diapositiva=" << target_page
-                          << ", secuencia=" << slide_ids.size() << "\\n";
+                          << ", secuencia=" << slide_ids.size() << "\n";
                 if (!presentation.has_document()) {
                     std::cerr << "Mint Ink: evento ignorado: no hay un documento de presentación "
-                                 "vinculado en PresentationSession.\\n";
+                                 "vinculado en PresentationSession.\n";
                     return;
                 }
                 if (presentation.document().format != mint_ink::DocumentFormat::PPTX) {
                     std::cerr << "Mint Ink: evento ignorado: el documento vinculado no es PPTX; ruta="
-                              << presentation.document().file_path << "\\n";
+                              << presentation.document().file_path << "\n";
                     return;
                 }
                 const int previous_page = presentation.current_page();
@@ -1663,12 +1663,12 @@ int main(int argc, char** argv) {
                     std::cerr << "Mint Ink: secuencia ONLYOFFICE sincronizada; página "
                               << previous_page << " -> " << presentation.current_page()
                               << ", diapositivas=" << presentation.total_pages()
-                              << ", páginas anotadas=" << presentation.pages().size() << "\\n";
+                              << ", páginas anotadas=" << presentation.pages().size() << "\n";
                     redraw_canvas();
                 } else {
                     std::cerr << "Mint Ink: secuencia recibida; página activa="
                               << presentation.current_page() << ", diapositivas="
-                              << presentation.total_pages() << "\\n";
+                              << presentation.total_pages() << "\n";
                 }
             });
             g_idle_add(+[](gpointer data) -> gboolean {
@@ -1678,10 +1678,10 @@ int main(int argc, char** argv) {
                 return G_SOURCE_REMOVE;
             }, task);
         })) {
-        std::cerr << "Mint Ink: puente del plugin ONLYOFFICE escuchando en 127.0.0.1:17643\\n";
+        std::cerr << "Mint Ink: puente del plugin ONLYOFFICE escuchando en 127.0.0.1:17643\n";
     } else {
         std::cerr << "Mint Ink: no se pudo iniciar el puente del plugin ONLYOFFICE; "
-                     "se conservará el match visual como alternativa.\\n";
+                     "se conservará el match visual como alternativa.\n";
     }
 #endif
 
