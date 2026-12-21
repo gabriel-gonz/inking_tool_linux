@@ -5,6 +5,7 @@
 #include "core/path_sanitizer.hpp"
 #include "core/presentation_session.hpp"
 #include "core/presentation_host.hpp"
+#include "core/presentation_viewport.hpp"
 #include "core/slide_identity_reconciler.hpp"
 #include "core/timer_engine.hpp"
 #include "core/types.hpp"
@@ -67,6 +68,24 @@ TEST(PresentationHostTest, FocusedAppClassificationAlsoRecognizesWordCraft) {
     EXPECT_EQ(identify_focused_app("DeckCraft - Slides", "ai.storyteller.deckcraft"),
               FocusedApp::DECKCRAFT);
     EXPECT_EQ(identify_focused_app("Browser", "chrome"), FocusedApp::OTHER);
+}
+
+TEST(PresentationViewportTest, ClipsWindowGeometryToMonitorCoordinates) {
+    const auto viewport = make_presentation_viewport(
+        250, 140, 900, 700, 100, 40, 1000, 800);
+    EXPECT_EQ(viewport.x, 150);
+    EXPECT_EQ(viewport.y, 100);
+    EXPECT_EQ(viewport.width, 850);
+    EXPECT_EQ(viewport.height, 700);
+}
+
+TEST(PresentationViewportTest, UsesFullMonitorWhenWindowSizeIsUnavailable) {
+    const auto viewport = make_presentation_viewport(
+        0, 0, 0, 0, 200, 100, 1200, 900);
+    EXPECT_EQ(viewport.x, 0);
+    EXPECT_EQ(viewport.y, 0);
+    EXPECT_EQ(viewport.width, 1200);
+    EXPECT_EQ(viewport.height, 900);
 }
 
 TEST(ConfigManagerTest, CreatesDefaultConfigWith0600Permissions) {
