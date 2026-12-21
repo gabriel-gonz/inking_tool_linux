@@ -116,15 +116,15 @@ std::optional<int> VisualPageMatcher::match_page_in_capture(
     // que pueda incluir la cinta o el panel de miniaturas.
     double best_score = min_ncc;
     int best_page = -1;
-    constexpr double scales[] = {0.42, 0.50, 0.58, 0.66, 0.74, 0.82, 0.90, 0.96};
+    constexpr double scales[] = {0.48, 0.62, 0.76, 0.90};
 
     for (double scale : scales) {
         const int crop_w = static_cast<int>(src_w * scale);
         const int crop_h = static_cast<int>(crop_w * 9.0 / 16.0);
         if (crop_w < 160 || crop_h < 90 || crop_h > src_h) continue;
 
-        const int step_x = std::max(12, crop_w / 10);
-        const int step_y = std::max(12, crop_h / 10);
+        const int step_x = std::max(16, crop_w / 6);
+        const int step_y = std::max(16, crop_h / 6);
         for (int y = 0; y + crop_h <= src_h; y += step_y) {
             for (int x = 0; x + crop_w <= src_w; x += step_x) {
                 GrayThumbnail candidate;
