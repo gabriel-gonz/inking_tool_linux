@@ -1,4 +1,5 @@
 #include "platform/win32/global_hotkeys.hpp"
+#include "core/presentation_host.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -77,35 +78,15 @@ INPUT make_key_input(WORD vk, bool key_up) {
     return input;
 }
 
-std::wstring to_lower_wide(std::wstring value) {
-    std::transform(value.begin(), value.end(), value.begin(), [](wchar_t c) {
-        return static_cast<wchar_t>(std::towlower(c));
-    });
-    return value;
-}
-
-FocusedApp classify_identity(const std::wstring& identity) {
-    const std::wstring lower = to_lower_wide(identity);
-    if (lower.find(L"deckcraft") != std::wstring::npos) {
-        return FocusedApp::DECKCRAFT;
-    }
-    if (lower.find(L"wordcraft") != std::wstring::npos) {
-        return FocusedApp::WORDCRAFT;
-    }
-    if (lower.find(L"powerpoint") != std::wstring::npos ||
-        lower.find(L"powerpnt") != std::wstring::npos) {
-        return FocusedApp::POWERPOINT;
-    }
-    if (lower.find(L"onlyoffice") != std::wstring::npos ||
-        lower.find(L"desktopeditors") != std::wstring::npos) {
-        return FocusedApp::ONLYOFFICE;
-    }
-    if (lower.find(L"libreoffice impress") != std::wstring::npos ||
-        lower.find(L"libreoffice-impress") != std::wstring::npos ||
-        lower.find(L"impress") != std::wstring::npos) {
-        return FocusedApp::LIBREOFFICE_IMPRESS;
-    }
-    return FocusedApp::OTHER;
+std::string wide_to_utf8(const std::wstring& value) {
+    if (value.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, value.data(),
+        static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
+    if (size <= 0) return {};
+    std::string result(static_cast<std::size_t>(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
+        result.data(), size, nullptr, nullptr);
+    return result;
 }
 
 }  // namespace
@@ -286,7 +267,7 @@ FocusedApp GlobalHotkeys::detect_focused_app() {
         identity += buffer;
     }
 
-    return classify_identity(identity);
+    return identify_focused_app(wide_to_utf8(identity), {});
 }
 
 }  // namespace mint_ink
