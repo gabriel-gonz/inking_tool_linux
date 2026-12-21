@@ -69,7 +69,7 @@ while IFS= read -r -d '' file; do
     fi
     if [[ -z "$DESKTOP_FILE" ]] &&
        grep -q '^Name=DeckCraft$' "$file" &&
-       grep -Eq '^Exec=.*deckcraft([[:space:]]|$)' "$file"; then
+       grep -Eq '^Exec=.*deckcraft("|[[:space:]]|$)' "$file"; then
         DESKTOP_FILE="$file"
     fi
 done < <(
