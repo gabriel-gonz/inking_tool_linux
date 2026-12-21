@@ -39,21 +39,33 @@
       "Evento nativo recibido: índice " + index +
       ". Enviando a Mint Ink Toolbar…"
     );
-    fetch(url, { method: "GET", mode: "cors", cache: "no-store" })
+    console.info("[Mint Ink] Enviando evento al puente local:", url);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 4000);
+    fetch(url, {
+      method: "GET",
+      mode: "cors",
+      cache: "no-store",
+      signal: controller.signal
+    })
       .then((response) => {
+        clearTimeout(timeoutId);
         if (!response.ok) throw new Error("HTTP " + response.status);
-        console.info("[Mint Ink] Slide event delivered to desktop toolbar.");
+        console.info("[Mint Ink] Slide event delivered to desktop toolbar; HTTP", response.status);
         showStatus(
-          "Evento enviado correctamente a Mint Ink. Diapositiva " +
-          (index + 1) + ". HTTP " + response.status + "."
+          "Envío correcto a Mint Ink. Diapositiva " + (index + 1) +
+          ". Respuesta HTTP " + response.status + "."
         );
       })
       .catch((error) => {
-        console.warn("[Mint Ink] Desktop bridge unavailable:", error.message);
+        clearTimeout(timeoutId);
+        const reason = error.name === "AbortError"
+          ? "tiempo de espera agotado (4 s)"
+          : error.message;
+        console.error("[Mint Ink] Falló el envío al puente local:", reason, error);
         showStatus(
-          "Evento nativo recibido (diapositiva " + (index + 1) +
-          "), pero falló el envío a Mint Ink: " + error.message +
-          ". Revisa CORS/acceso a la red local."
+          "No se pudo enviar el evento a Mint Ink: " + reason +
+          ". Comprueba el puente 127.0.0.1:17643."
         );
       });
   }
