@@ -10,6 +10,9 @@
 #include "graphics/cairo_renderer.hpp"
 #include "platform/document_detector.hpp"
 #ifndef _WIN32
+#include "platform/deckcraft/deckcraft_adapter.hpp"
+#endif
+#ifndef _WIN32
 #include "platform/onlyoffice/onlyoffice_save_adapter.hpp"
 #include "platform/onlyoffice/onlyoffice_plugin_bridge.hpp"
 #endif
@@ -725,17 +728,14 @@ int main(int argc, char** argv) {
                 mint_ink::FocusedApp::DECKCRAFT;
         if (is_deckcraft && detected_document_path_valid &&
             presentation.document().format == mint_ink::DocumentFormat::PPTX) {
-            int native_page = 0;
-            int native_total = 0;
-            std::vector<std::string> native_slide_ids;
-            if (mint_ink::DocumentDetector::get_deckcraft_selection(
-                    presentation.document().file_path, &native_page, &native_total,
-                    &native_slide_ids)) {
+            mint_ink::DeckCraftSlideSelection native_selection;
+            if (mint_ink::DeckCraftAdapter::query_selection(
+                    presentation.document().file_path, native_selection)) {
                 const int previous_page = presentation.current_page();
                 const bool presentation_changed = presentation.switch_page_from_host(
-                    native_page, native_slide_ids, canvas, mon.width, mon.height,
+                    native_selection.page_number, native_selection.slide_ids, canvas, mon.width, mon.height,
                     rx, ry, rw, rh);
-                if (presentation_changed || native_page != previous_page) redraw_canvas();
+                if (presentation_changed || native_selection.page_number != previous_page) redraw_canvas();
             }
         } else
 #endif
@@ -914,12 +914,9 @@ int main(int argc, char** argv) {
             return true;
         }
 
-        int native_page = 0;
-        int native_total = 0;
-        std::vector<std::string> native_slide_ids;
-        if (!mint_ink::DocumentDetector::get_deckcraft_selection(
-                presentation.document().file_path, &native_page, &native_total,
-                &native_slide_ids)) {
+        mint_ink::DeckCraftSlideSelection native_selection;
+            if (!mint_ink::DeckCraftAdapter::query_selection(
+                    presentation.document().file_path, native_selection)) {
             std::cerr << "Mint Ink Toolbar: no se pudo confirmar la diapositiva activa de DeckCraft; "
                          "se canceló el inicio del trazo para evitar asignarlo a otra página.\\n";
             show_desktop_notification(
@@ -937,12 +934,12 @@ int main(int argc, char** argv) {
         const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
         const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
         const bool presentation_changed = presentation.switch_page_from_host(
-            native_page, native_slide_ids, canvas, mon.width, mon.height,
+            native_selection.page_number, native_selection.slide_ids, canvas, mon.width, mon.height,
             rx, ry, rw, rh);
         toolbar.sync_presentation_status(
             true, true, doc.display_name, presentation.current_page(),
             presentation.total_pages());
-        if (presentation_changed || native_page != previous_page) redraw_canvas();
+        if (presentation_changed || native_selection.page_number != previous_page) redraw_canvas();
 #endif
         return true;
     };
@@ -1156,12 +1153,9 @@ int main(int argc, char** argv) {
              presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT);
         if (deckcraft_save_target &&
             presentation.document().format == mint_ink::DocumentFormat::PPTX) {
-            int native_page = 0;
-            int native_total = 0;
-            std::vector<std::string> native_slide_ids;
-            if (!mint_ink::DocumentDetector::get_deckcraft_selection(
-                    presentation.document().file_path, &native_page, &native_total,
-                    &native_slide_ids)) {
+            mint_ink::DeckCraftSlideSelection native_selection;
+            if (!mint_ink::DeckCraftAdapter::query_selection(
+                    presentation.document().file_path, native_selection)) {
                 show_desktop_notification(
                     "No se pudo identificar la diapositiva",
                     "DeckCraft no confirmó la selección actual. No se guardaron los trazos para evitar asignarlos a otra diapositiva.",
@@ -1176,9 +1170,9 @@ int main(int argc, char** argv) {
             const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
             const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
             const bool presentation_changed = presentation.switch_page_from_host(
-                native_page, native_slide_ids, canvas, mon.width, mon.height,
+                native_selection.page_number, native_selection.slide_ids, canvas, mon.width, mon.height,
                 rx, ry, rw, rh);
-            if (presentation_changed || previous_page != native_page) redraw_canvas();
+            if (presentation_changed || previous_page != native_selection.page_number) redraw_canvas();
             presentation.sync_current_page(canvas, mon.width, mon.height,
                                            rx, ry, rw, rh);
         }
@@ -1188,7 +1182,7 @@ int main(int argc, char** argv) {
         if (deckcraft_save_target &&
             presentation.document().format == mint_ink::DocumentFormat::PPTX) {
             std::string deckcraft_error;
-            if (!mint_ink::DocumentDetector::save_deckcraft_active_pptx(
+            if (!mint_ink::DeckCraftAdapter::save_active_pptx(
                     presentation.document().file_path, &deckcraft_error)) {
                 show_desktop_notification(
                     "No se pudo guardar en DeckCraft",
