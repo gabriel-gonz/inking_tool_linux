@@ -152,7 +152,8 @@ gboolean OnlyOfficePluginBridge::on_incoming(
     }
 
     int slide_index = -1;
-    if (!parse_slide_request(request, slide_index)) {
+    std::vector<std::string> slide_ids;
+    if (!parse_slide_request(request, slide_index, slide_ids)) {
         respond(connection, "403 Forbidden", "invalid-request");
         return TRUE;
     }
