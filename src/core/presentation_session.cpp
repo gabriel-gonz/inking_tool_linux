@@ -62,6 +62,20 @@ void PresentationSession::clear_document() {
     current_slide_id_.clear();
 }
 
+void PresentationSession::activate_page(int page, CanvasState& canvas) {
+    current_page_ = page;
+    current_slide_id_ = host_slide_ids_.size() >= static_cast<std::size_t>(page)
+        ? host_slide_ids_[static_cast<std::size_t>(page - 1)]
+        : std::string{};
+
+    const auto it = pages_.find(current_page_);
+    if (it != pages_.end()) {
+        canvas.replace_strokes(it->second.strokes);
+    } else {
+        canvas.replace_strokes({});
+    }
+}
+
 void PresentationSession::sync_current_page(const CanvasState& canvas,
                                               int canvas_w, int canvas_h,
                                               int ref_x, int ref_y, int ref_w, int ref_h) {
@@ -114,13 +128,7 @@ void PresentationSession::switch_page_from_host(
     if (total_pages_ > 0) target = std::min(target, total_pages_);
     if (target == current_page_) return;
 
-    current_page_ = target;
-    auto it = pages_.find(current_page_);
-    if (it != pages_.end()) {
-        canvas.replace_strokes(it->second.strokes);
-    } else {
-        canvas.replace_strokes({});
-    }
+    activate_page(target, canvas);
 }
 
 bool PresentationSession::switch_page_from_host(
@@ -176,12 +184,7 @@ bool PresentationSession::switch_page_from_host(
     host_slide_ids_ = host_slide_ids;
     total_pages_ = static_cast<int>(host_slide_ids.size());
 
-    current_page_ = target;
-    current_slide_id_ = host_slide_ids_[static_cast<std::size_t>(target - 1)];
-
-    auto it = pages_.find(current_page_);
-    if (it != pages_.end()) canvas.replace_strokes(it->second.strokes);
-    else canvas.replace_strokes({});
+    activate_page(target, canvas);
     return true;
 }
 
@@ -196,17 +199,7 @@ void PresentationSession::switch_page(int new_page, CanvasState& canvas,
     if (clamped == current_page_) return;
 
     sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
-    current_page_ = clamped;
-    current_slide_id_ = host_slide_ids_.size() >= static_cast<std::size_t>(clamped)
-        ? host_slide_ids_[static_cast<std::size_t>(clamped - 1)]
-        : std::string{};
-
-    auto it = pages_.find(current_page_);
-    if (it != pages_.end()) {
-        canvas.replace_strokes(it->second.strokes);
-    } else {
-        canvas.replace_strokes({});
-    }
+    activate_page(clamped, canvas);
 }
 
 int PresentationSession::insert_page_after_current(CanvasState& canvas,
@@ -258,14 +251,7 @@ void PresentationSession::reconcile_total_pages(int total_pages, CanvasState& ca
 
     total_pages_ = total_pages;
     if (current_page_ > total_pages_) {
-        current_page_ = total_pages_;
-        current_slide_id_ = host_slide_ids_.size() >= static_cast<std::size_t>(current_page_)
-            ? host_slide_ids_[static_cast<std::size_t>(current_page_ - 1)]
-            : std::string{};
-        const auto current = pages_.find(current_page_);
-        canvas.replace_strokes(current == pages_.end()
-            ? std::vector<VectorStroke>{}
-            : current->second.strokes);
+        activate_page(total_pages_, canvas);
     }
 
     // A reopened/replaced PPTX can have fewer slides than the previous
