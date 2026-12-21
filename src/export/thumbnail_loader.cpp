@@ -276,8 +276,8 @@ bool convert_pptx_with_onlyoffice_x2t(const std::filesystem::path& source,
         const std::string sandbox_script =
             "cd " + shell_quote(sandbox_converter) +
             " && LD_LIBRARY_PATH=" + shell_quote(sandbox_converter) +
-            " PATH=" + shell_quote(sandbox_converter) + ":\\"$PATH\\" " +
-            "./x2t \\"$1\\" > \\"$2\\" 2>&1";
+            " PATH=" + shell_quote(sandbox_converter) + ":\"$PATH\" " +
+            "./x2t \"$1\" > \"$2\" 2>&1";
         command =
             "flatpak run --command=sh org.onlyoffice.desktopeditors -c " +
             shell_quote(sandbox_script) + " mint-ink-x2t " +
@@ -287,7 +287,7 @@ bool convert_pptx_with_onlyoffice_x2t(const std::filesystem::path& source,
         command =
             "cd " + shell_quote(converter_dir) +
             " && LD_LIBRARY_PATH=" + shell_quote(converter_dir) +
-            " PATH=" + shell_quote(converter_dir) + ":\\"$PATH\\" " +
+            " PATH=" + shell_quote(converter_dir) + ":\"$PATH\" " +
             shell_quote(x2t.string()) + " " +
             shell_quote(params_file.string()) +
             " >" + shell_quote(log_file.string()) + " 2>&1";
