@@ -40,6 +40,22 @@ namespace mint_ink {
     return FocusedApp::OTHER;
 }
 
+// Clasificación completa del foco. WordCraft no es un anfitrión de
+// presentaciones, pero requiere una identidad propia para el comando «Nueva página».
+[[nodiscard]] inline FocusedApp identify_focused_app(
+    std::string_view title, std::string_view window_class) {
+    auto contains = [](std::string_view value, std::string_view token) {
+        std::string normalized(value);
+        std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return normalized.find(token) != std::string::npos;
+    };
+    if (contains(title, "wordcraft") || contains(window_class, "wordcraft")) {
+        return FocusedApp::WORDCRAFT;
+    }
+    return identify_presentation_host(title, window_class);
+}
+
 [[nodiscard]] inline bool is_known_presentation_host(
     std::string_view title, std::string_view window_class) {
     return identify_presentation_host(title, window_class) != FocusedApp::OTHER;
