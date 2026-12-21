@@ -13,8 +13,7 @@
 #include "platform/deckcraft/deckcraft_adapter.hpp"
 #endif
 #ifndef _WIN32
-#include "platform/onlyoffice/onlyoffice_save_adapter.hpp"
-#include "platform/onlyoffice/onlyoffice_plugin_bridge.hpp"
+#include "platform/onlyoffice/onlyoffice_adapter.hpp"
 #endif
 #include "platform/user_dirs.hpp"
 #include "ui/clipboard.hpp"
@@ -1217,7 +1216,7 @@ int main(int argc, char** argv) {
         if (onlyoffice_save_target &&
             presentation.document().format == mint_ink::DocumentFormat::PPTX) {
             std::string onlyoffice_path = presentation.document().file_path;
-            const auto save_result = mint_ink::OnlyOfficeSaveAdapter::request_save_and_wait(
+            const auto save_result = mint_ink::OnlyOfficeAdapter::request_save_and_wait(
                 onlyoffice_path,
                 [&]() { send_shortcut("Control+S", "Control+s"); },
                 presentation.total_pages());
@@ -1624,8 +1623,8 @@ int main(int argc, char** argv) {
 #endif
 
 #ifndef _WIN32
-    mint_ink::OnlyOfficePluginBridge onlyoffice_plugin_bridge;
-    if (onlyoffice_plugin_bridge.start([&](int slide_index_zero_based,
+    mint_ink::OnlyOfficeAdapter onlyoffice_adapter;
+    if (onlyoffice_adapter.start([&](int slide_index_zero_based,
                                                         const std::vector<std::string>& slide_ids) {
             auto* task = new std::function<void()>([&, slide_index_zero_based, slide_ids]() {
                 const int target_page = slide_index_zero_based + 1;
