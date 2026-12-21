@@ -320,6 +320,11 @@ int main(int argc, char** argv) {
         redraw_canvas();
     };
 
+    auto set_tool_and_sync_overlay = [&](mint_ink::ToolType tool) {
+        canvas.set_tool(tool);
+        sync_overlay_interactivity();
+    };
+
     auto ensure_laser_loop = [&]() {
         if (laser_anim_source_id == 0 && !canvas.laser_points().empty()) {
             laser_anim_source_id = g_timeout_add(16, +[](gpointer data) -> gboolean {
@@ -478,8 +483,7 @@ int main(int argc, char** argv) {
 
     mint_ink::DBusHandlers ipc_handlers{};
     ipc_handlers.set_tool = [&](mint_ink::ToolType t) {
-        canvas.set_tool(t);
-        sync_overlay_interactivity();
+        set_tool_and_sync_overlay(t);
         return true;
     };
     ipc_handlers.set_backdrop = [&](mint_ink::BackdropMode b) {
@@ -540,9 +544,8 @@ int main(int argc, char** argv) {
     };
     ipc_handlers.on_screen_locked = [&]() {
         canvas.cancel_active_stroke();
-        canvas.set_tool(mint_ink::ToolType::PASSTHROUGH);
+        set_tool_and_sync_overlay(mint_ink::ToolType::PASSTHROUGH);
         hotkeys.ungrab_all();
-        sync_overlay_interactivity();
     };
 
     if (!ipc.init_and_acquire_single_instance(ipc_handlers)) {
@@ -557,8 +560,7 @@ int main(int argc, char** argv) {
 
     mint_ink::ToolbarCallbacks ui_cbs{};
     ui_cbs.on_tool_selected = [&](mint_ink::ToolType t) {
-        canvas.set_tool(t);
-        sync_overlay_interactivity();
+        set_tool_and_sync_overlay(t);
     };
     ui_cbs.on_backdrop_toggled = [&](mint_ink::BackdropMode b) {
         canvas.set_backdrop(b);
@@ -1436,30 +1438,24 @@ int main(int argc, char** argv) {
     auto on_hotkey_action = [&](mint_ink::HotkeyAction act) {
         switch (act) {
             case mint_ink::HotkeyAction::TOGGLE_OVERLAY:
-                canvas.set_tool(canvas.active_tool() == mint_ink::ToolType::PASSTHROUGH
-                                    ? mint_ink::ToolType::PEN
-                                    : mint_ink::ToolType::PASSTHROUGH);
-                sync_overlay_interactivity();
+                set_tool_and_sync_overlay(canvas.active_tool() == mint_ink::ToolType::PASSTHROUGH
+                                              ? mint_ink::ToolType::PEN
+                                              : mint_ink::ToolType::PASSTHROUGH);
                 break;
             case mint_ink::HotkeyAction::TOOL_PASSTHROUGH:
-                canvas.set_tool(mint_ink::ToolType::PASSTHROUGH);
-                sync_overlay_interactivity();
+                set_tool_and_sync_overlay(mint_ink::ToolType::PASSTHROUGH);
                 break;
             case mint_ink::HotkeyAction::TOOL_PEN:
-                canvas.set_tool(mint_ink::ToolType::PEN);
-                sync_overlay_interactivity();
+                set_tool_and_sync_overlay(mint_ink::ToolType::PEN);
                 break;
             case mint_ink::HotkeyAction::TOOL_HIGHLIGHTER:
-                canvas.set_tool(mint_ink::ToolType::HIGHLIGHTER);
-                sync_overlay_interactivity();
+                set_tool_and_sync_overlay(mint_ink::ToolType::HIGHLIGHTER);
                 break;
             case mint_ink::HotkeyAction::TOOL_LASER:
-                canvas.set_tool(mint_ink::ToolType::LASER);
-                sync_overlay_interactivity();
+                set_tool_and_sync_overlay(mint_ink::ToolType::LASER);
                 break;
             case mint_ink::HotkeyAction::TOOL_ERASER:
-                canvas.set_tool(mint_ink::ToolType::ERASER_STROKE);
-                sync_overlay_interactivity();
+                set_tool_and_sync_overlay(mint_ink::ToolType::ERASER_STROKE);
                 break;
             case mint_ink::HotkeyAction::CLEAR_CANVAS:
                 canvas.clear_canvas();
@@ -1505,8 +1501,7 @@ int main(int argc, char** argv) {
             }
             if (msg == WM_KEYDOWN) {
                 if (wparam == VK_ESCAPE) {
-                    canvas.set_tool(mint_ink::ToolType::PASSTHROUGH);
-                    sync_overlay_interactivity();
+                    set_tool_and_sync_overlay(mint_ink::ToolType::PASSTHROUGH);
                     res = 0;
                     return true;
                 }
@@ -1554,8 +1549,7 @@ int main(int argc, char** argv) {
                 if (!hotkeys.handle_key_event(ev.xkey)) {
                     const KeySym ks = XLookupKeysym(&ev.xkey, 0);
                     if (ks == XK_Escape) {
-                        canvas.set_tool(mint_ink::ToolType::PASSTHROUGH);
-                        sync_overlay_interactivity();
+                        set_tool_and_sync_overlay(mint_ink::ToolType::PASSTHROUGH);
                     } else if (ks == XK_e || ks == XK_E) {
                         canvas.clear_canvas();
                         redraw_canvas();
