@@ -5,12 +5,12 @@
   "minVersion": "7.4.0",
   "variations": [
     {
-      "description": "Reports the active presentation slide to Mint Ink Toolbar.",
+      "description": "Synchronizes the active presentation slide with Mint Ink Toolbar in the background.",
       "EditorsSupport": [
         "slide"
       ],
       "isDisplayedInViewer": false,
-      "type": "panelRight",
+      "type": "system",
       "url": "index.html"
     }
   ]
