@@ -277,6 +277,26 @@ void PresentationSession::set_total_pages(int total_pages) {
     }
 }
 
+void PresentationSession::reconcile_total_pages(int total_pages, CanvasState& canvas) {
+    if (total_pages <= 0) return;
+
+    total_pages_ = total_pages;
+    if (current_page_ > total_pages_) {
+        current_page_ = total_pages_;
+        current_slide_id_ = host_slide_ids_.size() >= static_cast<std::size_t>(current_page_)
+            ? host_slide_ids_[static_cast<std::size_t>(current_page_ - 1)]
+            : std::string{};
+        const auto current = pages_.find(current_page_);
+        canvas.replace_strokes(current == pages_.end()
+            ? std::vector<VectorStroke>{}
+            : current->second.strokes);
+    }
+
+    // A reopened/replaced PPTX can have fewer slides than the previous
+    // document version. Never export annotations against non-existent indices.
+    pages_.erase(pages_.upper_bound(total_pages_), pages_.end());
+}
+
 bool PresentationSession::has_any_annotations() const noexcept {
     for (const auto& [page, ann] : pages_) {
         (void)page;
