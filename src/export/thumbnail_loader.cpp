@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -57,9 +58,34 @@ std::filesystem::path find_onlyoffice_x2t() {
         "/usr/lib/onlyoffice/desktopeditors/converter/x2t",
         "/usr/share/onlyoffice/desktopeditors/converter/x2t",
         "/snap/onlyoffice-desktopeditors/current/opt/onlyoffice/desktopeditors/converter/x2t",
-        "/var/lib/flatpak/app/org.onlyoffice.desktopeditors/current/active/files/opt/onlyoffice/desktopeditors/converter/x2t",
         "/usr/bin/x2t"
     };
+
+    // Resolver la ubicación real de la instalación Flatpak (puede variar por
+    // arquitectura, rama y commit). El binario se localizará en el host, pero
+    // se ejecutará dentro del sandbox.
+    {
+        FILE* pipe = ::popen(
+            "flatpak info --show-location org.onlyoffice.desktopeditors 2>/dev/null",
+            "r");
+        if (pipe) {
+            char buffer[4096] = {};
+            std::string location;
+            while (std::fgets(buffer, sizeof(buffer), pipe)) {
+                location += buffer;
+            }
+            ::pclose(pipe);
+            while (!location.empty() &&
+                   (location.back() == '\n' || location.back() == '\r')) {
+                location.pop_back();
+            }
+            if (!location.empty()) {
+                candidates.emplace_back(
+                    std::filesystem::path(location) /
+                    "files/bin/opt/onlyoffice/desktopeditors/converter/x2t");
+            }
+        }
+    }
 #endif
 
     auto is_executable = [](const std::filesystem::path& path) {
@@ -133,6 +159,9 @@ std::filesystem::path find_onlyoffice_allfonts(const std::filesystem::path& x2t)
     if (const char* home = std::getenv("HOME")) {
         candidates.emplace_back(std::filesystem::path(home) /
                                 ".local/share/onlyoffice/desktopeditors/data/fonts/AllFonts.js");
+        candidates.emplace_back(std::filesystem::path(home) /
+                                ".var/app/org.onlyoffice.desktopeditors/data/onlyoffice/"
+                                "desktopeditors/data/fonts/AllFonts.js");
     }
 #endif
 
@@ -234,13 +263,35 @@ bool convert_pptx_with_onlyoffice_x2t(const std::filesystem::path& source,
         shell_quote(params_file.string()) + " >" +
         shell_quote(log_file.string()) + " 2>&1";
 #else
-    const std::string command =
-        "cd " + shell_quote(converter_dir) +
-        " && LD_LIBRARY_PATH=" + shell_quote(converter_dir) +
-        " PATH=" + shell_quote(converter_dir) + ":\"$PATH\" " +
-        shell_quote(x2t.string()) + " " +
-        shell_quote(params_file.string()) + " >" +
-        shell_quote(log_file.string()) + " 2>&1";
+    const std::string flatpak_marker = "/flatpak/app/org.onlyoffice.desktopeditors/";
+    const bool is_flatpak = x2t.string().find(flatpak_marker) != std::string::npos;
+
+    std::string command;
+    if (is_flatpak) {
+        // ONLYOFFICE Flatpak tiene acceso al host y a /tmp. Por ello, el XML
+        // y los archivos de entrada/salida conservan sus rutas absolutas del
+        // host, mientras que x2t y sus bibliotecas se resuelven en el sandbox.
+        constexpr const char* sandbox_converter =
+            "/app/bin/opt/onlyoffice/desktopeditors/converter";
+        const std::string sandbox_script =
+            "cd " + shell_quote(sandbox_converter) +
+            " && LD_LIBRARY_PATH=" + shell_quote(sandbox_converter) +
+            " PATH=" + shell_quote(sandbox_converter) + ":\\"$PATH\\" " +
+            "./x2t \\"$1\\" > \\"$2\\" 2>&1";
+        command =
+            "flatpak run --command=sh org.onlyoffice.desktopeditors -c " +
+            shell_quote(sandbox_script) + " mint-ink-x2t " +
+            shell_quote(params_file.string()) + " " +
+            shell_quote(log_file.string());
+    } else {
+        command =
+            "cd " + shell_quote(converter_dir) +
+            " && LD_LIBRARY_PATH=" + shell_quote(converter_dir) +
+            " PATH=" + shell_quote(converter_dir) + ":\\"$PATH\\" " +
+            shell_quote(x2t.string()) + " " +
+            shell_quote(params_file.string()) +
+            " >" + shell_quote(log_file.string()) + " 2>&1";
+    }
 #endif
 
     const int rc = std::system(command.c_str());
