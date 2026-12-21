@@ -736,20 +736,73 @@ int main(int argc, char** argv) {
 #endif
         if (run_visual_match && !visual_match_suspended() &&
             page_matcher.page_count() > 0 && rw > 20 && rh > 20) {
-            mint_ink::MonitorRect cap_rect{mon.name, mon.x + rx, mon.y + ry, rw, rh, mon.primary};
-            cairo_surface_t* cap = platform_session.capture_root_rect(cap_rect);
-            if (cap) {
-                cairo_surface_flush(cap);
-                const auto thumb = mint_ink::VisualPageMatcher::downsample_bgra(
-                    cairo_image_surface_get_data(cap),
-                    cairo_image_surface_get_width(cap),
-                    cairo_image_surface_get_height(cap),
-                    cairo_image_surface_get_stride(cap));
-                cairo_surface_destroy(cap);
-                if (auto matched = page_matcher.match_page(thumb)) {
-                    if (*matched != presentation.current_page()) {
-                        presentation.switch_page(*matched, canvas, mon.width, mon.height, rx, ry, rw, rh);
-                        redraw_canvas();
+            const std::string identity = detected->window_title;
+            std::string identity_lower = identity;
+            std::transform(identity_lower.begin(), identity_lower.end(),
+                           identity_lower.begin(), [](unsigned char ch) {
+                               return static_cast<char>(std::tolower(ch));
+                           });
+            const bool is_onlyoffice =
+                identity_lower.find("onlyoffice") != std::string::npos ||
+                identity_lower.find("desktopeditors") != std::string::npos;
+
+            // ONLYOFFICE tiene una interfaz con cinta superior y panel de
+            // miniaturas. Comparar toda la ventana con la diapositiva provoca
+            // que el matcher confunda el contenido o no detecte el clic.
+            // Limitamos la captura al área central del lienzo, excluyendo la
+            // mayor parte de la cinta y del panel lateral. Esta rama es
+            // deliberadamente específica de ONLYOFFICE; DeckCraft conserva
+            // su selección nativa y su flujo actual sin modificaciones.
+            int capture_x = rx;
+            int capture_y = ry;
+            int capture_w = rw;
+            int capture_h = rh;
+            if (is_onlyoffice) {
+                capture_x = rx + static_cast<int>(std::lround(rw * 0.18));
+                capture_y = ry + static_cast<int>(std::lround(rh * 0.14));
+                capture_w = static_cast<int>(std::lround(rw * 0.78));
+                capture_h = static_cast<int>(std::lround(rh * 0.78));
+                capture_w = std::min(capture_w, mon.width - capture_x);
+                capture_h = std::min(capture_h, mon.height - capture_y);
+
+                // Las miniaturas del PPTX se normalizan a 16:9. Recortar la
+                // región al mismo formato evita incluir paneles y barras.
+                if (capture_w > 0 && capture_h > 0) {
+                    const double target_ratio = 16.0 / 9.0;
+                    const double current_ratio =
+                        static_cast<double>(capture_w) / static_cast<double>(capture_h);
+                    if (current_ratio > target_ratio) {
+                        const int adjusted_w = static_cast<int>(capture_h * target_ratio);
+                        capture_x += (capture_w - adjusted_w) / 2;
+                        capture_w = adjusted_w;
+                    } else {
+                        const int adjusted_h = static_cast<int>(capture_w / target_ratio);
+                        capture_y += (capture_h - adjusted_h) / 2;
+                        capture_h = adjusted_h;
+                    }
+                }
+            }
+
+            if (capture_w > 20 && capture_h > 20) {
+                mint_ink::MonitorRect cap_rect{
+                    mon.name, mon.x + capture_x, mon.y + capture_y,
+                    capture_w, capture_h, mon.primary};
+                cairo_surface_t* cap = platform_session.capture_root_rect(cap_rect);
+                if (cap) {
+                    cairo_surface_flush(cap);
+                    const auto thumb = mint_ink::VisualPageMatcher::downsample_bgra(
+                        cairo_image_surface_get_data(cap),
+                        cairo_image_surface_get_width(cap),
+                        cairo_image_surface_get_height(cap),
+                        cairo_image_surface_get_stride(cap));
+                    cairo_surface_destroy(cap);
+                    if (auto matched = page_matcher.match_page(thumb)) {
+                        if (*matched != presentation.current_page()) {
+                            presentation.switch_page(
+                                *matched, canvas, mon.width, mon.height,
+                                rx, ry, rw, rh);
+                            redraw_canvas();
+                        }
                     }
                 }
             }
@@ -1340,6 +1393,24 @@ int main(int argc, char** argv) {
                  incoming_tool == mint_ink::ToolType::ERASER_STROKE) &&
                 !sync_deckcraft_selection_before_ink()) {
                 return;
+            }
+
+            // ONLYOFFICE no ofrece aquí una API pública de selección como
+            // DeckCraft. Revalidamos visualmente la diapositiva justo antes
+            // del primer punto de tinta, además del sondeo periódico.
+            // Se identifica por el documento ya vinculado, sin alterar el
+            // camino de selección nativa de DeckCraft.
+            if (presentation.has_document() &&
+                presentation.document().format == mint_ink::DocumentFormat::PPTX) {
+                std::string title_lower = presentation.document().window_title;
+                std::transform(title_lower.begin(), title_lower.end(),
+                               title_lower.begin(), [](unsigned char ch) {
+                                   return static_cast<char>(std::tolower(ch));
+                               });
+                if (title_lower.find("onlyoffice") != std::string::npos ||
+                    title_lower.find("desktopeditors") != std::string::npos) {
+                    detect_and_sync_presentation(true);
+                }
             }
         }
 
