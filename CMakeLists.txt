@@ -149,6 +149,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
         DESTINATION ${CMAKE_INSTALL_DATADIR}/mint-ink-toolbar
         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
     )
+    # Plugin de sincronización ONLYOFFICE, incluido en .deb y en el staging de Windows.
+    install(DIRECTORY integrations/onlyoffice-plugin/
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/mint-ink-toolbar/onlyoffice-plugin
+    )
     install(FILES README.md
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/mint-ink-toolbar
     )
