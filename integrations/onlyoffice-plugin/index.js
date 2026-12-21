@@ -35,16 +35,25 @@
     // the plugin remains useful for diagnostics when Mint Ink is not running.
     const url = "http://127.0.0.1:17643/slide?index=" + index +
       "&token=mint-ink-onlyoffice-slide-sync-v1";
+    showStatus(
+      "Evento nativo recibido: índice " + index +
+      ". Enviando a Mint Ink Toolbar…"
+    );
     fetch(url, { method: "GET", mode: "cors", cache: "no-store" })
       .then((response) => {
         if (!response.ok) throw new Error("HTTP " + response.status);
         console.info("[Mint Ink] Slide event delivered to desktop toolbar.");
+        showStatus(
+          "Evento enviado correctamente a Mint Ink. Diapositiva " +
+          (index + 1) + ". HTTP " + response.status + "."
+        );
       })
       .catch((error) => {
         console.warn("[Mint Ink] Desktop bridge unavailable:", error.message);
         showStatus(
           "Evento nativo recibido (diapositiva " + (index + 1) +
-          "), pero Mint Ink Toolbar no respondió en 127.0.0.1:17643."
+          "), pero falló el envío a Mint Ink: " + error.message +
+          ". Revisa CORS/acceso a la red local."
         );
       });
   }
