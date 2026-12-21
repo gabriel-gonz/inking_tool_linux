@@ -326,7 +326,9 @@ int main(int argc, char** argv) {
     };
 
     auto clear_canvas_and_redraw = [&]() {
-        return clear_canvas_and_redraw();
+        const bool changed = canvas.clear_canvas();
+        redraw_canvas();
+        return changed;
     };
 
     auto ensure_laser_loop = [&]() {
@@ -501,9 +503,7 @@ int main(int argc, char** argv) {
         return true;
     };
     ipc_handlers.clear_canvas = [&]() {
-        const bool changed = canvas.clear_canvas();
-        redraw_canvas();
-        return changed;
+        return clear_canvas_and_redraw();
     };
     ipc_handlers.undo = [&]() {
         const bool ok = canvas.undo();
