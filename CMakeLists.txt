@@ -14,6 +14,7 @@ if(WIN32)
 endif()
 
 find_package(nlohmann_json REQUIRED)
+find_package(Threads REQUIRED)
 
 # 1. Núcleo lógico multiplataforma
 add_library(mint_ink_core STATIC
@@ -58,6 +59,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
         mint_ink_core
         PkgConfig::GTK3
         PkgConfig::CAIRO
+        Threads::Threads
     )
 
     if(WIN32)
