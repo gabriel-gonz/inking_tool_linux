@@ -325,6 +325,10 @@ int main(int argc, char** argv) {
         sync_overlay_interactivity();
     };
 
+    auto clear_canvas_and_redraw = [&]() {
+        return clear_canvas_and_redraw();
+    };
+
     auto ensure_laser_loop = [&]() {
         if (laser_anim_source_id == 0 && !canvas.laser_points().empty()) {
             laser_anim_source_id = g_timeout_add(16, +[](gpointer data) -> gboolean {
@@ -579,8 +583,7 @@ int main(int argc, char** argv) {
         redraw_canvas();
     };
     ui_cbs.on_clear = [&]() {
-        canvas.clear_canvas();
-        redraw_canvas();
+        (void)clear_canvas_and_redraw();
     };
     auto is_pptx_document = [&]() {
         if (detected_document_available) {
@@ -1458,8 +1461,7 @@ int main(int argc, char** argv) {
                 set_tool_and_sync_overlay(mint_ink::ToolType::ERASER_STROKE);
                 break;
             case mint_ink::HotkeyAction::CLEAR_CANVAS:
-                canvas.clear_canvas();
-                redraw_canvas();
+                (void)clear_canvas_and_redraw();
                 break;
             case mint_ink::HotkeyAction::UNDO:
                 canvas.undo();
@@ -1506,8 +1508,7 @@ int main(int argc, char** argv) {
                     return true;
                 }
                 if (wparam == 'E') {
-                    canvas.clear_canvas();
-                    redraw_canvas();
+                    (void)clear_canvas_and_redraw();
                     res = 0;
                     return true;
                 }
@@ -1551,8 +1552,7 @@ int main(int argc, char** argv) {
                     if (ks == XK_Escape) {
                         set_tool_and_sync_overlay(mint_ink::ToolType::PASSTHROUGH);
                     } else if (ks == XK_e || ks == XK_E) {
-                        canvas.clear_canvas();
-                        redraw_canvas();
+                        (void)clear_canvas_and_redraw();
                     }
                 }
             } else if (ev.type == Expose && ev.xexpose.count == 0) {
