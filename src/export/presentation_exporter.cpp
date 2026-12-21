@@ -44,7 +44,7 @@ std::filesystem::path make_export_temp_dir() {
 }
 
 const char* kPptxInjectPythonScript = R"PY(
-import json, os, posixpath, sys, zipfile
+import hashlib, json, os, posixpath, sys, zipfile
 import xml.etree.ElementTree as ET
 
 with open(sys.argv[1], "r", encoding="utf-8") as f:
@@ -133,35 +133,82 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
         if has_new_ink:
             touched.add(int(page_num))
 
-    # Preserve the previous session overlay on touched slides before installing
-    # the new one. The old picture is renamed as history and its relationship is
-    # redirected to a unique copy of its original PNG. This is essential because
-    # the new session PNG contains only strokes drawn in the current Mint Ink
-    # session; it does not contain annotations already embedded in the PPTX.
+    # Idempotency: repeated saves of the same session must not turn the
+    # exact same current overlay into another historical layer. Also collapse
+    # historical layers with identical image content on each touched slide.
     for page_num in touched:
         slide_xml_name = slide_paths.get(page_num)
         if not slide_xml_name or slide_xml_name not in names:
             continue
 
+        page_info = pages.get(page_num, {})
+        if isinstance(page_info, str):
+            new_png_path = page_info
+        else:
+            new_png_path = page_info.get("png", "")
+        if not new_png_path:
+            continue
+        with open(new_png_path, "rb") as new_png_file:
+            new_png_data = new_png_file.read()
+        new_png_hash = hashlib.sha256(new_png_data).digest()
+
         rels_name = posixpath.join(posixpath.dirname(slide_xml_name), "_rels",
                                    posixpath.basename(slide_xml_name) + ".rels")
-        if rels_name in injected:
-            rels_root = ET.fromstring(injected[rels_name])
-        elif rels_name in names:
-            rels_root = ET.fromstring(zin.read(rels_name))
-        else:
-            rels_root = ET.Element(f"{{{NS_REL}}}Relationships")
-
+        rels_root = ET.fromstring(
+            injected[rels_name] if rels_name in injected
+            else zin.read(rels_name) if rels_name in names
+            else f'<Relationships xmlns="{NS_REL}"/>'
+        )
         rel_by_id = {rel.attrib.get("Id"): rel for rel in list(rels_root)}
         slide_root = ET.fromstring(
             injected[slide_xml_name] if slide_xml_name in injected
             else zin.read(slide_xml_name)
         )
+        sp_tree = slide_root.find(f".//{{{NS_P}}}spTree")
+        if sp_tree is None:
+            continue
+
         changed_slide = False
         changed_rels = False
-        history_index = 1
+        seen_history_hashes = set()
 
-        for pic in slide_root.findall(f".//{{{NS_P}}}pic"):
+        # Remove duplicate historical pictures by image content, not by
+        # generated filenames or relationship IDs (which can vary per save).
+        for pic in list(sp_tree.findall(f"{{{NS_P}}}pic")):
+            c_nv_pr = pic.find(f".//{{{NS_P}}}cNvPr")
+            pic_name = c_nv_pr.attrib.get("name", "") if c_nv_pr is not None else ""
+            if not pic_name.startswith("MintInk_History_"):
+                continue
+            blip = pic.find(f".//{{{NS_A}}}blip")
+            embed = blip.attrib.get(f"{{{NS_R}}}embed") if blip is not None else None
+            rel = rel_by_id.get(embed)
+            if rel is None or rel.attrib.get("Type") != REL_IMAGE:
+                continue
+            target = rel.attrib.get("Target", "")
+            if not target or rel.attrib.get("TargetMode") == "External":
+                continue
+            media_path = (posixpath.normpath(target.lstrip("/")) if target.startswith("/")
+                          else posixpath.normpath(posixpath.join(posixpath.dirname(slide_xml_name), target)))
+            if media_path not in names and media_path not in injected:
+                continue
+            media_data = injected.get(media_path)
+            if media_data is None:
+                media_data = zin.read(media_path)
+            digest = hashlib.sha256(media_data).digest()
+            if digest in seen_history_hashes:
+                sp_tree.remove(pic)
+                rels_root.remove(rel)
+                rel_by_id.pop(embed, None)
+                changed_slide = True
+                changed_rels = True
+            else:
+                seen_history_hashes.add(digest)
+
+        # Preserve an older current overlay only when its pixels differ from
+        # the new session PNG. If they are identical, this is a repeated save:
+        # replace the current picture in place instead of archiving a duplicate.
+        history_index = 1
+        for pic in list(sp_tree.findall(f"{{{NS_P}}}pic")):
             c_nv_pr = pic.find(f".//{{{NS_P}}}cNvPr")
             if c_nv_pr is None:
                 continue
@@ -184,36 +231,52 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
                     f"No se puede preservar la anotación anterior {old_name}: "
                     "su destino de imagen no es válido."
                 )
-            if target.startswith("/"):
-                old_media_path = posixpath.normpath(target.lstrip("/"))
-            else:
-                old_media_path = posixpath.normpath(
-                    posixpath.join(posixpath.dirname(slide_xml_name), target)
-                )
+            old_media_path = (posixpath.normpath(target.lstrip("/")) if target.startswith("/")
+                              else posixpath.normpath(posixpath.join(posixpath.dirname(slide_xml_name), target)))
             if old_media_path not in names and old_media_path not in injected:
                 raise RuntimeError(
                     f"No se puede preservar la anotación anterior {old_name}: "
                     f"no existe {old_media_path}."
                 )
-            old_media_data = (
-                injected[old_media_path] if old_media_path in injected
-                else zin.read(old_media_path)
-            )
+            old_media_data = injected.get(old_media_path)
+            if old_media_data is None:
+                old_media_data = zin.read(old_media_path)
 
-            while True:
-                history_media_name = (
-                    f"ppt/media/mint_ink_history_slide_{page_num}_{history_index}.png"
+            if hashlib.sha256(old_media_data).digest() == new_png_hash:
+                # Same pixels as the PNG being written now: discard the old
+                # current shape and its relationship; the new current layer
+                # below replaces it without creating a history layer.
+                sp_tree.remove(pic)
+                rels_root.remove(rel)
+                rel_by_id.pop(embed, None)
+                changed_slide = True
+                changed_rels = True
+                continue
+
+            # A genuinely different previous overlay becomes history. Avoid
+            # creating a second history layer if identical pixels already
+            # exist on this slide.
+            old_hash = hashlib.sha256(old_media_data).digest()
+            if old_hash not in seen_history_hashes:
+                while True:
+                    history_media_name = (
+                        f"ppt/media/mint_ink_history_slide_{page_num}_{history_index}.png"
+                    )
+                    if history_media_name not in names and history_media_name not in injected:
+                        break
+                    history_index += 1
+                injected[history_media_name] = old_media_data
+                rel.attrib["Target"] = posixpath.relpath(
+                    history_media_name, posixpath.dirname(slide_xml_name)
                 )
-                if history_media_name not in names and history_media_name not in injected:
-                    break
+                c_nv_pr.attrib["name"] = f"MintInk_History_{page_num}_{history_index}"
+                seen_history_hashes.add(old_hash)
                 history_index += 1
-
-            injected[history_media_name] = old_media_data
-            rel.attrib["Target"] = posixpath.relpath(
-                history_media_name, posixpath.dirname(slide_xml_name)
-            )
-            c_nv_pr.attrib["name"] = f"MintInk_History_{page_num}_{history_index}"
-            history_index += 1
+            else:
+                sp_tree.remove(pic)
+                rels_root.remove(rel)
+                rel_by_id.pop(embed, None)
+                changed_rels = True
             changed_slide = True
             changed_rels = True
 
