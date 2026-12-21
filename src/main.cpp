@@ -296,7 +296,7 @@ int main(int argc, char** argv) {
     };
 
     auto sync_toolbar_tool_state = [&]() {
-        sync_toolbar_tool_state();
+        toolbar.sync_tool_state(canvas.active_tool(), canvas.backdrop_mode(), canvas.selected_color());
     };
 
     auto sync_overlay_interactivity = [&]() {
