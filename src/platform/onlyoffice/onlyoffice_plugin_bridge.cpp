@@ -5,13 +5,13 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
-#include <string>
+#include <string>\n#include <vector>\n#include <set>
 
 namespace mint_ink {
 namespace {
 constexpr guint16 kPort = 17643;
 constexpr const char* kToken = "mint-ink-onlyoffice-slide-sync-v1";
-constexpr gssize kMaxRequestBytes = 2048;
+constexpr gssize kMaxRequestBytes = 65536;
 
 void respond(GSocketConnection* connection, const char* status,
              const char* body = "") {
@@ -34,39 +34,48 @@ void respond(GSocketConnection* connection, const char* status,
     g_io_stream_close(G_IO_STREAM(connection), nullptr, nullptr);
 }
 
-bool parse_slide_request(const std::string& request, int& slide_index) {
-    const auto line_end = request.find("\r\n");
+bool parse_slide_request(const std::string& request, int& slide_index,
+                         std::vector<std::string>& slide_ids) {
+    const auto line_end = request.find("\\r\\n");
     if (line_end == std::string::npos) return false;
     const std::string line = request.substr(0, line_end);
     if (line.rfind("GET /slide?", 0) != 0) return false;
-
     const auto query_start = line.find('?');
     const auto query_end = line.find(' ', query_start);
     if (query_start == std::string::npos || query_end == std::string::npos) return false;
     const std::string query = line.substr(query_start + 1, query_end - query_start - 1);
-
-    std::string index_text;
-    std::string token_text;
+    std::string index_text, token_text, ids_text;
     std::size_t start = 0;
     while (start <= query.size()) {
         const auto end = query.find('&', start);
-        const std::string part = query.substr(
-            start, end == std::string::npos ? std::string::npos : end - start);
+        const std::string part = query.substr(start, end == std::string::npos ? std::string::npos : end - start);
         const auto equal = part.find('=');
         if (equal != std::string::npos) {
-            const auto key = part.substr(0, equal);
-            const auto value = part.substr(equal + 1);
+            const auto key = part.substr(0, equal), value = part.substr(equal + 1);
             if (key == "index") index_text = value;
             if (key == "token") token_text = value;
+            if (key == "ids") ids_text = value;
         }
         if (end == std::string::npos) break;
         start = end + 1;
     }
-
-    if (token_text != kToken || index_text.empty()) return false;
+    if (token_text != kToken || index_text.empty() || ids_text.empty()) return false;
     char* end_ptr = nullptr;
     const long value = std::strtol(index_text.c_str(), &end_ptr, 10);
-    if (!end_ptr || *end_ptr != '\0' || value < 0 || value > 10000) return false;
+    if (!end_ptr || *end_ptr != '\\0' || value < 0 || value > 10000) return false;
+    slide_ids.clear();
+    std::size_t ids_start = 0;
+    while (ids_start <= ids_text.size()) {
+        const auto ids_end = ids_text.find(',', ids_start);
+        const std::string id = ids_text.substr(ids_start, ids_end == std::string::npos ? std::string::npos : ids_end - ids_start);
+        if (id.empty() || id.size() > 256) return false;
+        slide_ids.push_back(id);
+        if (slide_ids.size() > 1000) return false;
+        if (ids_end == std::string::npos) break;
+        ids_start = ids_end + 1;
+    }
+    if (slide_ids.empty() || static_cast<std::size_t>(value) >= slide_ids.size()) return false;
+    if (std::set<std::string>(slide_ids.begin(), slide_ids.end()).size() != slide_ids.size()) return false;
     slide_index = static_cast<int>(value);
     return true;
 }
@@ -146,7 +155,7 @@ gboolean OnlyOfficePluginBridge::on_incoming(
         return TRUE;
     }
 
-    if (self->handler_) self->handler_(slide_index);
+    if (self->handler_) self->handler_(slide_index, slide_ids);
     respond(connection, "200 OK", "slide-accepted");
     return TRUE;
 }
