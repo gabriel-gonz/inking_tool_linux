@@ -21,7 +21,7 @@ current slide changes. Its argument is the new slide index.
 
    ```bash
    cd integrations/onlyoffice-plugin
-   zip -r ../mint-ink-slide-sync.plugin config.json index.html index.js plugin.js
+   zip -r ../mint-ink-slide-sync.plugin config.json index.html index.js
    ```
 
 3. In ONLYOFFICE Presentation, open **Plugins → Plugin Manager**.
