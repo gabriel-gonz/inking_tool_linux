@@ -48,12 +48,12 @@ int inspect_pptx_slide_count(const std::filesystem::path& path) {
     // Use Python's standard ZIP/XML readers so the count follows the actual
     // presentation.xml relationship list, not slide*.xml filenames.
     static constexpr const char* kInspectScript =
-        "import sys, zipfile, xml.etree.ElementTree as ET\\n"
-        "with zipfile.ZipFile(sys.argv[1], 'r') as z:\\n"
-        " root = ET.fromstring(z.read('ppt/presentation.xml'))\\n"
-        " ns = '{http://schemas.openxmlformats.org/presentationml/2006/main}'\\n"
-        " ids = root.find(ns + 'sldIdLst')\\n"
-        " print(len(list(ids)) if ids is not None else -1)\\n";
+        "import sys, zipfile, xml.etree.ElementTree as ET\n"
+        "with zipfile.ZipFile(sys.argv[1], 'r') as z:\n"
+        " root = ET.fromstring(z.read('ppt/presentation.xml'))\n"
+        " ns = '{http://schemas.openxmlformats.org/presentationml/2006/main}'\n"
+        " ids = root.find(ns + 'sldIdLst')\n"
+        " print(len(list(ids)) if ids is not None else -1)\n";
 
     std::string path_arg = path.string();
     gchar* argv[] = {
