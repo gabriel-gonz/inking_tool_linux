@@ -2,7 +2,7 @@
 
 #ifndef _WIN32
 #include <gio/gio.h>
-#include <functional>
+#include <functional>\n#include <string>\n#include <vector>
 
 namespace mint_ink {
 
@@ -12,7 +12,7 @@ namespace mint_ink {
  */
 class OnlyOfficePluginBridge {
 public:
-    using SlideChangedHandler = std::function<void(int)>;
+    using SlideChangedHandler = std::function<void(int, const std::vector<std::string>&)>;
 
     OnlyOfficePluginBridge() = default;
     ~OnlyOfficePluginBridge();
