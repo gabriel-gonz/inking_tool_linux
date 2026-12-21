@@ -9,6 +9,9 @@
 #include "export/thumbnail_loader.hpp"
 #include "graphics/cairo_renderer.hpp"
 #include "platform/document_detector.hpp"
+#ifndef _WIN32
+#include "platform/onlyoffice/onlyoffice_save_adapter.hpp"
+#endif
 #include "platform/user_dirs.hpp"
 #include "ui/clipboard.hpp"
 #include "ui/floating_toolbar.hpp"
@@ -1100,6 +1103,31 @@ int main(int argc, char** argv) {
                     deckcraft_error.c_str(),
                     "dialog-error");
                 return;
+            }
+        }
+
+        const bool onlyoffice_save_target =
+            focused_app() == mint_ink::FocusedApp::ONLYOFFICE ||
+            (presentation_mode_active &&
+             presentation_mode_app == mint_ink::FocusedApp::ONLYOFFICE);
+        if (onlyoffice_save_target &&
+            presentation.document().format == mint_ink::DocumentFormat::PPTX) {
+            std::string onlyoffice_path = presentation.document().file_path;
+            const auto save_result = mint_ink::OnlyOfficeSaveAdapter::request_save_and_wait(
+                onlyoffice_path,
+                [&]() { send_shortcut("Control+S", "Control+s"); });
+            if (!save_result.success) {
+                show_desktop_notification(
+                    "No se confirmó el guardado de ONLYOFFICE",
+                    save_result.message.c_str(),
+                    "dialog-error");
+                return;
+            }
+            if (!save_result.file_changed) {
+                show_desktop_notification(
+                    "ONLYOFFICE: archivo sin cambios detectables",
+                    save_result.message.c_str(),
+                    "dialog-information");
             }
         }
 #endif
