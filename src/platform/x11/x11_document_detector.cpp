@@ -1,6 +1,7 @@
 #include "platform/document_detector.hpp"
 #include "platform/deckcraft/deckcraft_adapter.hpp"
 #include "core/document_title_parser.hpp"
+#include "core/presentation_host.hpp"
 
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
@@ -89,28 +90,11 @@ bool looks_like_supported_doc_app(const std::string& title, const std::string& w
 }
 
 bool is_deckcraft_identity(const std::string& title, const std::string& wm_class) {
-    const std::string t = to_lower_ascii(title);
-    const std::string c = to_lower_ascii(wm_class);
-    return t.find("deckcraft") != std::string::npos ||
-           c.find("deckcraft") != std::string::npos ||
-           c.find("ai.storyteller.deckcraft") != std::string::npos;
+    return identify_presentation_host(title, wm_class) == FocusedApp::DECKCRAFT;
 }
 
 bool looks_like_known_document_editor(const std::string& title, const std::string& wm_class) {
-    const std::string t = to_lower_ascii(title);
-    const std::string c = to_lower_ascii(wm_class);
-    return t.find("onlyoffice") != std::string::npos ||
-           t.find("desktopeditors") != std::string::npos ||
-           c.find("onlyoffice") != std::string::npos ||
-           c.find("desktopeditors") != std::string::npos ||
-           t.find("libreoffice impress") != std::string::npos ||
-           c.find("libreoffice-impress") != std::string::npos ||
-           c.find("impress") != std::string::npos ||
-           t.find("powerpoint") != std::string::npos ||
-           t.find("powerpnt") != std::string::npos ||
-           c.find("powerpoint") != std::string::npos ||
-           c.find("powerpnt") != std::string::npos ||
-           is_deckcraft_identity(title, wm_class);
+    return is_known_presentation_host(title, wm_class);
 }
 
 uint32_t get_window_pid(Display* dpy, Window win) {
