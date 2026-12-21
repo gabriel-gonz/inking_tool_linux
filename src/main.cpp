@@ -1106,8 +1106,16 @@ int main(int argc, char** argv) {
             }
         }
 
+        std::string onlyoffice_window_title = presentation.document().window_title;
+        std::transform(onlyoffice_window_title.begin(), onlyoffice_window_title.end(),
+                       onlyoffice_window_title.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        const bool onlyoffice_title_match =
+            onlyoffice_window_title.find("onlyoffice") != std::string::npos ||
+            onlyoffice_window_title.find("desktopeditors") != std::string::npos;
         const bool onlyoffice_save_target =
             focused_app() == mint_ink::FocusedApp::ONLYOFFICE ||
+            onlyoffice_title_match ||
             (presentation_mode_active &&
              presentation_mode_app == mint_ink::FocusedApp::ONLYOFFICE);
         if (onlyoffice_save_target &&
