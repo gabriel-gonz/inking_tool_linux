@@ -636,6 +636,16 @@ int main(int argc, char** argv) {
             document.win_x, document.win_y, document.win_w, document.win_h,
             monitor.x, monitor.y, monitor.width, monitor.height);
     };
+
+    auto sync_current_presentation_page = [&]() {
+        if (!presentation.has_document()) return;
+        const auto monitor = platform_session.current_monitor();
+        const auto& document = presentation.document();
+        const auto viewport = make_document_viewport(document, monitor);
+        presentation.sync_current_page(
+            canvas, monitor.width, monitor.height,
+            viewport.x, viewport.y, viewport.width, viewport.height);
+    };
     auto reset_presentation_mode = [&]() {
         if (!presentation_mode_active || new_slide_in_progress) return;
         presentation_mode_active = false;
@@ -1162,16 +1172,11 @@ int main(int argc, char** argv) {
             const auto mon = platform_session.current_monitor();
             const auto& doc = presentation.document();
             const auto viewport = make_document_viewport(doc, mon);
-                const int rx = viewport.x;
-                const int ry = viewport.y;
-                const int rw = viewport.width;
-                const int rh = viewport.height;
             const bool presentation_changed = presentation.switch_page_from_host(
                 native_selection.page_number, native_selection.slide_ids, canvas, mon.width, mon.height,
-                rx, ry, rw, rh);
+                viewport.x, viewport.y, viewport.width, viewport.height);
             if (presentation_changed || previous_page != native_selection.page_number) redraw_canvas();
-            presentation.sync_current_page(canvas, mon.width, mon.height,
-                                           rx, ry, rw, rh);
+            sync_current_presentation_page();
         }
         // DeckCraft mantiene el documento en memoria. Antes de inyectar los
         // PNG de Mint Ink, persistimos esa versión para que el exportador lea
@@ -1229,14 +1234,7 @@ int main(int argc, char** argv) {
             }
         }
 #endif
-        const auto mon = platform_session.current_monitor();
-        const auto& doc = presentation.document();
-        const auto viewport = make_document_viewport(doc, mon);
-                const int rx = viewport.x;
-                const int ry = viewport.y;
-                const int rw = viewport.width;
-                const int rh = viewport.height;
-        presentation.sync_current_page(canvas, mon.width, mon.height, rx, ry, rw, rh);
+        sync_current_presentation_page();
 
         std::filesystem::path saved_path;
         std::string err;
