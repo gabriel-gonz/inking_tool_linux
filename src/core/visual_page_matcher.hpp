@@ -45,6 +45,12 @@ public:
     [[nodiscard]] std::optional<int> match_page(const GrayThumbnail& capture,
                                                 double min_ncc = 0.65) const;
 
+    // Searches the full application capture for a 16:9 slide at several scales
+    // and positions. This avoids depending on a hard-coded ONLYOFFICE canvas ROI.
+    [[nodiscard]] std::optional<int> match_page_in_capture(
+        const uint8_t* data, int src_w, int src_h, int stride_bytes,
+        double min_ncc = 0.72) const;
+
     [[nodiscard]] static double compute_ncc(const GrayThumbnail& a, const GrayThumbnail& b);
 
 private:
