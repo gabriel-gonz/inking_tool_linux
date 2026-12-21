@@ -746,9 +746,8 @@ int main(int argc, char** argv) {
                 identity_lower.find("onlyoffice") != std::string::npos ||
                 identity_lower.find("desktopeditors") != std::string::npos;
 
-            // ONLYOFFICE no ofrece una API pública de selección en esta integración.
-            // Buscamos la diapositiva dentro de toda la ventana de la aplicación,
-            // sin asumir una posición fija para el lienzo.
+            // La geometría adaptativa se usa solo para ONLYOFFICE.
+            // Las demás aplicaciones conservan la comparación de ventana anterior.
             const mint_ink::MonitorRect capture_rect{
                 mon.name, mon.x + rx, mon.y + ry, rw, rh, mon.primary};
             cairo_surface_t* capture = platform_session.capture_root_rect(capture_rect);
@@ -758,12 +757,19 @@ int main(int argc, char** argv) {
                 const int capture_w = cairo_image_surface_get_width(capture);
                 const int capture_h = cairo_image_surface_get_height(capture);
                 const int stride = cairo_image_surface_get_stride(capture);
-                const auto matched = page_matcher.match_page_in_capture(
-                    pixels, capture_w, capture_h, stride);
+                std::optional<int> matched;
+                if (is_onlyoffice) {
+                    matched = page_matcher.match_page_in_capture(
+                        pixels, capture_w, capture_h, stride);
+                } else {
+                    const auto thumb = mint_ink::VisualPageMatcher::downsample_bgra(
+                        pixels, capture_w, capture_h, stride);
+                    matched = page_matcher.match_page(thumb);
+                }
                 cairo_surface_destroy(capture);
 
                 if (matched && *matched != presentation.current_page()) {
-                    std::cerr << "Mint Ink ONLYOFFICE: cambio visual de diapositiva "
+                    std::cerr << "Mint Ink: cambio visual de diapositiva "
                               << presentation.current_page() << " -> " << *matched << "\n";
                     presentation.switch_page(
                         *matched, canvas, mon.width, mon.height, rx, ry, rw, rh);
