@@ -915,8 +915,8 @@ int main(int argc, char** argv) {
         }
 
         mint_ink::DeckCraftSlideSelection native_selection;
-            if (!mint_ink::DeckCraftAdapter::query_selection(
-                    presentation.document().file_path, native_selection)) {
+        if (!mint_ink::DeckCraftAdapter::query_selection(
+                presentation.document().file_path, native_selection)) {
             std::cerr << "Mint Ink Toolbar: no se pudo confirmar la diapositiva activa de DeckCraft; "
                          "se canceló el inicio del trazo para evitar asignarlo a otra página.\\n";
             show_desktop_notification(
