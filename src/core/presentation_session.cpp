@@ -161,11 +161,10 @@ bool PresentationSession::switch_page_from_host(
         sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
     }
 
-    // En la primera consulta no existe una secuencia anterior fiable con la
-    // que reconstruir la identidad de todas las páginas. Solo podemos asociar
-    // con seguridad el lienzo visible a la diapositiva que el host confirma
-    // como seleccionada. Las demás entradas sin identidad se descartan para
-    // evitar que una anotación ambigua aparezca en una diapositiva incorrecta.
+    // En el primer reporte del plugin se inicializa la identidad de las
+    // anotaciones existentes usando la secuencia original por número de página.
+    // El plugin envía este snapshot al abrirse, antes de cambios estructurales
+    // posteriores, para que inserciones/reordenamientos puedan reconciliarse.
     if (host_slide_ids_.empty()) {
         // Initial identity bootstrap: page-number entries still map to the
         // sequence present when the plugin first reported the document.
