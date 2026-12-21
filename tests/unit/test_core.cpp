@@ -4,6 +4,7 @@
 #include "core/eraser.hpp"
 #include "core/path_sanitizer.hpp"
 #include "core/presentation_session.hpp"
+#include "core/presentation_host.hpp"
 #include "core/slide_identity_reconciler.hpp"
 #include "core/timer_engine.hpp"
 #include "core/types.hpp"
@@ -38,6 +39,27 @@ private:
     std::filesystem::path path_;
     static inline int seq_ = 0;
 };
+
+TEST(PresentationHostTest, IdentifiesSupportedEditorsFromWindowMetadata) {
+    EXPECT_EQ(identify_presentation_host("DeckCraft - Slides", "ai.storyteller.deckcraft"),
+              FocusedApp::DECKCRAFT);
+    EXPECT_EQ(identify_presentation_host("Document - ONLYOFFICE", "desktopeditors"),
+              FocusedApp::ONLYOFFICE);
+    EXPECT_EQ(identify_presentation_host("Presentation1 - LibreOffice Impress", "soffice"),
+              FocusedApp::LIBREOFFICE_IMPRESS);
+    EXPECT_EQ(identify_presentation_host("Quarterly - PowerPoint", "PPTFrameClass"),
+              FocusedApp::POWERPOINT);
+    EXPECT_EQ(identify_presentation_host("Browser", "chrome"),
+              FocusedApp::OTHER);
+}
+
+TEST(PresentationHostTest, MatchingIsCaseInsensitiveAndRequiresKnownHostTokens) {
+    EXPECT_EQ(identify_presentation_host("deckCRAFT", ""),
+              FocusedApp::DECKCRAFT);
+    EXPECT_EQ(identify_presentation_host("Untitled", "LIBREOFFICE-IMPRESS"),
+              FocusedApp::LIBREOFFICE_IMPRESS);
+    EXPECT_FALSE(is_known_presentation_host("Document", "firefox"));
+}
 
 TEST(ConfigManagerTest, CreatesDefaultConfigWith0600Permissions) {
     TempDir tmp;
