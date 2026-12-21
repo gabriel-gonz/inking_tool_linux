@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
-#include <string>\n#include <vector>\n#include <set>
+#include <string>
+#include <vector>
+#include <set>
 
 namespace mint_ink {
 namespace {
@@ -36,7 +38,7 @@ void respond(GSocketConnection* connection, const char* status,
 
 bool parse_slide_request(const std::string& request, int& slide_index,
                          std::vector<std::string>& slide_ids) {
-    const auto line_end = request.find("\\r\\n");
+    const auto line_end = request.find("\r\n");
     if (line_end == std::string::npos) return false;
     const std::string line = request.substr(0, line_end);
     if (line.rfind("GET /slide?", 0) != 0) return false;
@@ -62,7 +64,7 @@ bool parse_slide_request(const std::string& request, int& slide_index,
     if (token_text != kToken || index_text.empty() || ids_text.empty()) return false;
     char* end_ptr = nullptr;
     const long value = std::strtol(index_text.c_str(), &end_ptr, 10);
-    if (!end_ptr || *end_ptr != '\\0' || value < 0 || value > 10000) return false;
+    if (!end_ptr || *end_ptr != '\0' || value < 0 || value > 10000) return false;
     slide_ids.clear();
     std::size_t ids_start = 0;
     while (ids_start <= ids_text.size()) {
