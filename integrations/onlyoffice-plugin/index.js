@@ -86,7 +86,7 @@
       eventCount += 1;
       slideElement.textContent = "Diapositiva " + (index + 1);
       const url = "http://127.0.0.1:17643/slide?index=" + index +
-        "&ids=" + encodeURIComponent(state.slideIds.join(",")) +
+        "&ids=" + state.slideIds.map((id) => encodeURIComponent(id)).join(",") +
         "&token=mint-ink-onlyoffice-slide-sync-v1";
       console.info("[Mint Ink] Secuencia ONLYOFFICE:", {
         slideIndex: index, slideCount: state.slideIds.length,
