@@ -61,6 +61,14 @@ TEST(PresentationHostTest, MatchingIsCaseInsensitiveAndRequiresKnownHostTokens) 
     EXPECT_FALSE(is_known_presentation_host("Document", "firefox"));
 }
 
+TEST(PresentationHostTest, FocusedAppClassificationAlsoRecognizesWordCraft) {
+    EXPECT_EQ(identify_focused_app("WordCraft - Documento", "ai.storyteller.wordcraft"),
+              FocusedApp::WORDCRAFT);
+    EXPECT_EQ(identify_focused_app("DeckCraft - Slides", "ai.storyteller.deckcraft"),
+              FocusedApp::DECKCRAFT);
+    EXPECT_EQ(identify_focused_app("Browser", "chrome"), FocusedApp::OTHER);
+}
+
 TEST(ConfigManagerTest, CreatesDefaultConfigWith0600Permissions) {
     TempDir tmp;
     const auto cfg_path = tmp.path() / "mint-ink-toolbar" / "config.json";
