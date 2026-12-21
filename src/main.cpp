@@ -348,11 +348,6 @@ int main(int argc, char** argv) {
         return changed;
     };
 
-    auto reset_timer_and_sync_ui = [&]() {
-        timer.reset();
-        sync_timer_ui();
-    };
-
     auto ensure_laser_loop = [&]() {
         if (laser_anim_source_id == 0 && !canvas.laser_points().empty()) {
             laser_anim_source_id = g_timeout_add(16, +[](gpointer data) -> gboolean {
@@ -391,6 +386,11 @@ int main(int argc, char** argv) {
         }
         timer_hud.sync(timer.formatted_display(), snap.status, snap.is_visible,
                        platform_session.current_monitor(), anchor);
+    };
+
+    auto reset_timer_and_sync_ui = [&]() {
+        timer.reset();
+        sync_timer_ui();
     };
 
     auto ensure_timer_loop = [&]() {
