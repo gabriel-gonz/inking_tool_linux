@@ -13,7 +13,7 @@ public:
     /**
      * @brief Renders low-res grayscale thumbnails for each page/slide of a .pdf or .pptx file.
      *
-     * Uses pdftoppm (and soffice --headless for .pptx when available).
+     * Uses the ONLYOFFICE x2t engine for .pptx and pdftoppm to rasterize pages.
      */
     [[nodiscard]] static bool load_thumbnails(const DetectedDocument& doc,
                                               std::vector<GrayThumbnail>& out_thumbs,
