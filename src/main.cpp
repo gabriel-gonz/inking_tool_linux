@@ -3,6 +3,7 @@
 #include "core/path_sanitizer.hpp"
 #include "core/presentation_session.hpp"
 #include "core/presentation_host.hpp"
+#include "core/presentation_viewport.hpp"
 #include "core/timer_engine.hpp"
 #include "core/utf8_paths.hpp"
 #include "core/visual_page_matcher.hpp"
@@ -647,10 +648,13 @@ int main(int argc, char** argv) {
         }
 
         const auto mon = platform_session.current_monitor();
-        const int rx = std::max(0, detected->win_x - mon.x);
-        const int ry = std::max(0, detected->win_y - mon.y);
-        const int rw = detected->win_w > 0 ? std::min(detected->win_w, mon.width - rx) : mon.width;
-        const int rh = detected->win_h > 0 ? std::min(detected->win_h, mon.height - ry) : mon.height;
+        const auto viewport = mint_ink::make_presentation_viewport(
+            *detected.win_x, *detected.win_y, *detected.win_w, *detected.win_h,
+            mon.x, mon.y, mon.width, mon.height);
+        const int rx = viewport.x;
+        const int ry = viewport.y;
+        const int rw = viewport.width;
+        const int rh = viewport.height;
 
         const bool is_new_doc = presentation.set_document(
             *detected, canvas, mon.width, mon.height, rx, ry, rw, rh);
@@ -824,10 +828,13 @@ int main(int argc, char** argv) {
             const auto mon = platform_session.current_monitor();
             if (page_matcher.page_count() == 0) {
                 const auto& doc = presentation.document();
-                const int rx = std::max(0, doc.win_x - mon.x);
-                const int ry = std::max(0, doc.win_y - mon.y);
-                const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-                const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+                const auto viewport = mint_ink::make_presentation_viewport(
+            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+            mon.x, mon.y, mon.width, mon.height);
+        const int rx = viewport.x;
+        const int ry = viewport.y;
+        const int rw = viewport.width;
+        const int rh = viewport.height;
                 presentation.switch_page(presentation.current_page() - 1, canvas,
                                          mon.width, mon.height, rx, ry, rw, rh);
                 toolbar.sync_presentation_status(true, is_pptx_document(), doc.display_name,
@@ -850,10 +857,13 @@ int main(int argc, char** argv) {
             const auto mon = platform_session.current_monitor();
             if (page_matcher.page_count() == 0) {
                 const auto& doc = presentation.document();
-                const int rx = std::max(0, doc.win_x - mon.x);
-                const int ry = std::max(0, doc.win_y - mon.y);
-                const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-                const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+                const auto viewport = mint_ink::make_presentation_viewport(
+            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+            mon.x, mon.y, mon.width, mon.height);
+        const int rx = viewport.x;
+        const int ry = viewport.y;
+        const int rw = viewport.width;
+        const int rh = viewport.height;
                 presentation.switch_page(presentation.current_page() + 1, canvas,
                                          mon.width, mon.height, rx, ry, rw, rh);
                 toolbar.sync_presentation_status(true, is_pptx_document(), doc.display_name,
@@ -909,10 +919,13 @@ int main(int argc, char** argv) {
         const int previous_page = presentation.current_page();
         const auto mon = platform_session.current_monitor();
         const auto& doc = presentation.document();
-        const int rx = std::max(0, doc.win_x - mon.x);
-        const int ry = std::max(0, doc.win_y - mon.y);
-        const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-        const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+        const auto viewport = mint_ink::make_presentation_viewport(
+            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+            mon.x, mon.y, mon.width, mon.height);
+        const int rx = viewport.x;
+        const int ry = viewport.y;
+        const int rw = viewport.width;
+        const int rh = viewport.height;
         const bool presentation_changed = presentation.switch_page_from_host(
             native_selection.page_number, native_selection.slide_ids, canvas, mon.width, mon.height,
             rx, ry, rw, rh);
@@ -1033,10 +1046,13 @@ int main(int argc, char** argv) {
         int rh = mon.height;
         if (has_annotatable_doc) {
             const auto& doc = presentation.document();
-            rx = std::max(0, doc.win_x - mon.x);
-            ry = std::max(0, doc.win_y - mon.y);
-            rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-            rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+            const auto viewport = mint_ink::make_presentation_viewport(
+                doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+                mon.x, mon.y, mon.width, mon.height);
+            rx = viewport.x;
+            ry = viewport.y;
+            rw = viewport.width;
+            rh = viewport.height;
         }
         // Las miniaturas siguen siendo las del archivo anterior: durante la
         // transición no deben sobreescribir el índice que acabamos de fijar.
@@ -1145,10 +1161,13 @@ int main(int argc, char** argv) {
             const int previous_page = presentation.current_page();
             const auto mon = platform_session.current_monitor();
             const auto& doc = presentation.document();
-            const int rx = std::max(0, doc.win_x - mon.x);
-            const int ry = std::max(0, doc.win_y - mon.y);
-            const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-            const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+            const auto viewport = mint_ink::make_presentation_viewport(
+            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+            mon.x, mon.y, mon.width, mon.height);
+        const int rx = viewport.x;
+        const int ry = viewport.y;
+        const int rw = viewport.width;
+        const int rh = viewport.height;
             const bool presentation_changed = presentation.switch_page_from_host(
                 native_selection.page_number, native_selection.slide_ids, canvas, mon.width, mon.height,
                 rx, ry, rw, rh);
@@ -1214,10 +1233,13 @@ int main(int argc, char** argv) {
 #endif
         const auto mon = platform_session.current_monitor();
         const auto& doc = presentation.document();
-        const int rx = std::max(0, doc.win_x - mon.x);
-        const int ry = std::max(0, doc.win_y - mon.y);
-        const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-        const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+        const auto viewport = mint_ink::make_presentation_viewport(
+            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+            mon.x, mon.y, mon.width, mon.height);
+        const int rx = viewport.x;
+        const int ry = viewport.y;
+        const int rw = viewport.width;
+        const int rh = viewport.height;
         presentation.sync_current_page(canvas, mon.width, mon.height, rx, ry, rw, rh);
 
         std::filesystem::path saved_path;
@@ -1232,10 +1254,13 @@ int main(int argc, char** argv) {
         if (!presentation.has_document()) return;
         const auto mon = platform_session.current_monitor();
         const auto& doc = presentation.document();
-        const int rx = std::max(0, doc.win_x - mon.x);
-        const int ry = std::max(0, doc.win_y - mon.y);
-        const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-        const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+        const auto viewport = mint_ink::make_presentation_viewport(
+            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+            mon.x, mon.y, mon.width, mon.height);
+        const int rx = viewport.x;
+        const int ry = viewport.y;
+        const int rw = viewport.width;
+        const int rh = viewport.height;
         presentation.switch_page(presentation.current_page() + delta, canvas,
                                  mon.width, mon.height, rx, ry, rw, rh);
         toolbar.sync_presentation_status(true, is_pptx_document(), doc.display_name,
@@ -1617,10 +1642,13 @@ int main(int argc, char** argv) {
                 const int previous_page = presentation.current_page();
                 const auto mon = platform_session.current_monitor();
                 const auto& doc = presentation.document();
-                const int rx = std::max(0, doc.win_x - mon.x);
-                const int ry = std::max(0, doc.win_y - mon.y);
-                const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-                const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+                const auto viewport = mint_ink::make_presentation_viewport(
+            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
+            mon.x, mon.y, mon.width, mon.height);
+        const int rx = viewport.x;
+        const int ry = viewport.y;
+        const int rw = viewport.width;
+        const int rh = viewport.height;
                 onlyoffice_plugin_event_received = true;
                 const bool remapped = presentation.switch_page_from_host(
                     target_page, slide_ids, canvas, mon.width, mon.height, rx, ry, rw, rh);
