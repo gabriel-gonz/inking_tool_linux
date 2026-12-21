@@ -102,6 +102,36 @@ std::filesystem::path find_onlyoffice_x2t() {
     return {};
 }
 
+std::string xml_escape(const std::string& value) {
+    std::string escaped;
+    escaped.reserve(value.size());
+    for (char c : value) {
+        switch (c) {
+            case '&': escaped += "&amp;"; break;
+            case '<': escaped += "&lt;"; break;
+            case '>': escaped += "&gt;"; break;
+            case '"': escaped += "&quot;"; break;
+            case '\'': escaped += "&apos;"; break;
+            default: escaped += c; break;
+        }
+    }
+    return escaped;
+}
+
+std::string read_diagnostic_log(const std::filesystem::path& path) {
+    std::ifstream input(path);
+    if (!input) return {};
+    std::ostringstream contents;
+    contents << input.rdbuf();
+    std::string result = contents.str();
+    constexpr std::size_t max_log_size = 2000;
+    if (result.size() > max_log_size) {
+        result = result.substr(result.size() - max_log_size);
+        result = "[... salida anterior omitida ...]\n" + result;
+    }
+    return result;
+}
+
 bool convert_pptx_with_onlyoffice_x2t(const std::filesystem::path& source,
                                       const std::filesystem::path& output,
                                       std::string* error_out) {
@@ -114,28 +144,63 @@ bool convert_pptx_with_onlyoffice_x2t(const std::filesystem::path& source,
         return false;
     }
 
-    // Ejecutar x2t desde su propio directorio permite resolver las bibliotecas
-    // compartidas que acompañan a la instalación de ONLYOFFICE Desktop Editors.
+    // x2t no recibe directamente origen y destino: espera un único XML
+    // TaskQueueDataConvert con los parámetros de conversión.
+    const auto params_file = output.parent_path() / "x2t_params.xml";
+    const auto log_file = output.parent_path() / "x2t.log";
+    {
+        std::ofstream params(params_file, std::ios::binary | std::ios::trunc);
+        if (!params) {
+            if (error_out) *error_out = "No se pudo crear el XML de parámetros de x2t.";
+            return false;
+        }
+        params << "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+               << "<TaskQueueDataConvert>\n"
+               << "  <m_sFileFrom>" << xml_escape(source.string()) << "</m_sFileFrom>\n"
+               << "  <m_sFileTo>" << xml_escape(output.string()) << "</m_sFileTo>\n"
+               << "  <m_nFormatFrom>129</m_nFormatFrom>\n"
+               << "  <m_nFormatTo>513</m_nFormatTo>\n"
+               << "  <m_bIsNoBase64>true</m_bIsNoBase64>\n"
+               << "</TaskQueueDataConvert>\n";
+        if (!params.good()) {
+            if (error_out) *error_out = "No se pudo escribir el XML de parámetros de x2t.";
+            return false;
+        }
+    }
+
+    const std::string converter_dir = x2t.parent_path().string();
 #ifdef _WIN32
     const std::string command =
-        "cd /d " + shell_quote(x2t.parent_path().string()) + " && " +
-        shell_quote(x2t.string()) + " " +
-        shell_quote(source.string()) + " " +
-        shell_quote(output.string()) + " >nul 2>nul";
+        "cd /d " + shell_quote(converter_dir) +
+        " && set \"PATH=" + converter_dir + ";%PATH%\""
+        " && " + shell_quote(x2t.string()) + " " +
+        shell_quote(params_file.string()) + " >" +
+        shell_quote(log_file.string()) + " 2>&1";
 #else
     const std::string command =
-        "cd " + shell_quote(x2t.parent_path().string()) + " && " +
+        "cd " + shell_quote(converter_dir) +
+        " && LD_LIBRARY_PATH=" + shell_quote(converter_dir) +
+        " PATH=" + shell_quote(converter_dir) + ":\"$PATH\" " +
         shell_quote(x2t.string()) + " " +
-        shell_quote(source.string()) + " " +
-        shell_quote(output.string()) + " >/dev/null 2>&1";
+        shell_quote(params_file.string()) + " >" +
+        shell_quote(log_file.string()) + " 2>&1";
 #endif
+
     const int rc = std::system(command.c_str());
     std::error_code ec;
-    if (rc != 0 || !std::filesystem::is_regular_file(output, ec) ||
-        std::filesystem::file_size(output, ec) == 0) {
+    const bool output_exists = std::filesystem::is_regular_file(output, ec);
+    const bool output_nonempty = output_exists &&
+                                 std::filesystem::file_size(output, ec) > 0;
+    if (rc != 0 || !output_nonempty) {
         if (error_out) {
-            *error_out = "El conversor x2t de ONLYOFFICE no pudo generar el PDF "
-                         "de miniaturas (código de salida " + std::to_string(rc) + ").";
+            *error_out = "x2t no pudo convertir el PPTX a PDF. Estado del proceso: " +
+                         std::to_string(rc) + ".";
+            const std::string diagnostic = read_diagnostic_log(log_file);
+            if (!diagnostic.empty()) {
+                *error_out += "\nSalida de x2t:\n" + diagnostic;
+            } else {
+                *error_out += "\nEl conversor no proporcionó información adicional.";
+            }
         }
         return false;
     }
