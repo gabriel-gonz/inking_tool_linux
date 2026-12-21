@@ -1,4 +1,5 @@
 #include "core/presentation_session.hpp"
+#include "core/slide_identity_reconciler.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -128,20 +129,14 @@ bool PresentationSession::switch_page_from_host(
     int ref_x, int ref_y, int ref_w, int ref_h) {
     if (!document_.valid()) return false;
 
-    const bool identities_valid = !host_slide_ids.empty() &&
-        std::all_of(host_slide_ids.begin(), host_slide_ids.end(),
-                    [](const std::string& id) { return !id.empty(); }) &&
-        std::set<std::string>(host_slide_ids.begin(), host_slide_ids.end()).size() ==
-            host_slide_ids.size();
-
-    if (!identities_valid) {
+    if (!SlideIdentityReconciler::is_valid_sequence(host_slide_ids)) {
         // Sin una secuencia completa y única no es seguro reindexar: mantener
         // el estado intacto evita asignar trazos a una diapositiva incorrecta.
         return false;
     }
 
-    // Primero persistimos la página actualmente visible bajo su identidad
-    // anterior. Así la tinta no se atribuye al nuevo índice tras un reorder.
+    // La sesión persiste la tinta bajo la identidad anterior. La política de
+    // bootstrap y remapeo vive en SlideIdentityReconciler, no en el host.
     const int target = std::clamp(new_page, 1, static_cast<int>(host_slide_ids.size()));
     const std::string& target_id = host_slide_ids[static_cast<std::size_t>(target - 1)];
     const bool sequence_changed = host_slide_ids_ != host_slide_ids;
@@ -161,41 +156,8 @@ bool PresentationSession::switch_page_from_host(
         sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
     }
 
-    // En el primer reporte del plugin se inicializa la identidad de las
-    // anotaciones existentes usando la secuencia original por número de página.
-    // El plugin envía este snapshot al abrirse, antes de cambios estructurales
-    // posteriores, para que inserciones/reordenamientos puedan reconciliarse.
-    if (host_slide_ids_.empty()) {
-        // Initial identity bootstrap: page-number entries still map to the
-        // sequence present when the plugin first reported the document.
-        for (auto it = pages_.begin(); it != pages_.end();) {
-            if (it->first < 1 || static_cast<std::size_t>(it->first) > host_slide_ids.size()) {
-                it = pages_.erase(it);
-                continue;
-            }
-            it->second.slide_id = host_slide_ids[static_cast<std::size_t>(it->first - 1)];
-            ++it;
-        }
-    }
-
-    std::map<std::string, PageAnnotations> by_identity;
-    for (const auto& [old_number, annotations] : pages_) {
-        (void)old_number;
-        if (!annotations.slide_id.empty()) {
-            by_identity[annotations.slide_id] = annotations;
-        }
-    }
-
-    std::map<int, PageAnnotations> remapped;
-    for (std::size_t i = 0; i < host_slide_ids.size(); ++i) {
-        auto found = by_identity.find(host_slide_ids[i]);
-        if (found == by_identity.end()) continue;
-        PageAnnotations entry = found->second;
-        entry.page_number = static_cast<int>(i) + 1;
-        entry.slide_id = host_slide_ids[i];
-        remapped.emplace(entry.page_number, std::move(entry));
-    }
-    pages_ = std::move(remapped);
+    pages_ = SlideIdentityReconciler::reconcile(
+        pages_, host_slide_ids_, host_slide_ids);
     host_slide_ids_ = host_slide_ids;
     total_pages_ = static_cast<int>(host_slide_ids.size());
 
