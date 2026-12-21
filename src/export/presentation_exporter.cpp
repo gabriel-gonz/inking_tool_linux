@@ -195,7 +195,9 @@ with zipfile.ZipFile(src_pptx, "r") as zin:
             if media_data is None:
                 media_data = zin.read(media_path)
             digest = hashlib.sha256(media_data).digest()
-            if digest in seen_history_hashes:
+            if digest == new_png_hash or digest in seen_history_hashes:
+                # The new current layer supersedes an identical historical
+                # image; repeated saves must not leave a visual duplicate.
                 sp_tree.remove(pic)
                 rels_root.remove(rel)
                 rel_by_id.pop(embed, None)
