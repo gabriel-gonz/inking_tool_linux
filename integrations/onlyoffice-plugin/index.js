@@ -30,6 +30,23 @@
       eventCount,
       eventMode
     });
+
+    // Notify the native Mint Ink process. The loopback bridge is optional:
+    // the plugin remains useful for diagnostics when Mint Ink is not running.
+    const url = "http://127.0.0.1:17643/slide?index=" + index +
+      "&token=mint-ink-onlyoffice-slide-sync-v1";
+    fetch(url, { method: "GET", mode: "cors", cache: "no-store" })
+      .then((response) => {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        console.info("[Mint Ink] Slide event delivered to desktop toolbar.");
+      })
+      .catch((error) => {
+        console.warn("[Mint Ink] Desktop bridge unavailable:", error.message);
+        showStatus(
+          "Evento nativo recibido (diapositiva " + (index + 1) +
+          "), pero Mint Ink Toolbar no respondió en 127.0.0.1:17643."
+        );
+      });
   }
 
   window.Asc = window.Asc || {};
