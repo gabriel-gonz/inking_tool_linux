@@ -1,7 +1,8 @@
 # Mint Ink Slide Sync — ONLYOFFICE plugin prototype
 
 This is the first integration milestone: verify that ONLYOFFICE Desktop Editors
-reports slide changes through its native plugin API. It does not yet send events
+reports slide changes through its native plugin API. The plugin is displayed in
+the right-side panel (not a modal window), so the slide thumbnails remain clickable. It does not yet send events
 to the Mint Ink C++ process and does not modify annotation or PPTX save logic.
 
 ## What it tests
@@ -11,7 +12,9 @@ to the Mint Ink C++ process and does not modify annotation or PPTX save logic.
 - Logs the zero-based slide index to the plugin console.
 
 The plugin API documents `onChangeCurrentSlide` as the event called when the
-current slide changes. Its argument is the new slide index.
+current slide changes. Its argument is the new slide index. The code uses
+`attachEditorEvent` on API versions that support it and falls back to the older
+event registration methods on earlier versions.
 
 ## Install on Linux Mint
 
@@ -27,7 +30,8 @@ current slide changes. Its argument is the new slide index.
 3. In ONLYOFFICE Presentation, open **Plugins → Plugin Manager**.
 4. Choose **Install plugin manually** and select
    `integrations/mint-ink-slide-sync.plugin`.
-5. Open **Plugins → Mint Ink Slide Sync**.
+5. Open **Plugins → Mint Ink Slide Sync**. It should appear in the right-side panel,
+not as a blocking dialog.
 6. Select different slides in the slide thumbnail pane. The plugin window should
    update with the active slide number.
 
