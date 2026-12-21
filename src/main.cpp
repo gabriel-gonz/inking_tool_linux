@@ -1658,9 +1658,8 @@ int main(int argc, char** argv) {
                 const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
 
                 onlyoffice_plugin_event_received = true;
-                presentation.switch_page_from_host(
-                    target_page, presentation.total_pages(), canvas,
-                    mon.width, mon.height, rx, ry, rw, rh);
+                presentation.switch_page(
+                    target_page, canvas, mon.width, mon.height, rx, ry, rw, rh);
                 toolbar.sync_presentation_status(
                     true, true, doc.display_name, presentation.current_page(),
                     presentation.total_pages());
