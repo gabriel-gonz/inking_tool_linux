@@ -102,4 +102,66 @@ std::optional<int> VisualPageMatcher::match_page(const GrayThumbnail& capture, d
     return std::nullopt;
 }
 
+
+std::optional<int> VisualPageMatcher::match_page_in_capture(
+    const uint8_t* data, int src_w, int src_h, int stride_bytes,
+    double min_ncc) const {
+    if (!data || src_w <= 0 || src_h <= 0 || stride_bytes < src_w * 4 ||
+        thumbnails_.empty()) {
+        return std::nullopt;
+    }
+
+    // ONLYOFFICE cambia la posición y el tamaño del lienzo según la resolución,
+    // el zoom y los paneles visibles. Explorar ventanas 16:9 evita fijar un ROI
+    // que pueda incluir la cinta o el panel de miniaturas.
+    double best_score = min_ncc;
+    int best_page = -1;
+    constexpr double scales[] = {0.42, 0.50, 0.58, 0.66, 0.74, 0.82, 0.90, 0.96};
+
+    for (double scale : scales) {
+        const int crop_w = static_cast<int>(src_w * scale);
+        const int crop_h = static_cast<int>(crop_w * 9.0 / 16.0);
+        if (crop_w < 160 || crop_h < 90 || crop_h > src_h) continue;
+
+        const int step_x = std::max(12, crop_w / 10);
+        const int step_y = std::max(12, crop_h / 10);
+        for (int y = 0; y + crop_h <= src_h; y += step_y) {
+            for (int x = 0; x + crop_w <= src_w; x += step_x) {
+                GrayThumbnail candidate;
+                candidate.width = kDefaultWidth;
+                candidate.height = kDefaultHeight;
+                candidate.pixels.resize(
+                    static_cast<std::size_t>(kDefaultWidth) * kDefaultHeight);
+
+                // Sample one center pixel per destination cell. This keeps the
+                // multi-position search inexpensive even on high-resolution screens.
+                for (int dy = 0; dy < kDefaultHeight; ++dy) {
+                    const int sy = y + std::min(
+                        crop_h - 1, ((2 * dy + 1) * crop_h) / (2 * kDefaultHeight));
+                    const uint8_t* row = data +
+                        static_cast<std::size_t>(sy) * stride_bytes;
+                    for (int dx = 0; dx < kDefaultWidth; ++dx) {
+                        const int sx = x + std::min(
+                            crop_w - 1, ((2 * dx + 1) * crop_w) / (2 * kDefaultWidth));
+                        const uint8_t* px = row + sx * 4;
+                        candidate.pixels[static_cast<std::size_t>(dy) * kDefaultWidth + dx] =
+                            static_cast<uint8_t>(
+                                (299u * px[2] + 587u * px[1] + 114u * px[0]) / 1000u);
+                    }
+                }
+
+                for (std::size_t i = 0; i < thumbnails_.size(); ++i) {
+                    const double score = compute_ncc(candidate, thumbnails_[i]);
+                    if (score > best_score) {
+                        best_score = score;
+                        best_page = static_cast<int>(i) + 1;
+                    }
+                }
+            }
+        }
+    }
+
+    return best_page > 0 ? std::optional<int>(best_page) : std::nullopt;
+}
+
 }  // namespace mint_ink
