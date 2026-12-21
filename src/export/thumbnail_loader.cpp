@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -143,6 +144,52 @@ bool convert_pptx_with_onlyoffice_x2t(const std::filesystem::path& source,
     return true;
 }
 
+bool read_pptx_slide_count_from_ooxml(const std::filesystem::path& pptx,
+                                     const std::filesystem::path& temp_dir,
+                                     std::size_t& count,
+                                     std::string* error_out) {
+    // Lee el orden real de p:sldId en presentation.xml y resuelve cada r:id
+    // contra presentation.xml.rels. No depende de un editor externo.
+    const std::string script =
+        "import posixpath,sys,zipfile,xml.etree.ElementTree as ET\n"
+        "p=sys.argv[1]\n"
+        "z=zipfile.ZipFile(p,'r')\n"
+        "names=set(z.namelist())\n"
+        "pres=ET.fromstring(z.read('ppt/presentation.xml'))\n"
+        "rels=ET.fromstring(z.read('ppt/_rels/presentation.xml.rels'))\n"
+        "P='{http://schemas.openxmlformats.org/presentationml/2006/main}'\n"
+        "R='{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'\n"
+        "PKG='{http://schemas.openxmlformats.org/package/2006/relationships}'\n"
+        "mapping={e.attrib['Id']:e.attrib['Target'] for e in rels.findall(PKG+'Relationship')}\n"
+        "slides=pres.find(P+'sldIdLst')\n"
+        "ids=[] if slides is None else list(slides.findall(P+'sldId'))\n"
+        "if not ids: raise ValueError('presentation.xml no contiene p:sldId')\n"
+        "for s in ids:\n"
+        " rid=s.attrib.get(R+'id')\n"
+        " target=mapping.get(rid)\n"
+        " if not target: raise ValueError('relación de diapositiva ausente: '+str(rid))\n"
+        " path=posixpath.normpath(target.lstrip('/') if target.startswith('/') else posixpath.join('ppt',target))\n"
+        " if path not in names: raise ValueError('no existe el destino OOXML: '+path)\n"
+        "print(len(ids))\n"
+        "z.close()\n";
+
+    const auto count_file = temp_dir / "pptx_slide_count.txt";
+    const std::string command =
+        "python3 -c " + shell_quote(script) + " " +
+        shell_quote(pptx.string()) + " > " + shell_quote(count_file.string()) +
+        " 2>/dev/null";
+    const int rc = std::system(command.c_str());
+    std::ifstream input(count_file);
+    if (rc != 0 || !(input >> count) || count == 0) {
+        if (error_out) {
+            *error_out = "No se pudo leer la secuencia OOXML de diapositivas "
+                         "(ppt/presentation.xml y sus relaciones).";
+        }
+        return false;
+    }
+    return true;
+}
+
 std::filesystem::path make_unique_temp_dir() {
     const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
     std::filesystem::path dir = std::filesystem::temp_directory_path() /
@@ -170,7 +217,16 @@ bool ThumbnailLoader::load_thumbnails(const DetectedDocument& doc,
     };
 
     std::filesystem::path pdf_path(doc.file_path);
+    std::size_t expected_pptx_slides = 0;
     if (doc.format == DocumentFormat::PPTX) {
+        std::string sequence_error;
+        if (!read_pptx_slide_count_from_ooxml(
+                doc.file_path, tmp_dir, expected_pptx_slides, &sequence_error)) {
+            cleanup();
+            if (error_out) *error_out = sequence_error;
+            return false;
+        }
+
         const std::filesystem::path converted =
             tmp_dir / (std::filesystem::path(doc.file_path).stem().string() + ".pdf");
         std::string conversion_error;
@@ -221,6 +277,22 @@ bool ThumbnailLoader::load_thumbnails(const DetectedDocument& doc,
             }
         }
         cairo_surface_destroy(surf);
+    }
+
+    if (doc.format == DocumentFormat::PPTX &&
+        out_thumbs.size() != expected_pptx_slides) {
+        const std::size_t rendered_count = out_thumbs.size();
+        out_thumbs.clear();
+        cleanup();
+        if (error_out) {
+            *error_out = "La secuencia OOXML contiene " +
+                         std::to_string(expected_pptx_slides) +
+                         " diapositivas, pero ONLYOFFICE generó " +
+                         std::to_string(rendered_count) +
+                         " miniaturas. Se canceló la sincronización para no "
+                         "asignar trazos a páginas incorrectas.";
+        }
+        return false;
     }
 
     cleanup();
