@@ -4,6 +4,7 @@
 #include "core/eraser.hpp"
 #include "core/path_sanitizer.hpp"
 #include "core/presentation_session.hpp"
+#include "core/slide_identity_reconciler.hpp"
 #include "core/timer_engine.hpp"
 #include "core/types.hpp"
 #include "core/utf8_paths.hpp"
@@ -386,6 +387,68 @@ TEST(DocumentTitleParserTest, ExtractsPptxAndPdfFromCommonTitles) {
     EXPECT_EQ(document_stem_from_title("*mi.tema.pptx - PowerPoint"), "mi.tema");
     EXPECT_EQ(document_stem_from_title("Apuntes Finales.pdf — Okular"), "Apuntes Finales");
     EXPECT_EQ(document_stem_from_title("Clase 1 — Presentación"), "Clase 1");
+}
+
+TEST(SlideIdentityReconcilerTest, RejectsEmptyDuplicateAndBlankIds) {
+    EXPECT_FALSE(SlideIdentityReconciler::is_valid_sequence({}));
+    EXPECT_FALSE(SlideIdentityReconciler::is_valid_sequence({"slide-A", ""}));
+    EXPECT_FALSE(SlideIdentityReconciler::is_valid_sequence({"slide-A", "slide-A"}));
+    EXPECT_TRUE(SlideIdentityReconciler::is_valid_sequence({"slide-A", "slide-B"}));
+}
+
+TEST(SlideIdentityReconcilerTest, BootstrapsLegacyPagesOnlyFromInitialSnapshot) {
+    PageAnnotations page1;
+    page1.page_number = 1;
+    page1.strokes.resize(1);
+    PageAnnotations page2;
+    page2.page_number = 2;
+    page2.strokes.resize(2);
+    const std::map<int, PageAnnotations> legacy{{1, page1}, {2, page2}};
+
+    const auto initial = SlideIdentityReconciler::reconcile(
+        legacy, {}, {"slide-A", "slide-B"});
+    ASSERT_EQ(initial.size(), 2U);
+    EXPECT_EQ(initial.at(1).slide_id, "slide-A");
+    EXPECT_EQ(initial.at(2).slide_id, "slide-B");
+    EXPECT_EQ(initial.at(1).strokes.size(), 1U);
+    EXPECT_EQ(initial.at(2).strokes.size(), 2U);
+
+    const auto reordered = SlideIdentityReconciler::reconcile(
+        initial, {"slide-A", "slide-B"}, {"slide-B", "slide-A"});
+    ASSERT_EQ(reordered.size(), 2U);
+    EXPECT_EQ(reordered.at(1).slide_id, "slide-B");
+    EXPECT_EQ(reordered.at(1).strokes.size(), 2U);
+    EXPECT_EQ(reordered.at(2).slide_id, "slide-A");
+    EXPECT_EQ(reordered.at(2).strokes.size(), 1U);
+}
+
+TEST(SlideIdentityReconcilerTest, DropsDeletedSlidesAndDoesNotTransferTheirInk) {
+    PageAnnotations page_a;
+    page_a.page_number = 1;
+    page_a.slide_id = "slide-A";
+    page_a.strokes.resize(1);
+    PageAnnotations page_b;
+    page_b.page_number = 2;
+    page_b.slide_id = "slide-B";
+    page_b.strokes.resize(2);
+    PageAnnotations page_c;
+    page_c.page_number = 3;
+    page_c.slide_id = "slide-C";
+    page_c.strokes.resize(3);
+    const std::map<int, PageAnnotations> pages{
+        {1, page_a}, {2, page_b}, {3, page_c}};
+
+    const auto after_delete = SlideIdentityReconciler::reconcile(
+        pages, {"slide-A", "slide-B", "slide-C"}, {"slide-A", "slide-C"});
+    ASSERT_EQ(after_delete.size(), 2U);
+    EXPECT_EQ(after_delete.at(1).strokes.size(), 1U);
+    EXPECT_EQ(after_delete.at(2).slide_id, "slide-C");
+    EXPECT_EQ(after_delete.at(2).strokes.size(), 3U);
+
+    const auto invalid = SlideIdentityReconciler::reconcile(
+        pages, {"slide-A", "slide-B", "slide-C"}, {"slide-A", "slide-A"});
+    EXPECT_EQ(invalid.size(), pages.size());
+    EXPECT_EQ(invalid.at(2).slide_id, "slide-B");
 }
 
 TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {
