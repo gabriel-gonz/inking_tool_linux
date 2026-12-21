@@ -46,8 +46,6 @@ std::filesystem::path find_onlyoffice_x2t() {
     if (const char* program_files = std::getenv("ProgramFiles")) {
         candidates.emplace_back(std::filesystem::path(program_files) /
                                 "ONLYOFFICE/DesktopEditors/converter/x2t.exe");
-        candidates.emplace_back(std::filesystem::path(program_files) /
-                                "ONLYOFFICE/DesktopEditors/converter/x2t.exe");
     }
     if (const char* program_files_x86 = std::getenv("ProgramFiles(x86)")) {
         candidates.emplace_back(std::filesystem::path(program_files_x86) /
