@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,8 @@ struct DeckCraftSlideSelection {
  */
 class DeckCraftAdapter {
 public:
+    [[nodiscard]] static std::optional<std::string> detect_active_pptx();
+
     [[nodiscard]] static bool query_selection(
         const std::string& expected_path,
         DeckCraftSlideSelection& selection);
