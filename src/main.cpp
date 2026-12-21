@@ -325,6 +325,11 @@ int main(int argc, char** argv) {
         sync_overlay_interactivity();
     };
 
+    auto set_backdrop_and_sync_overlay = [&](mint_ink::BackdropMode backdrop) {
+        canvas.set_backdrop(backdrop);
+        sync_overlay_interactivity();
+    };
+
     auto clear_canvas_and_redraw = [&]() {
         const bool changed = canvas.clear_canvas();
         redraw_canvas();
@@ -505,8 +510,7 @@ int main(int argc, char** argv) {
         return true;
     };
     ipc_handlers.set_backdrop = [&](mint_ink::BackdropMode b) {
-        canvas.set_backdrop(b);
-        sync_overlay_interactivity();
+        set_backdrop_and_sync_overlay(b);
         return true;
     };
     ipc_handlers.set_color = [&](const std::string& hex) {
@@ -577,8 +581,7 @@ int main(int argc, char** argv) {
         set_tool_and_sync_overlay(t);
     };
     ui_cbs.on_backdrop_toggled = [&](mint_ink::BackdropMode b) {
-        canvas.set_backdrop(b);
-        sync_overlay_interactivity();
+        set_backdrop_and_sync_overlay(b);
     };
     ui_cbs.on_color_selected = [&](const std::string& hex) {
         canvas.set_color(hex);
