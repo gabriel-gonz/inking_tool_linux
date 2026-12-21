@@ -1225,7 +1225,8 @@ int main(int argc, char** argv) {
             std::string onlyoffice_path = presentation.document().file_path;
             const auto save_result = mint_ink::OnlyOfficeSaveAdapter::request_save_and_wait(
                 onlyoffice_path,
-                [&]() { send_shortcut("Control+S", "Control+s"); });
+                [&]() { send_shortcut("Control+S", "Control+s"); },
+                presentation.total_pages());
             if (!save_result.success) {
                 show_desktop_notification(
                     "No se confirmó el guardado de ONLYOFFICE",
