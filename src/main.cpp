@@ -295,6 +295,10 @@ int main(int argc, char** argv) {
         }
     };
 
+    auto sync_toolbar_tool_state = [&]() {
+        sync_toolbar_tool_state();
+    };
+
     auto sync_overlay_interactivity = [&]() {
         const bool interactive = canvas.is_overlay_interactive();
         mint_ink::MonitorRect toolbar_hole{};
@@ -316,7 +320,7 @@ int main(int argc, char** argv) {
         // puede interceptar los clics de sus propios botones al cambiar de herramienta.
         toolbar.raise_window();
         platform_session.raise_external_window(toolbar.native_window_id());
-        toolbar.sync_tool_state(canvas.active_tool(), canvas.backdrop_mode(), canvas.selected_color());
+        sync_toolbar_tool_state();
         redraw_canvas();
     };
 
@@ -526,7 +530,7 @@ int main(int argc, char** argv) {
     };
     ipc_handlers.set_color = [&](const std::string& hex) {
         if (!canvas.set_color(hex)) return false;
-        toolbar.sync_tool_state(canvas.active_tool(), canvas.backdrop_mode(), canvas.selected_color());
+        sync_toolbar_tool_state();
         return true;
     };
     ipc_handlers.clear_canvas = [&]() {
@@ -595,7 +599,7 @@ int main(int argc, char** argv) {
     };
     ui_cbs.on_color_selected = [&](const std::string& hex) {
         canvas.set_color(hex);
-        toolbar.sync_tool_state(canvas.active_tool(), canvas.backdrop_mode(), canvas.selected_color());
+        sync_toolbar_tool_state();
     };
     ui_cbs.on_undo = [&]() {
         (void)undo_and_redraw();
