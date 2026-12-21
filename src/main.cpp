@@ -649,14 +649,56 @@ int main(int argc, char** argv) {
 
         const bool is_new_doc = presentation.set_document(
             *detected, canvas, mon.width, mon.height, rx, ry, rw, rh);
-        if (is_new_doc) {
-            reset_presentation_mode();
+
+        // Keep the visual page indexer synchronized when the same PPTX path
+        // is rewritten/reopened with a different slide sequence. The old
+        // implementation refreshed thumbnails only when the path changed,
+        // allowing stale page indices (e.g. page 5) to survive a 2-slide file.
+        static std::string indexed_document_path;
+        static std::uintmax_t indexed_document_size = 0;
+        static std::filesystem::file_time_type indexed_document_mtime{};
+        bool document_content_changed = false;
+        if (detected->valid()) {
+            std::error_code fingerprint_ec;
+            const auto file_size = std::filesystem::file_size(
+                detected->file_path, fingerprint_ec);
+            const auto file_mtime = fingerprint_ec
+                ? std::filesystem::file_time_type{}
+                : std::filesystem::last_write_time(detected->file_path, fingerprint_ec);
+            if (!fingerprint_ec) {
+                document_content_changed =
+                    indexed_document_path != detected->file_path ||
+                    indexed_document_size != file_size ||
+                    indexed_document_mtime != file_mtime;
+                indexed_document_path = detected->file_path;
+                indexed_document_size = file_size;
+                indexed_document_mtime = file_mtime;
+            }
+        }
+
+        if (is_new_doc) reset_presentation_mode();
+        if (is_new_doc || document_content_changed) {
             std::vector<mint_ink::GrayThumbnail> thumbs;
-            if (mint_ink::ThumbnailLoader::load_thumbnails(*detected, thumbs)) {
+            std::string thumbnail_error;
+            if (mint_ink::ThumbnailLoader::load_thumbnails(
+                    *detected, thumbs, &thumbnail_error) && !thumbs.empty()) {
                 page_matcher.set_thumbnails(std::move(thumbs));
-                presentation.set_total_pages(page_matcher.page_count());
-            } else {
+                if (is_new_doc) {
+                    presentation.set_total_pages(page_matcher.page_count());
+                } else {
+                    presentation.reconcile_total_pages(page_matcher.page_count(), canvas);
+                    redraw_canvas();
+                }
+                std::cerr << "Mint Ink: secuencia de diapositivas actualizada: "
+                          << page_matcher.page_count() << " páginas en "
+                          << detected->display_name << "\\n";
+            } else if (is_new_doc) {
                 page_matcher.clear();
+                std::cerr << "Mint Ink: no se pudieron cargar miniaturas: "
+                          << thumbnail_error << "\\n";
+            } else {
+                std::cerr << "Mint Ink: no se pudo refrescar la secuencia del PPTX modificado: "
+                          << thumbnail_error << "\\n";
             }
         }
 
