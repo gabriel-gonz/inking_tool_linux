@@ -21,10 +21,10 @@ struct DeckCraftSlideSelection {
 /**
  * @brief DeckCraft-specific presentation host boundary.
  *
- * This first extraction deliberately delegates to the already validated
- * DocumentDetector implementation. The transport and parsing logic can move
- * behind this boundary in a later change without changing PresentationSession
- * or the coordinator's synchronization policy.
+ * Owns DeckCraft's CLI transport, JSON response parsing, active-document
+ * validation, slide selection, and native-save coordination. The coordinator
+ * consumes only this editor-neutral selection value; slide identity policy
+ * remains in PresentationSession and SlideIdentityReconciler.
  */
 class DeckCraftAdapter {
 public:
