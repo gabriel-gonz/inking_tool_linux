@@ -11,6 +11,7 @@
 #include "platform/document_detector.hpp"
 #ifndef _WIN32
 #include "platform/onlyoffice/onlyoffice_save_adapter.hpp"
+#include "platform/onlyoffice/onlyoffice_plugin_bridge.hpp"
 #endif
 #include "platform/user_dirs.hpp"
 #include "ui/clipboard.hpp"
@@ -48,6 +49,7 @@
 #include <ctime>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -209,6 +211,9 @@ int main(int argc, char** argv) {
     mint_ink::FocusedApp presentation_mode_app = mint_ink::FocusedApp::OTHER;
     bool new_slide_in_progress = false;
     gint64 visual_match_suspended_until_ms = 0;
+#ifndef _WIN32
+    bool onlyoffice_plugin_event_received = false;
+#endif
 
     auto visual_match_suspended = [&]() {
         return mint_ink::TimerEngine::monotonic_now_ms() < visual_match_suspended_until_ms;
@@ -736,6 +741,25 @@ int main(int argc, char** argv) {
 #endif
         if (run_visual_match && !visual_match_suspended() &&
             page_matcher.page_count() > 0 && rw > 20 && rh > 20) {
+#ifndef _WIN32
+            // Once the official plugin has reported a slide, its native event
+            // becomes authoritative. Visual matching remains a fallback only
+            // until the first plugin event is received.
+            std::string title_for_plugin = detected->window_title;
+            std::transform(title_for_plugin.begin(), title_for_plugin.end(),
+                           title_for_plugin.begin(), [](unsigned char ch) {
+                               return static_cast<char>(std::tolower(ch));
+                           });
+            const bool is_onlyoffice_window =
+                title_for_plugin.find("onlyoffice") != std::string::npos ||
+                title_for_plugin.find("desktopeditors") != std::string::npos;
+            if (is_onlyoffice_window && onlyoffice_plugin_event_received) {
+                toolbar.sync_presentation_status(
+                    true, is_pptx_document(), current_document_name(),
+                    presentation.current_page(), presentation.total_pages());
+                return;
+            }
+#endif
             const std::string identity = detected->window_title;
             std::string identity_lower = identity;
             std::transform(identity_lower.begin(), identity_lower.end(),
@@ -1602,6 +1626,62 @@ int main(int argc, char** argv) {
     };
     g_source_add_poll(reinterpret_cast<GSource*>(x11_src), &x11_src->poll_fd);
     g_source_attach(reinterpret_cast<GSource*>(x11_src), nullptr);
+#endif
+
+#ifndef _WIN32
+    mint_ink::OnlyOfficePluginBridge onlyoffice_plugin_bridge;
+    if (onlyoffice_plugin_bridge.start([&](int slide_index_zero_based) {
+            // GSocketService invokes its callback from a worker thread. Move
+            // every presentation/GTK mutation onto the GLib main context.
+            auto* task = new std::function<void()>([&, slide_index_zero_based]() {
+                if (!presentation.has_document() ||
+                    presentation.document().format != mint_ink::DocumentFormat::PPTX) {
+                    return;
+                }
+                std::string title = presentation.document().window_title;
+                std::transform(title.begin(), title.end(), title.begin(),
+                               [](unsigned char ch) {
+                                   return static_cast<char>(std::tolower(ch));
+                               });
+                if (title.find("onlyoffice") == std::string::npos &&
+                    title.find("desktopeditors") == std::string::npos) {
+                    return;
+                }
+
+                const int target_page = slide_index_zero_based + 1;
+                const int previous_page = presentation.current_page();
+                const auto mon = platform_session.current_monitor();
+                const auto& doc = presentation.document();
+                const int rx = std::max(0, doc.win_x - mon.x);
+                const int ry = std::max(0, doc.win_y - mon.y);
+                const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
+                const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+
+                onlyoffice_plugin_event_received = true;
+                presentation.switch_page_from_host(
+                    target_page, presentation.total_pages(), canvas,
+                    mon.width, mon.height, rx, ry, rw, rh);
+                toolbar.sync_presentation_status(
+                    true, true, doc.display_name, presentation.current_page(),
+                    presentation.total_pages());
+                if (presentation.current_page() != previous_page) {
+                    std::cerr << "Mint Ink: ONLYOFFICE plugin confirmó diapositiva "
+                              << target_page << "\\n";
+                    redraw_canvas();
+                }
+            });
+            g_idle_add(+[](gpointer data) -> gboolean {
+                std::unique_ptr<std::function<void()>> callback(
+                    static_cast<std::function<void()>*>(data));
+                (*callback)();
+                return G_SOURCE_REMOVE;
+            }, task);
+        })) {
+        std::cerr << "Mint Ink: puente del plugin ONLYOFFICE escuchando en 127.0.0.1:17643\\n";
+    } else {
+        std::cerr << "Mint Ink: no se pudo iniciar el puente del plugin ONLYOFFICE; "
+                     "se conservará el match visual como alternativa.\\n";
+    }
 #endif
 
     sync_timer_ui();
