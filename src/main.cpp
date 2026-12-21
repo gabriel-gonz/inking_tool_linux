@@ -697,6 +697,9 @@ int main(int argc, char** argv) {
                 std::cerr << "Mint Ink: no se pudieron cargar miniaturas: "
                           << thumbnail_error << "\\n";
             } else {
+                // No conservar un matcher de una versión anterior del archivo:
+                // sus índices podrían asignar trazos a otra diapositiva.
+                page_matcher.clear();
                 std::cerr << "Mint Ink: no se pudo refrescar la secuencia del PPTX modificado: "
                           << thumbnail_error << "\\n";
             }
@@ -1160,6 +1163,16 @@ int main(int argc, char** argv) {
             onlyoffice_title_match ||
             (presentation_mode_active &&
              presentation_mode_app == mint_ink::FocusedApp::ONLYOFFICE);
+        if (onlyoffice_save_target &&
+            presentation.document().format == mint_ink::DocumentFormat::PPTX &&
+            page_matcher.page_count() == 0) {
+            show_desktop_notification(
+                "No se pudo identificar la diapositiva",
+                "Mint Ink no pudo generar las miniaturas con el motor de ONLYOFFICE. "
+                "No se guardaron los trazos para evitar asignarlos a una diapositiva incorrecta.",
+                "dialog-error");
+            return;
+        }
         if (onlyoffice_save_target &&
             presentation.document().format == mint_ink::DocumentFormat::PPTX) {
             std::string onlyoffice_path = presentation.document().file_path;
