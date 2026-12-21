@@ -167,15 +167,15 @@ bool PresentationSession::switch_page_from_host(
     // como seleccionada. Las demás entradas sin identidad se descartan para
     // evitar que una anotación ambigua aparezca en una diapositiva incorrecta.
     if (host_slide_ids_.empty()) {
+        // Initial identity bootstrap: page-number entries still map to the
+        // sequence present when the plugin first reported the document.
         for (auto it = pages_.begin(); it != pages_.end();) {
-            if (it->first == current_page_) {
-                it->second.slide_id = target_id;
-                ++it;
-            } else if (it->second.slide_id.empty()) {
+            if (it->first < 1 || static_cast<std::size_t>(it->first) > host_slide_ids.size()) {
                 it = pages_.erase(it);
-            } else {
-                ++it;
+                continue;
             }
+            it->second.slide_id = host_slide_ids[static_cast<std::size_t>(it->first - 1)];
+            ++it;
         }
     }
 
