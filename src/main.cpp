@@ -630,6 +630,12 @@ int main(int argc, char** argv) {
             has_document, is_pptx, document_name,
             presentation.current_page(), presentation.total_pages());
     };
+
+    auto make_document_viewport = [](const auto& document, const auto& monitor) {
+        return mint_ink::make_presentation_viewport(
+            document.win_x, document.win_y, document.win_w, document.win_h,
+            monitor.x, monitor.y, monitor.width, monitor.height);
+    };
     auto reset_presentation_mode = [&]() {
         if (!presentation_mode_active || new_slide_in_progress) return;
         presentation_mode_active = false;
@@ -682,9 +688,7 @@ int main(int argc, char** argv) {
         }
 
         const auto mon = platform_session.current_monitor();
-        const auto viewport = mint_ink::make_presentation_viewport(
-            detected->win_x, detected->win_y, detected->win_w, detected->win_h,
-            mon.x, mon.y, mon.width, mon.height);
+        const auto viewport = make_document_viewport(*detected, mon);
         const int rx = viewport.x;
         const int ry = viewport.y;
         const int rw = viewport.width;
@@ -844,9 +848,7 @@ int main(int argc, char** argv) {
         if (!presentation.has_document()) return;
         const auto mon = platform_session.current_monitor();
         const auto& doc = presentation.document();
-        const auto viewport = mint_ink::make_presentation_viewport(
-            doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-            mon.x, mon.y, mon.width, mon.height);
+        const auto viewport = make_document_viewport(doc, mon);
         presentation.switch_page(
             page, canvas, mon.width, mon.height,
             viewport.x, viewport.y, viewport.width, viewport.height);
@@ -925,9 +927,7 @@ int main(int argc, char** argv) {
         const int previous_page = presentation.current_page();
         const auto mon = platform_session.current_monitor();
         const auto& doc = presentation.document();
-        const auto viewport = mint_ink::make_presentation_viewport(
-                    doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-                    mon.x, mon.y, mon.width, mon.height);
+        const auto viewport = make_document_viewport(doc, mon);
                 const int rx = viewport.x;
                 const int ry = viewport.y;
                 const int rw = viewport.width;
@@ -1050,9 +1050,7 @@ int main(int argc, char** argv) {
         int rh = mon.height;
         if (has_annotatable_doc) {
             const auto& doc = presentation.document();
-            const auto viewport = mint_ink::make_presentation_viewport(
-                doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-                mon.x, mon.y, mon.width, mon.height);
+            const auto viewport = make_document_viewport(doc, mon);
             rx = viewport.x;
             ry = viewport.y;
             rw = viewport.width;
@@ -1163,9 +1161,7 @@ int main(int argc, char** argv) {
             const int previous_page = presentation.current_page();
             const auto mon = platform_session.current_monitor();
             const auto& doc = presentation.document();
-            const auto viewport = mint_ink::make_presentation_viewport(
-                    doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-                    mon.x, mon.y, mon.width, mon.height);
+            const auto viewport = make_document_viewport(doc, mon);
                 const int rx = viewport.x;
                 const int ry = viewport.y;
                 const int rw = viewport.width;
@@ -1235,9 +1231,7 @@ int main(int argc, char** argv) {
 #endif
         const auto mon = platform_session.current_monitor();
         const auto& doc = presentation.document();
-        const auto viewport = mint_ink::make_presentation_viewport(
-                    doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-                    mon.x, mon.y, mon.width, mon.height);
+        const auto viewport = make_document_viewport(doc, mon);
                 const int rx = viewport.x;
                 const int ry = viewport.y;
                 const int rw = viewport.width;
@@ -1611,9 +1605,7 @@ int main(int argc, char** argv) {
                 const int previous_page = presentation.current_page();
                 const auto mon = platform_session.current_monitor();
                 const auto& doc = presentation.document();
-                const auto viewport = mint_ink::make_presentation_viewport(
-                    doc.win_x, doc.win_y, doc.win_w, doc.win_h,
-                    mon.x, mon.y, mon.width, mon.height);
+                const auto viewport = make_document_viewport(doc, mon);
                 const int rx = viewport.x;
                 const int ry = viewport.y;
                 const int rw = viewport.width;
