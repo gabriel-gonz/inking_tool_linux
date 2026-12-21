@@ -417,7 +417,9 @@ int main(int argc, char** argv) {
     };
 
     auto toggle_timer_and_sync_ui = [&]() {
-        toggle_timer_and_sync_ui();
+        timer.toggle_start_pause();
+        sync_timer_ui();
+        ensure_timer_loop();
     };
 
     auto relocate_overlay_to_toolbar_monitor = [&]() {
