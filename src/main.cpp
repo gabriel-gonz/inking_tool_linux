@@ -747,7 +747,7 @@ int main(int argc, char** argv) {
         detected_document_format = detected->format;
         detected_document_name = detected->display_name;
         const bool is_powerpoint =
-            mint_ink::identify_presentation_host(detected->window_title, {}) ==
+            mint_ink::identify_presentation_host(detected->window_title, detected->window_class) ==
             mint_ink::FocusedApp::POWERPOINT;
         if (!detected_document_path_valid) {
             std::cerr << "Mint Ink Toolbar: Deck/editor detectado pero no se pudo confirmar "
@@ -970,7 +970,7 @@ int main(int argc, char** argv) {
         if (!presentation.has_document()) return;
 #ifdef _WIN32
         if (mint_ink::identify_presentation_host(
-                presentation.document().window_title, {}) == mint_ink::FocusedApp::POWERPOINT) {
+                presentation.document().window_title, presentation.document().window_class) == mint_ink::FocusedApp::POWERPOINT) {
             schedule_presentation_resync();
             return;
         }
