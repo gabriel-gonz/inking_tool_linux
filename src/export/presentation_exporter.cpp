@@ -760,13 +760,17 @@ bool PresentationExporter::export_annotated(const PresentationSession& session,
         return false;
     }
 
+    std::string replacement_stage;
     if (!target_exists) {
+        replacement_stage = "instalar el archivo temporal en la ruta original";
         std::filesystem::rename(tmp_target, target, ec);
     } else {
         const std::filesystem::path backup = parent /
             (target.filename().string() + ".mintink_backup_" + nonce);
+        replacement_stage = "renombrar el original para crear el respaldo";
         std::filesystem::rename(target, backup, ec);
         if (!ec) {
+            replacement_stage = "instalar el archivo temporal en la ruta original";
             std::filesystem::rename(tmp_target, target, ec);
             if (ec) {
                 // Roll back the original if installing the new file fails.
@@ -774,7 +778,9 @@ bool PresentationExporter::export_annotated(const PresentationSession& session,
                 std::filesystem::rename(backup, target, rollback_ec);
                 if (rollback_ec && error_out) {
                     *error_out = "No se pudo instalar el PPTX y tampoco restaurar automáticamente el original. "
-                                 "El respaldo está en: " + backup.string();
+                                 "El respaldo está en: " + backup.string() +
+                                 ". Error de instalación: " + ec.message() +
+                                 "; error de restauración: " + rollback_ec.message();
                 }
             } else {
                 std::error_code backup_ec;
@@ -783,11 +789,15 @@ bool PresentationExporter::export_annotated(const PresentationSession& session,
         }
     }
     if (ec) {
+        const int error_value = ec.value();
+        const std::string error_message = ec.message();
         std::error_code cleanup_ec;
         std::filesystem::remove(tmp_target, cleanup_ec);
         if (error_out && error_out->empty()) {
-            *error_out = "No se pudo reemplazar el archivo original. Puede estar abierto o bloqueado; "
-                         "el original se conservó sin modificaciones.";
+            *error_out = "No se pudo " + replacement_stage +
+                         ". Código del sistema: " + std::to_string(error_value) +
+                         "; detalle: " + error_message +
+                         ". El original se conservó sin modificaciones.";
         }
         return false;
     }
