@@ -362,7 +362,8 @@ bool read_pptx_slide_count_from_ooxml(const std::filesystem::path& pptx,
 #endif
     const std::string command =
         python_bin + " " + shell_quote(script_file.string()) + " " +
-        shell_quote(pptx.string()) + " > " + shell_quote(log_file.string()) + " 2>&1";
+        shell_quote(pptx.string()) + " > " + shell_quote(count_file.string()) +
+        " 2> " + shell_quote(log_file.string());
     const int rc = std::system(command.c_str());
     std::ifstream input(count_file);
     if (rc != 0 || !(input >> count) || count == 0) {
