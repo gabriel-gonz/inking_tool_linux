@@ -3,8 +3,24 @@
 #include <filesystem>
 #include <string>
 #include <cstddef>
+#include <cstdint>
+#include <vector>
 
 namespace mint_ink {
+
+struct PowerPointSlideSelection {
+    std::uintptr_t window_id{0};
+    int page_number{0};
+    std::vector<std::string> slide_ids;
+};
+
+// Queries the exact detected PowerPoint window through the same COM bridge
+// used by the exporter. Failure means the caller must not assign ink.
+[[nodiscard]] bool query_open_powerpoint_slide_selection(
+    const std::filesystem::path& presentation_path,
+    std::uintptr_t expected_window_id,
+    PowerPointSlideSelection& selection,
+    std::string* error_out = nullptr);
 
 // Exports the matching presentation from a running Microsoft PowerPoint instance
 // to a temporary PDF. It never saves or modifies the source presentation.
