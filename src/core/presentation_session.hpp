@@ -3,6 +3,7 @@
 #include "core/canvas_state.hpp"
 #include "core/types.hpp"
 
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -27,6 +28,8 @@ struct DetectedDocument {
     int win_w{0};
     int win_h{0};
     std::string window_title;
+    // Native window identity for host APIs (HWND on Windows); zero elsewhere.
+    std::uintptr_t native_window_id{0};
 
     [[nodiscard]] bool valid() const noexcept {
         return !file_path.empty() && format != DocumentFormat::UNKNOWN;
