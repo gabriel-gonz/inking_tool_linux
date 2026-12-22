@@ -826,7 +826,7 @@ int main(int argc, char** argv) {
             mint_ink::PowerPointSlideSelection native_selection;
             std::string selection_error;
             if (mint_ink::query_powerpoint_slide_selection(
-                    presentation.document().file_path,
+                    mint_ink::path_from_utf8(presentation.document().file_path),
                     presentation.document().native_window_id,
                     native_selection, &selection_error)) {
                 apply_host_slide_selection(
@@ -1009,7 +1009,7 @@ int main(int argc, char** argv) {
         mint_ink::PowerPointSlideSelection native_selection;
         std::string selection_error;
         if (!mint_ink::query_powerpoint_slide_selection(
-                presentation.document().file_path,
+                mint_ink::path_from_utf8(presentation.document().file_path),
                 presentation.document().native_window_id,
                 native_selection, &selection_error)) {
             powerpoint_selection_confirmed = false;
