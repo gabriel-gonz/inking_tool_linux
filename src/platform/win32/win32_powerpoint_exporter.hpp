@@ -13,12 +13,11 @@ namespace mint_ink {
     const std::filesystem::path& pdf_path,
     std::string* error_out = nullptr);
 
-}  // namespace mint_ink
-
-
 // Exports each slide of the exact open presentation as an ordered PNG sequence.
 [[nodiscard]] bool export_open_powerpoint_presentation_to_pngs(
     const std::filesystem::path& presentation_path,
     const std::filesystem::path& output_dir,
     std::size_t expected_slide_count,
     std::string* error_out = nullptr);
+
+}  // namespace mint_ink
