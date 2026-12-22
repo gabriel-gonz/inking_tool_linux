@@ -744,6 +744,9 @@ int main(int argc, char** argv) {
         detected_document_path = detected->file_path;
         detected_document_format = detected->format;
         detected_document_name = detected->display_name;
+        const bool is_powerpoint =
+            mint_ink::identify_presentation_host(detected->window_title, {}) ==
+            mint_ink::FocusedApp::POWERPOINT;
         if (!detected_document_path_valid) {
             std::cerr << "Mint Ink Toolbar: Deck/editor detectado pero no se pudo confirmar "
                          "la ruta del PPTX/PDF activo; se bloqueará el guardado para evitar "
@@ -782,37 +785,38 @@ int main(int argc, char** argv) {
 
         if (is_new_doc) reset_presentation_mode();
         if (is_new_doc || document_content_changed) {
-            std::vector<mint_ink::GrayThumbnail> thumbs;
-            std::string thumbnail_error;
-            if (mint_ink::ThumbnailLoader::load_thumbnails(
-                    *detected, thumbs, &thumbnail_error) && !thumbs.empty()) {
-                page_matcher.set_thumbnails(std::move(thumbs));
-                if (is_new_doc) {
-                    presentation.set_total_pages(page_matcher.page_count());
-                } else {
-                    presentation.reconcile_total_pages(page_matcher.page_count(), canvas);
-                    redraw_canvas();
-                }
-                std::cerr << "Mint Ink: secuencia de diapositivas actualizada: "
-                          << page_matcher.page_count() << " páginas en "
-                          << detected->display_name << "\\n";
-            } else if (is_new_doc) {
+            if (is_powerpoint) {
+                // PowerPoint entrega la secuencia e identidad mediante COM.
+                // No necesitamos generar miniaturas ni comparar capturas.
                 page_matcher.clear();
-                std::cerr << "Mint Ink: no se pudieron cargar miniaturas: "
-                          << thumbnail_error << "\\n";
             } else {
-                // No conservar un matcher de una versión anterior del archivo:
-                // sus índices podrían asignar trazos a otra diapositiva.
-                page_matcher.clear();
-                std::cerr << "Mint Ink: no se pudo refrescar la secuencia del PPTX modificado: "
-                          << thumbnail_error << "\\n";
+                std::vector<mint_ink::GrayThumbnail> thumbs;
+                std::string thumbnail_error;
+                if (mint_ink::ThumbnailLoader::load_thumbnails(
+                        *detected, thumbs, &thumbnail_error) && !thumbs.empty()) {
+                    page_matcher.set_thumbnails(std::move(thumbs));
+                    if (is_new_doc) {
+                        presentation.set_total_pages(page_matcher.page_count());
+                    } else {
+                        presentation.reconcile_total_pages(page_matcher.page_count(), canvas);
+                        redraw_canvas();
+                    }
+                    std::cerr << "Mint Ink: secuencia de diapositivas actualizada: "
+                              << page_matcher.page_count() << " páginas en "
+                              << detected->display_name << "\\n";
+                } else if (is_new_doc) {
+                    page_matcher.clear();
+                    std::cerr << "Mint Ink: no se pudieron cargar miniaturas: "
+                              << thumbnail_error << "\\n";
+                } else {
+                    page_matcher.clear();
+                    std::cerr << "Mint Ink: no se pudo refrescar la secuencia del documento modificado: "
+                              << thumbnail_error << "\\n";
+                }
             }
         }
 
 #ifdef _WIN32
-        const bool is_powerpoint =
-            mint_ink::identify_presentation_host(detected->window_title, {}) ==
-            mint_ink::FocusedApp::POWERPOINT;
         if (is_powerpoint && detected_document_path_valid &&
             (presentation.document().format == mint_ink::DocumentFormat::PPTX ||
              presentation.document().format == mint_ink::DocumentFormat::PPTM)) {
@@ -829,8 +833,6 @@ int main(int argc, char** argv) {
                           << "no se usará el match visual: " << selection_error << "\\n";
             }
         }
-#else
-        const bool is_powerpoint = false;
 #endif
 
 #ifndef _WIN32
@@ -942,6 +944,13 @@ int main(int argc, char** argv) {
 
     auto navigate_presentation_page = [&](int delta) {
         if (!presentation.has_document()) return;
+#ifdef _WIN32
+        if (mint_ink::identify_presentation_host(
+                presentation.document().window_title, {}) == mint_ink::FocusedApp::POWERPOINT) {
+            schedule_presentation_resync();
+            return;
+        }
+#endif
         if (page_matcher.page_count() == 0) {
             switch_presentation_page_directly(presentation.current_page() + delta);
         } else {
