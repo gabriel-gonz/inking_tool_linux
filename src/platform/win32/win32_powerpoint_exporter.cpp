@@ -97,6 +97,41 @@ HRESULT get_long_property(IDispatch* object, const wchar_t* name, long& result) 
     return hr;
 }
 
+HRESULT get_window_handle_property(IDispatch* object, const wchar_t* name,
+                                    std::uintptr_t& result) {
+    DISPID id = DISPID_UNKNOWN;
+    HRESULT hr = get_dispid(object, name, id);
+    if (FAILED(hr)) return hr;
+
+    DISPPARAMS params{};
+    VARIANT value;
+    VariantInit(&value);
+    hr = object->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_PROPERTYGET,
+                        &params, &value, nullptr, nullptr);
+    if (SUCCEEDED(hr)) {
+        switch (value.vt) {
+            case VT_I4:
+                result = static_cast<std::uintptr_t>(
+                    static_cast<std::uint32_t>(value.lVal));
+                break;
+            case VT_UI4:
+                result = static_cast<std::uintptr_t>(value.ulVal);
+                break;
+            case VT_I8:
+                result = static_cast<std::uintptr_t>(value.llVal);
+                break;
+            case VT_UI8:
+                result = static_cast<std::uintptr_t>(value.ullVal);
+                break;
+            default:
+                hr = DISP_E_TYPEMISMATCH;
+                break;
+        }
+    }
+    VariantClear(&value);
+    return hr;
+}
+
 HRESULT get_string_property(IDispatch* object, const wchar_t* name,
                             std::wstring& result) {
     DISPID id = DISPID_UNKNOWN;
@@ -271,8 +306,8 @@ bool export_as_pngs(IDispatch* presentation,
     return true;
 }
 
-HRESULT read_window_selection(IDispatch* window, long& hwnd, long& slide_id) {
-    HRESULT hr = get_long_property(window, L"HWND", hwnd);
+HRESULT read_window_selection(IDispatch* window, std::uintptr_t& hwnd, long& slide_id) {
+    HRESULT hr = get_window_handle_property(window, L"HWND", hwnd);
     if (FAILED(hr)) return hr;
     DispatchPtr view;
     hr = get_dispatch_property(window, L"View", view);
@@ -291,10 +326,10 @@ bool find_window_slide(IDispatch* collection, IDispatch* expected_presentation,
     for (long index = 1; index <= count; ++index) {
         DispatchPtr window;
         if (FAILED(get_presentation_item(collection, index, window))) continue;
-        long hwnd = 0;
+        std::uintptr_t hwnd = 0;
         long slide_id = 0;
         if (FAILED(read_window_selection(window.get(), hwnd, slide_id)) ||
-            static_cast<std::uint32_t>(hwnd) != static_cast<std::uint32_t>(expected_hwnd)) {
+            hwnd != expected_hwnd) {
             continue;
         }
 
