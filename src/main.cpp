@@ -988,9 +988,9 @@ int main(int argc, char** argv) {
 #endif
     };
 
-    // Sincroniza la diapositiva de DeckCraft justo antes de iniciar una
-    // operación de tinta. Así el canvas anterior se guarda en su página y
-    // el nuevo trazo nunca se etiqueta con un índice desactualizado.
+    // Confirma la selección nativa del host justo antes de iniciar tinta.
+    // Así el canvas anterior se guarda en su página y el nuevo trazo no se
+    // etiqueta con un índice desactualizado.
     auto sync_host_selection_before_ink = [&]() -> bool {
 #ifdef _WIN32
         if (!presentation.has_document()) return true;
