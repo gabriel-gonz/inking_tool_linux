@@ -439,6 +439,15 @@ bool ThumbnailLoader::load_thumbnails(const DetectedDocument& doc,
                 doc.file_path, tmp_dir, expected_presentation_slides,
                 &powerpoint_png_error);
         if (!thumbnails_exported_directly) {
+            // Descartar cualquier PNG parcial antes de probar el renderer alternativo.
+            std::error_code partial_ec;
+            for (const auto& entry : std::filesystem::directory_iterator(tmp_dir, partial_ec)) {
+                if (partial_ec) break;
+                if (entry.path().extension() == ".png") {
+                    std::filesystem::remove(entry.path(), partial_ec);
+                    partial_ec.clear();
+                }
+            }
             // Mantener la ruta PDF como alternativa si COM no puede exportar PNG.
             if (!export_open_powerpoint_presentation_to_pdf(
                     doc.file_path, converted, &conversion_error)) {
