@@ -161,6 +161,93 @@ bool same_path(const std::wstring& left, const std::wstring& right) {
                                 TRUE) == CSTR_EQUAL;
 }
 
+
+HRESULT get_slide_item(IDispatch* slides, long index, DispatchPtr& slide) {
+    return get_presentation_item(slides, index, slide);
+}
+
+HRESULT export_slide_as_png(IDispatch* slide, const std::filesystem::path& png_path) {
+    DISPID id = DISPID_UNKNOWN;
+    HRESULT hr = get_dispid(slide, L"Export", id);
+    if (FAILED(hr)) return hr;
+
+    const std::wstring destination = png_path.wstring();
+    VARIANT arguments[4];
+    for (auto& argument : arguments) VariantInit(&argument);
+
+    // IDispatch recibe los argumentos en orden inverso:
+    // ScaleHeight, ScaleWidth, FilterName, FileName.
+    arguments[0].vt = VT_I4;
+    arguments[0].lVal = 540;
+    arguments[1].vt = VT_I4;
+    arguments[1].lVal = 960;
+    arguments[2].vt = VT_BSTR;
+    arguments[2].bstrVal = SysAllocString(L"PNG");
+    arguments[3].vt = VT_BSTR;
+    arguments[3].bstrVal = SysAllocStringLen(
+        destination.data(), static_cast<UINT>(destination.size()));
+
+    if (!arguments[2].bstrVal || !arguments[3].bstrVal) {
+        for (auto& argument : arguments) VariantClear(&argument);
+        return E_OUTOFMEMORY;
+    }
+
+    DISPPARAMS params{arguments, nullptr, 4, 0};
+    hr = slide->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_METHOD,
+                       &params, nullptr, nullptr, nullptr);
+    for (auto& argument : arguments) VariantClear(&argument);
+    return hr;
+}
+
+bool export_as_pngs(IDispatch* presentation,
+                    const std::filesystem::path& output_dir,
+                    std::size_t expected_count,
+                    std::string& error) {
+    DispatchPtr slides;
+    HRESULT hr = get_dispatch_property(presentation, L"Slides", slides);
+    if (FAILED(hr)) {
+        error = hresult_message("No se pudo consultar las diapositivas de PowerPoint", hr);
+        return false;
+    }
+
+    long count = 0;
+    hr = get_long_property(slides.get(), L"Count", count);
+    if (FAILED(hr)) {
+        error = hresult_message("No se pudo consultar la cantidad de diapositivas", hr);
+        return false;
+    }
+    if (count <= 0 || static_cast<std::size_t>(count) != expected_count) {
+        error = "La cantidad de diapositivas de PowerPoint no coincide con la secuencia OOXML.";
+        return false;
+    }
+
+    for (long index = 1; index <= count; ++index) {
+        DispatchPtr slide;
+        hr = get_slide_item(slides.get(), index, slide);
+        if (FAILED(hr)) {
+            error = hresult_message("No se pudo obtener una diapositiva de PowerPoint", hr);
+            return false;
+        }
+
+        std::ostringstream filename;
+        filename << "slide_" << std::setw(6) << std::setfill('0') << index << ".png";
+        const auto png_path = output_dir / filename.str();
+        hr = export_slide_as_png(slide.get(), png_path);
+        if (FAILED(hr)) {
+            error = hresult_message("PowerPoint no pudo exportar una diapositiva a PNG", hr);
+            return false;
+        }
+
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(png_path, ec) ||
+            std::filesystem::file_size(png_path, ec) == 0) {
+            error = "PowerPoint terminó la exportación, pero no generó " + png_path.string();
+            return false;
+        }
+    }
+    return true;
+}
+
 HRESULT export_as_pdf(IDispatch* presentation, const std::filesystem::path& pdf_path) {
     DISPID id = DISPID_UNKNOWN;
     HRESULT hr = get_dispid(presentation, L"ExportAsFixedFormat", id);
@@ -202,7 +289,9 @@ HRESULT export_as_pdf(IDispatch* presentation, const std::filesystem::path& pdf_
 }
 
 bool export_on_sta_thread(const std::filesystem::path& presentation_path,
-                          const std::filesystem::path& pdf_path,
+                          const std::filesystem::path& output_path,
+                          bool export_pngs,
+                          std::size_t expected_count,
                           std::string& error) {
     const HRESULT init_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (FAILED(init_hr)) {
@@ -254,16 +343,21 @@ bool export_on_sta_thread(const std::filesystem::path& presentation_path,
                             }
 
                             found = true;
-                            hr = export_as_pdf(presentation.get(), pdf_path);
-                            if (FAILED(hr)) {
-                                error = hresult_message("PowerPoint no pudo exportar la presentación a PDF", hr);
+                            if (export_pngs) {
+                                success = export_as_pngs(presentation.get(), output_path,
+                                                         expected_count, error);
                             } else {
-                                std::error_code ec;
-                                if (std::filesystem::is_regular_file(pdf_path, ec) &&
-                                    std::filesystem::file_size(pdf_path, ec) > 0) {
-                                    success = true;
+                                hr = export_as_pdf(presentation.get(), output_path);
+                                if (FAILED(hr)) {
+                                    error = hresult_message("PowerPoint no pudo exportar la presentación a PDF", hr);
                                 } else {
-                                    error = "PowerPoint terminó la exportación, pero no generó un PDF válido.";
+                                    std::error_code ec;
+                                    if (std::filesystem::is_regular_file(output_path, ec) &&
+                                        std::filesystem::file_size(output_path, ec) > 0) {
+                                        success = true;
+                                    } else {
+                                        error = "PowerPoint terminó la exportación, pero no generó un PDF válido.";
+                                    }
                                 }
                             }
                             break;
@@ -293,13 +387,32 @@ bool export_open_powerpoint_presentation_to_pdf(
     bool success = false;
     try {
         std::thread worker([&]() {
-            success = export_on_sta_thread(presentation_path, pdf_path, error);
+            success = export_on_sta_thread(presentation_path, pdf_path, false, 0, error);
         });
         worker.join();
     } catch (const std::exception& exception) {
         error = std::string("No se pudo iniciar el hilo COM de PowerPoint: ") + exception.what();
     }
+    if (!success && error_out) *error_out = error;
+    return success;
+}
 
+bool export_open_powerpoint_presentation_to_pngs(
+    const std::filesystem::path& presentation_path,
+    const std::filesystem::path& output_dir,
+    std::size_t expected_slide_count,
+    std::string* error_out) {
+    std::string error;
+    bool success = false;
+    try {
+        std::thread worker([&]() {
+            success = export_on_sta_thread(presentation_path, output_dir, true,
+                                           expected_slide_count, error);
+        });
+        worker.join();
+    } catch (const std::exception& exception) {
+        error = std::string("No se pudo iniciar el hilo COM de PowerPoint: ") + exception.what();
+    }
     if (!success && error_out) *error_out = error;
     return success;
 }
