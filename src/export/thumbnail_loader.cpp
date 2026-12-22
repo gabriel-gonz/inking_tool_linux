@@ -1,5 +1,9 @@
 #include "export/thumbnail_loader.hpp"
 
+#ifdef _WIN32
+#include "platform/win32/win32_powerpoint_exporter.hpp"
+#endif
+
 #include <cairo/cairo.h>
 
 #include <algorithm>
@@ -425,11 +429,32 @@ bool ThumbnailLoader::load_thumbnails(const DetectedDocument& doc,
         const std::filesystem::path converted =
             tmp_dir / (std::filesystem::path(doc.file_path).stem().string() + ".pdf");
         std::string conversion_error;
-        if (!convert_pptx_with_onlyoffice_x2t(doc.file_path, converted, &conversion_error)) {
+#ifdef _WIN32
+        // Prefer the renderer of the presentation host when the exact document
+        // is already open in PowerPoint. This does not save or modify the source.
+        if (!export_open_powerpoint_presentation_to_pdf(
+                doc.file_path, converted, &conversion_error)) {
+            const std::string powerpoint_error = conversion_error;
+            conversion_error.clear();
+            if (!convert_pptx_with_onlyoffice_x2t(
+                    doc.file_path, converted, &conversion_error)) {
+                cleanup();
+                if (error_out) {
+                    *error_out = "No se pudieron generar miniaturas con PowerPoint COM (" +
+                                 powerpoint_error + ") ni con ONLYOFFICE x2t (" +
+                                 conversion_error + ").";
+                }
+                return false;
+            }
+        }
+#else
+        if (!convert_pptx_with_onlyoffice_x2t(
+                doc.file_path, converted, &conversion_error)) {
             cleanup();
             if (error_out) *error_out = conversion_error;
             return false;
         }
+#endif
         pdf_path = converted;
     }
 
