@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <oleauto.h>
 
+#include <exception>
 #include <filesystem>
 #include <iomanip>
 #include <sstream>
@@ -165,10 +166,9 @@ HRESULT export_as_pdf(IDispatch* presentation, const std::filesystem::path& pdf_
     HRESULT hr = get_dispid(presentation, L"ExportAsFixedFormat", id);
     if (FAILED(hr)) return hr;
 
-    // PowerPoint's ExportAsFixedFormat has 15 parameters. The first two
-    // (in declaration order) are the destination path and PDF format value;
-    // all remaining parameters are optional and use DISP_E_PARAMNOTFOUND.
-    VARIANT arguments[15];
+    // ExportAsFixedFormat has 16 parameters. PrintRange is required by the
+    // type library but accepts Nothing; ExternalExporter is optional.
+    VARIANT arguments[16];
     for (auto& argument : arguments) {
         VariantInit(&argument);
         argument.vt = VT_ERROR;
@@ -176,17 +176,25 @@ HRESULT export_as_pdf(IDispatch* presentation, const std::filesystem::path& pdf_
     }
 
     const std::wstring destination = pdf_path.wstring();
-    arguments[13].vt = VT_I4;
-    arguments[13].lVal = 2;  // ppFixedFormatTypePDF
-    arguments[14].vt = VT_BSTR;
-    arguments[14].bstrVal = SysAllocStringLen(destination.data(),
+    arguments[14].vt = VT_I4;
+    arguments[14].lVal = 2;  // ppFixedFormatTypePDF
+    arguments[15].vt = VT_BSTR;
+    arguments[15].bstrVal = SysAllocStringLen(destination.data(),
                                               static_cast<UINT>(destination.size()));
-    if (!arguments[14].bstrVal) {
-        VariantClear(&arguments[14]);
+    if (!arguments[15].bstrVal) {
+        VariantClear(&arguments[15]);
         return E_OUTOFMEMORY;
     }
+    arguments[8].vt = VT_DISPATCH;
+    arguments[8].pdispVal = nullptr;  // PrintRange = Nothing (all slides).
+    arguments[10].vt = VT_I4;
+    arguments[10].lVal = 1;  // ppPrintOutputSlides.
+    arguments[9].vt = VT_BOOL;
+    arguments[9].boolVal = VARIANT_TRUE;  // Include hidden slides for index parity.
+    arguments[7].vt = VT_I4;
+    arguments[7].lVal = 1;  // ppPrintAll.
 
-    DISPPARAMS params{arguments, nullptr, 15, 0};
+    DISPPARAMS params{arguments, nullptr, 16, 0};
     hr = presentation->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_METHOD,
                               &params, nullptr, nullptr, nullptr);
     for (auto& argument : arguments) VariantClear(&argument);
