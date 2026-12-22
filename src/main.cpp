@@ -770,10 +770,8 @@ int main(int argc, char** argv) {
         const bool is_new_doc = presentation.set_document(
             *detected, canvas, mon.width, mon.height, rx, ry, rw, rh);
 
-        // Keep the visual page indexer synchronized when the same PPTX path
-        // is rewritten/reopened with a different slide sequence. The old
-        // implementation refreshed thumbnails only when the path changed,
-        // allowing stale page indices (e.g. page 5) to survive a 2-slide file.
+        // Keep the visual page indexer synchronized for hosts that rely on
+        // thumbnail matching when the same document is rewritten or reopened.
         static mint_ink::DocumentFingerprint indexed_document_fingerprint;
         bool document_content_changed = false;
         if (detected->valid()) {
