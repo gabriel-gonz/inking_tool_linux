@@ -1016,7 +1016,8 @@ int main(int argc, char** argv) {
         if (!presentation.has_document()) return true;
         const bool is_powerpoint_session =
             mint_ink::identify_presentation_host(
-                presentation.document().window_title, {}) == mint_ink::FocusedApp::POWERPOINT;
+                presentation.document().window_title, presentation.document().window_class) ==
+            mint_ink::FocusedApp::POWERPOINT;
         if (!is_powerpoint_session) return true;
         if (!detected_document_path_valid ||
             presentation.document().file_path != detected_document_path ||
