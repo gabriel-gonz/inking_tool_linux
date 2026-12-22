@@ -457,6 +457,12 @@ TEST(DocumentTitleParserTest, ExtractsPptxAndPdfFromCommonTitles) {
     EXPECT_EQ(powerpoint_macro->format, DocumentFormat::PPTM);
     EXPECT_EQ(document_stem_from_title("pptBC53.pptm [Autoguardado] - PowerPoint"), "pptBC53");
 
+    const auto powerpoint_copy = extract_document_candidate_from_title(
+        "pptBC53.pptm [Autoguardado] - copia - PowerPoint");
+    ASSERT_TRUE(powerpoint_copy.has_value());
+    EXPECT_EQ(powerpoint_copy->filename, "pptBC53.pptm [Autoguardado] - copia.pptm");
+    EXPECT_EQ(powerpoint_copy->format, DocumentFormat::PPTM);
+
     const auto okular = extract_document_candidate_from_title("Apuntes Finales.pdf \xE2\x80\x94 Okular");
     ASSERT_TRUE(okular.has_value());
     EXPECT_EQ(okular->filename, "Apuntes Finales.pdf");
