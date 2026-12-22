@@ -7,6 +7,7 @@
 #include <oleauto.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <exception>
 #include <thread>
 
@@ -170,7 +171,7 @@ bool inspect_window_collection(IDispatch* collection, IDispatch* presentation,
         if (FAILED(hr)) continue;
         long hwnd = 0, slide_id = 0;
         hr = read_window_slide_id(window.get(), hwnd, slide_id);
-        if (FAILED(hr) || static_cast<std::uintptr_t>(static_cast<unsigned long>(hwnd)) != expected_hwnd)
+        if (FAILED(hr) || static_cast<std::uint32_t>(hwnd) != static_cast<std::uint32_t>(expected_hwnd))
             continue;
 
         // For slide-show windows, ensure the window belongs to the requested
