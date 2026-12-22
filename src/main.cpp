@@ -1271,7 +1271,7 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
         if (has_session_document &&
             mint_ink::identify_presentation_host(
-                presentation.document().window_title, {}) == mint_ink::FocusedApp::POWERPOINT &&
+                presentation.document().window_title, presentation.document().window_class) == mint_ink::FocusedApp::POWERPOINT &&
             !powerpoint_selection_confirmed) {
             std::cerr << "Mint Ink: [SAVE] cancelado: PowerPoint no confirmó la diapositiva activa.\\n";
             show_desktop_notification(
