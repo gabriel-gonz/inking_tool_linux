@@ -414,6 +414,8 @@ bool ThumbnailLoader::load_thumbnails(const DetectedDocument& doc,
     };
 
     std::filesystem::path pdf_path(doc.file_path);
+    std::vector<std::filesystem::path> png_files;
+    bool thumbnails_exported_directly = false;
     std::size_t expected_presentation_slides = 0;
     const bool is_ooxml_presentation =
         doc.format == DocumentFormat::PPTX || doc.format == DocumentFormat::PPTM;
@@ -430,21 +432,29 @@ bool ThumbnailLoader::load_thumbnails(const DetectedDocument& doc,
             tmp_dir / (std::filesystem::path(doc.file_path).stem().string() + ".pdf");
         std::string conversion_error;
 #ifdef _WIN32
-        // Prefer the renderer of the presentation host when the exact document
-        // is already open in PowerPoint. This does not save or modify the source.
-        if (!export_open_powerpoint_presentation_to_pdf(
-                doc.file_path, converted, &conversion_error)) {
-            const std::string powerpoint_error = conversion_error;
-            conversion_error.clear();
-            if (!convert_pptx_with_onlyoffice_x2t(
+        // Preferir PNG por diapositiva evita depender de pdftoppm en Windows.
+        std::string powerpoint_png_error;
+        thumbnails_exported_directly =
+            export_open_powerpoint_presentation_to_pngs(
+                doc.file_path, tmp_dir, expected_presentation_slides,
+                &powerpoint_png_error);
+        if (!thumbnails_exported_directly) {
+            // Mantener la ruta PDF como alternativa si COM no puede exportar PNG.
+            if (!export_open_powerpoint_presentation_to_pdf(
                     doc.file_path, converted, &conversion_error)) {
-                cleanup();
-                if (error_out) {
-                    *error_out = "No se pudieron generar miniaturas con PowerPoint COM (" +
-                                 powerpoint_error + ") ni con ONLYOFFICE x2t (" +
-                                 conversion_error + ").";
+                const std::string powerpoint_pdf_error = conversion_error;
+                conversion_error.clear();
+                if (!convert_pptx_with_onlyoffice_x2t(
+                        doc.file_path, converted, &conversion_error)) {
+                    cleanup();
+                    if (error_out) {
+                        *error_out = "PowerPoint no pudo exportar diapositivas a PNG (" +
+                                     powerpoint_png_error + "), tampoco a PDF (" +
+                                     powerpoint_pdf_error + "), y ONLYOFFICE x2t falló (" +
+                                     conversion_error + ").";
+                    }
+                    return false;
                 }
-                return false;
             }
         }
 #else
@@ -458,22 +468,23 @@ bool ThumbnailLoader::load_thumbnails(const DetectedDocument& doc,
         pdf_path = converted;
     }
 
-    const std::filesystem::path prefix = tmp_dir / "page";
-    const std::string ppm_cmd = "pdftoppm -png -r 36 " +
-                                shell_quote(pdf_path.string()) + " " +
-                                shell_quote(prefix.string()) +
+    if (!thumbnails_exported_directly) {
+        const std::filesystem::path prefix = tmp_dir / "page";
+        const std::string ppm_cmd = "pdftoppm -png -r 36 " +
+                                    shell_quote(pdf_path.string()) + " " +
+                                    shell_quote(prefix.string()) +
 #ifdef _WIN32
-                                " >nul 2>nul";
+                                    " >nul 2>nul";
 #else
-                                " >/dev/null 2>&1";
+                                    " >/dev/null 2>&1";
 #endif
-    if (std::system(ppm_cmd.c_str()) != 0) {
-        cleanup();
-        if (error_out) *error_out = "No se pudo ejecutar pdftoppm para generar miniaturas.";
-        return false;
+        if (std::system(ppm_cmd.c_str()) != 0) {
+            cleanup();
+            if (error_out) *error_out = "No se pudo ejecutar pdftoppm para generar miniaturas.";
+            return false;
+        }
     }
 
-    std::vector<std::filesystem::path> png_files;
     std::error_code ec;
     for (const auto& entry : std::filesystem::directory_iterator(tmp_dir, ec)) {
         if (ec) break;
