@@ -30,6 +30,7 @@ bool PresentationSession::set_document(const DetectedDocument& doc, CanvasState&
         document_.win_w = doc.win_w;
         document_.win_h = doc.win_h;
         document_.window_title = doc.window_title;
+        document_.native_window_id = doc.native_window_id;
         return false;
     }
 
