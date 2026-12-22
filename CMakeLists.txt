@@ -77,12 +77,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
             src/platform/win32/global_hotkeys.cpp
             src/platform/win32/user_dirs.cpp
             src/platform/win32/win32_document_detector.cpp
+            src/platform/win32/win32_powerpoint_exporter.cpp
             src/ipc/win32_ipc_controller.cpp
         )
         target_link_libraries(mint-ink-toolbar PRIVATE
             user32
             gdi32
             ole32
+            oleaut32
             dwmapi
             shell32
             shcore
