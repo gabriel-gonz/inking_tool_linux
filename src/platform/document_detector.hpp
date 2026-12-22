@@ -15,7 +15,7 @@
 namespace mint_ink {
 
 /**
- * @brief Automatically detects the .pdf or .pptx document currently visible on screen.
+ * @brief Automatically detects a supported presentation or PDF visible on screen.
  */
 class DocumentDetector {
 public:
