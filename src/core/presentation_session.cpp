@@ -14,6 +14,7 @@ DocumentFormat detect_format_from_path(const std::string& path) {
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (ext == ".pdf") return DocumentFormat::PDF;
     if (ext == ".pptx") return DocumentFormat::PPTX;
+    if (ext == ".pptm") return DocumentFormat::PPTM;
     return DocumentFormat::UNKNOWN;
 }
 
