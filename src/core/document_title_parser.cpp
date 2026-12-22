@@ -33,7 +33,7 @@ std::optional<TitleDocumentCandidate> check_segment(const std::string& raw_seg) 
     }
 
     const std::string lower = to_lower_ascii(seg);
-    for (const char* ext : {".pptx", ".pdf"}) {
+    for (const char* ext : {".pptx", ".pptm", ".pdf"}) {
         const std::size_t ext_len = std::string(ext).size();
         const std::size_t pos = lower.rfind(ext);
         if (pos == std::string::npos) continue;
@@ -52,7 +52,10 @@ std::optional<TitleDocumentCandidate> check_segment(const std::string& raw_seg) 
         // or return as-is if it's already a full path.
         if (filename.empty()) continue;
 
-        DocumentFormat fmt = (std::string(ext) == ".pdf") ? DocumentFormat::PDF : DocumentFormat::PPTX;
+        DocumentFormat fmt = DocumentFormat::UNKNOWN;
+        if (std::string(ext) == ".pdf") fmt = DocumentFormat::PDF;
+        else if (std::string(ext) == ".pptm") fmt = DocumentFormat::PPTM;
+        else fmt = DocumentFormat::PPTX;
         return TitleDocumentCandidate{filename, fmt};
     }
     return std::nullopt;
