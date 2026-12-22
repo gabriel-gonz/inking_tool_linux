@@ -336,45 +336,88 @@ bool same_powerpoint_window(std::uintptr_t expected_value,
     return IsChild(expected, candidate) || IsChild(candidate, expected);
 }
 
+std::string hwnd_diagnostic(std::uintptr_t value) {
+    std::ostringstream out;
+    const auto hwnd = reinterpret_cast<HWND>(value);
+    out << "0x" << std::hex << std::uppercase << value
+        << " (IsWindow=" << (IsWindow(hwnd) ? "yes" : "no");
+    if (IsWindow(hwnd)) {
+        out << ", root=0x" << reinterpret_cast<std::uintptr_t>(GetAncestor(hwnd, GA_ROOT))
+            << ", rootOwner=0x" << reinterpret_cast<std::uintptr_t>(GetAncestor(hwnd, GA_ROOTOWNER));
+    }
+    out << ")";
+    return out.str();
+}
+
 bool find_window_slide(IDispatch* collection, IDispatch* expected_presentation,
                        std::uintptr_t expected_hwnd, bool verify_presentation,
-                       long& active_slide_id) {
+                       const char* collection_name, long& active_slide_id,
+                       std::string& diagnostics) {
     long count = 0;
-    if (FAILED(get_long_property(collection, L"Count", count))) return false;
+    HRESULT count_hr = get_long_property(collection, L"Count", count);
+    if (FAILED(count_hr)) {
+        diagnostics += std::string(collection_name) + ": no se pudo leer Count; " +
+                       hresult_message("Count", count_hr) + "\\n";
+        return false;
+    }
+
+    std::ostringstream detail;
+    detail << collection_name << ": Count=" << count
+           << "; HWND detectado=" << hwnd_diagnostic(expected_hwnd) << "\\n";
     for (long index = 1; index <= count; ++index) {
         DispatchPtr window;
-        if (FAILED(get_presentation_item(collection, index, window))) continue;
-
-        std::uintptr_t hwnd = 0;
-        if (FAILED(get_window_handle_property(window.get(), L"HWND", hwnd)) ||
-            !same_powerpoint_window(expected_hwnd, hwnd)) {
+        HRESULT item_hr = get_presentation_item(collection, index, window);
+        if (FAILED(item_hr)) {
+            detail << "  Item(" << index << ") falló: "
+                   << hresult_message("Item", item_hr) << "\\n";
             continue;
         }
+
+        std::uintptr_t hwnd = 0;
+        HRESULT hwnd_hr = get_window_handle_property(window.get(), L"HWND", hwnd);
+        if (FAILED(hwnd_hr)) {
+            detail << "  Item(" << index << ") no expone HWND: "
+                   << hresult_message("Window.HWND", hwnd_hr) << "\\n";
+            continue;
+        }
+
+        const bool matches = same_powerpoint_window(expected_hwnd, hwnd);
+        detail << "  Item(" << index << ") HWND=" << hwnd_diagnostic(hwnd)
+               << "; coincide=" << (matches ? "yes" : "no") << "\\n";
+        if (!matches) continue;
 
         if (verify_presentation) {
             DispatchPtr window_presentation;
-            if (SUCCEEDED(get_dispatch_property(window.get(), L"Presentation",
-                                                window_presentation))) {
-                std::wstring actual_path;
-                std::wstring expected_path;
-                if (FAILED(get_string_property(window_presentation.get(), L"FullName",
-                                               actual_path)) ||
-                    FAILED(get_string_property(expected_presentation, L"FullName",
-                                               expected_path)) ||
-                    !same_path(actual_path, expected_path)) {
-                    continue;
-                }
+            HRESULT presentation_hr = get_dispatch_property(
+                window.get(), L"Presentation", window_presentation);
+            if (FAILED(presentation_hr)) {
+                detail << "    No se pudo verificar Presentation: "
+                       << hresult_message("Window.Presentation", presentation_hr) << "\\n";
+                continue;
+            }
+            std::wstring actual_path;
+            std::wstring expected_path;
+            if (FAILED(get_string_property(window_presentation.get(), L"FullName",
+                                           actual_path)) ||
+                FAILED(get_string_property(expected_presentation, L"FullName",
+                                           expected_path)) ||
+                !same_path(actual_path, expected_path)) {
+                detail << "    La ruta de Presentation no coincide con el documento detectado.\\n";
+                continue;
             }
         }
 
-        // Read the active slide only after confirming that this is the
-        // detected PowerPoint window. Non-slide views are not valid targets.
-        if (FAILED(read_window_slide_id(window.get(), active_slide_id))) {
+        HRESULT slide_hr = read_window_slide_id(window.get(), active_slide_id);
+        if (FAILED(slide_hr)) {
+            detail << "    No se pudo leer View.Slide.SlideID: "
+                   << hresult_message("View.Slide.SlideID", slide_hr) << "\\n";
             active_slide_id = 0;
             continue;
         }
+        diagnostics += detail.str();
         return true;
     }
+    diagnostics += detail.str();
     return false;
 }
 
@@ -447,23 +490,37 @@ bool query_selection_on_sta_thread(const std::filesystem::path& presentation_pat
             if (!error.empty()) break;
 
             long active_slide_id = 0;
+            std::string window_diagnostics;
             DispatchPtr document_windows;
-            if (SUCCEEDED(get_dispatch_property(presentation.get(), L"Windows",
-                                                document_windows))) {
+            HRESULT windows_hr = get_dispatch_property(
+                presentation.get(), L"Windows", document_windows);
+            if (SUCCEEDED(windows_hr)) {
                 (void)find_window_slide(document_windows.get(), presentation.get(),
-                                        expected_window_id, false, active_slide_id);
+                                        expected_window_id, false, "Presentation.Windows",
+                                        active_slide_id, window_diagnostics);
+            } else {
+                window_diagnostics += hresult_message("Presentation.Windows", windows_hr) + "\\n";
             }
             if (active_slide_id == 0) {
                 DispatchPtr slide_show_windows;
-                if (SUCCEEDED(get_dispatch_property(application.get(), L"SlideShowWindows",
-                                                    slide_show_windows))) {
+                HRESULT slideshow_hr = get_dispatch_property(
+                    application.get(), L"SlideShowWindows", slide_show_windows);
+                if (SUCCEEDED(slideshow_hr)) {
                     (void)find_window_slide(slide_show_windows.get(), presentation.get(),
-                                            expected_window_id, true, active_slide_id);
+                                            expected_window_id, true, "Application.SlideShowWindows",
+                                            active_slide_id, window_diagnostics);
+                } else {
+                    window_diagnostics += hresult_message("Application.SlideShowWindows",
+                                                           slideshow_hr) + "\\n";
                 }
             }
             if (active_slide_id == 0) {
-                error = "PowerPoint no confirmó una ventana de edición o presentación "
-                        "que coincida con el HWND detectado.";
+                std::ostringstream failure;
+                failure << "PowerPoint no confirmó una ventana de edición o presentación "
+                        << "que coincida con el HWND detectado. HWND esperado="
+                        << hwnd_diagnostic(expected_window_id) << ".\\n"
+                        << window_diagnostics;
+                error = failure.str();
                 break;
             }
 
