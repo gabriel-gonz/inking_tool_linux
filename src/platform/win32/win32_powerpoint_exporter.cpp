@@ -9,6 +9,7 @@
 #include <exception>
 #include <filesystem>
 #include <iomanip>
+#include <algorithm>
 #include <sstream>
 #include <thread>
 #include <vector>
@@ -166,7 +167,8 @@ HRESULT get_slide_item(IDispatch* slides, long index, DispatchPtr& slide) {
     return get_presentation_item(slides, index, slide);
 }
 
-HRESULT export_slide_as_png(IDispatch* slide, const std::filesystem::path& png_path) {
+HRESULT export_slide_as_png(IDispatch* slide, const std::filesystem::path& png_path,
+                            long width, long height) {
     DISPID id = DISPID_UNKNOWN;
     HRESULT hr = get_dispid(slide, L"Export", id);
     if (FAILED(hr)) return hr;
@@ -178,9 +180,9 @@ HRESULT export_slide_as_png(IDispatch* slide, const std::filesystem::path& png_p
     // IDispatch recibe los argumentos en orden inverso:
     // ScaleHeight, ScaleWidth, FilterName, FileName.
     arguments[0].vt = VT_I4;
-    arguments[0].lVal = 540;
+    arguments[0].lVal = height;
     arguments[1].vt = VT_I4;
-    arguments[1].lVal = 960;
+    arguments[1].lVal = width;
     arguments[2].vt = VT_BSTR;
     arguments[2].bstrVal = SysAllocString(L"PNG");
     arguments[3].vt = VT_BSTR;
@@ -221,6 +223,27 @@ bool export_as_pngs(IDispatch* presentation,
         return false;
     }
 
+    DispatchPtr page_setup;
+    hr = get_dispatch_property(presentation, L"PageSetup", page_setup);
+    if (FAILED(hr)) {
+        error = hresult_message("No se pudo consultar el tamaño de diapositiva", hr);
+        return false;
+    }
+    long slide_width_points = 0;
+    long slide_height_points = 0;
+    hr = get_long_property(page_setup.get(), L"SlideWidth", slide_width_points);
+    if (SUCCEEDED(hr)) {
+        hr = get_long_property(page_setup.get(), L"SlideHeight", slide_height_points);
+    }
+    if (FAILED(hr) || slide_width_points <= 0 || slide_height_points <= 0) {
+        error = hresult_message("No se pudieron determinar las dimensiones de diapositiva", hr);
+        return false;
+    }
+    constexpr long target_width = 960;
+    const long target_height = std::max(
+        1L, static_cast<long>((static_cast<double>(target_width) *
+                              slide_height_points / slide_width_points) + 0.5));
+
     for (long index = 1; index <= count; ++index) {
         DispatchPtr slide;
         hr = get_slide_item(slides.get(), index, slide);
@@ -232,7 +255,7 @@ bool export_as_pngs(IDispatch* presentation,
         std::ostringstream filename;
         filename << "slide_" << std::setw(6) << std::setfill('0') << index << ".png";
         const auto png_path = output_dir / filename.str();
-        hr = export_slide_as_png(slide.get(), png_path);
+        hr = export_slide_as_png(slide.get(), png_path, target_width, target_height);
         if (FAILED(hr)) {
             error = hresult_message("PowerPoint no pudo exportar una diapositiva a PNG", hr);
             return false;
