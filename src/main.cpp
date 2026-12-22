@@ -750,9 +750,13 @@ int main(int argc, char** argv) {
         detected_document_path = detected->file_path;
         detected_document_format = detected->format;
         detected_document_name = detected->display_name;
+#ifdef _WIN32
         const bool is_powerpoint =
             mint_ink::identify_presentation_host(detected->window_title, detected->window_class) ==
             mint_ink::FocusedApp::POWERPOINT;
+#else
+        const bool is_powerpoint = false;
+#endif
         if (!detected_document_path_valid) {
             std::cerr << "Mint Ink Toolbar: Deck/editor detectado pero no se pudo confirmar "
                          "la ruta del PPTX/PDF activo; se bloqueará el guardado para evitar "
