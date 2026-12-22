@@ -78,6 +78,31 @@ def is_mint_ink_pic(pic):
 
 with zipfile.ZipFile(src_pptx, "r") as zin:
     names = set(zin.namelist())
+    # Preserve VBA payloads and their package declarations byte-for-byte /
+    # semantically while the slide XML and PNG relationships are updated.
+    vba_parts = {name: zin.read(name) for name in names if "vba" in name.lower()}
+    def collect_vba_relationships(archive, archive_names):
+        result = []
+        for rels_name in archive_names:
+            if not rels_name.endswith(".rels"):
+                continue
+            root = ET.fromstring(archive.read(rels_name))
+            for rel in list(root):
+                rel_type = rel.attrib.get("Type", "")
+                target = rel.attrib.get("Target", "")
+                if "vba" in rel_type.lower() or "vba" in target.lower():
+                    result.append((rels_name, rel.attrib.get("Id", ""),
+                                   rel_type, target, rel.attrib.get("TargetMode", "")))
+        return sorted(result)
+    vba_relationships = collect_vba_relationships(zin, names)
+    content_types_root = ET.fromstring(zin.read("[Content_Types].xml"))
+    vba_content_types = sorted(
+        (el.tag.rsplit("}", 1)[-1], el.attrib.get("Extension", ""),
+         el.attrib.get("PartName", ""), el.attrib.get("ContentType", ""))
+        for el in list(content_types_root)
+        if "vba" in el.attrib.get("ContentType", "").lower()
+        or "vba" in el.attrib.get("PartName", "").lower()
+    )
     pres_xml = ET.fromstring(zin.read("ppt/presentation.xml"))
     pres_rels_name = "ppt/_rels/presentation.xml.rels"
     pres_rels_root = ET.fromstring(zin.read(pres_rels_name))
@@ -486,6 +511,23 @@ with zipfile.ZipFile(dst_pptx, "r") as check:
         raise RuntimeError(f"El PPTX generado contiene un miembro ZIP dañado: {bad_member}")
 
     output_names = set(check.namelist())
+    output_vba_parts = {name: check.read(name) for name in output_names
+                        if "vba" in name.lower()}
+    if output_vba_parts != vba_parts:
+        raise RuntimeError("El guardado modificó o perdió partes VBA de la presentación.")
+    if collect_vba_relationships(check, output_names) != vba_relationships:
+        raise RuntimeError("El guardado modificó las relaciones del proyecto VBA.")
+    output_ct_root = ET.fromstring(check.read("[Content_Types].xml"))
+    output_vba_content_types = sorted(
+        (el.tag.rsplit("}", 1)[-1], el.attrib.get("Extension", ""),
+         el.attrib.get("PartName", ""), el.attrib.get("ContentType", ""))
+        for el in list(output_ct_root)
+        if "vba" in el.attrib.get("ContentType", "").lower()
+        or "vba" in el.attrib.get("PartName", "").lower()
+    )
+    if output_vba_content_types != vba_content_types:
+        raise RuntimeError("El guardado modificó las declaraciones de contenido VBA.")
+
     # Every Mint Ink picture must resolve through a real relationship to an
     # existing media part. Do not report a successful export with invisible ink.
     for slide_xml_name in [n for n in output_names
@@ -600,7 +642,7 @@ bool export_pptx(const PresentationSession& session,
     const int rc = std::system(cmd.c_str());
     cleanup();
     if (rc != 0) {
-        if (error_out) *error_out = "No se pudo incrustar las anotaciones en el archivo .pptx.";
+        if (error_out) *error_out = "No se pudo incrustar las anotaciones en el archivo de PowerPoint.";
         return false;
     }
     return true;
@@ -693,7 +735,8 @@ bool PresentationExporter::export_annotated(const PresentationSession& session,
     const std::filesystem::path tmp_target = parent / (target.filename().string() + ".mintink_tmp_" + nonce + target.extension().string());
 
     bool ok = false;
-    if (session.document().format == DocumentFormat::PPTX) {
+    if (session.document().format == DocumentFormat::PPTX ||
+        session.document().format == DocumentFormat::PPTM) {
         ok = export_pptx(session, tmp_target, error_out);
     } else if (session.document().format == DocumentFormat::PDF) {
         ok = export_pdf(session, tmp_target, error_out);
