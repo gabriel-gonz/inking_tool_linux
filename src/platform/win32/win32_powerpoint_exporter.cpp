@@ -306,16 +306,34 @@ bool export_as_pngs(IDispatch* presentation,
     return true;
 }
 
-HRESULT read_window_selection(IDispatch* window, std::uintptr_t& hwnd, long& slide_id) {
-    HRESULT hr = get_window_handle_property(window, L"HWND", hwnd);
-    if (FAILED(hr)) return hr;
+HRESULT read_window_slide_id(IDispatch* window, long& slide_id) {
     DispatchPtr view;
-    hr = get_dispatch_property(window, L"View", view);
+    HRESULT hr = get_dispatch_property(window, L"View", view);
     if (FAILED(hr)) return hr;
     DispatchPtr slide;
     hr = get_dispatch_property(view.get(), L"Slide", slide);
     if (FAILED(hr)) return hr;
     return get_long_property(slide.get(), L"SlideID", slide_id);
+}
+
+// Office exposes Window.HWND as a 32-bit VBA Long even in 64-bit Office.
+// Compare the native handle value and the containing window hierarchy.
+bool same_powerpoint_window(std::uintptr_t expected_value,
+                            std::uintptr_t candidate_value) {
+    const auto expected = reinterpret_cast<HWND>(expected_value);
+    const auto candidate = reinterpret_cast<HWND>(candidate_value);
+    if (!expected || !candidate) return false;
+    if (expected == candidate) return true;
+
+    const auto expected_root = GetAncestor(expected, GA_ROOT);
+    const auto candidate_root = GetAncestor(candidate, GA_ROOT);
+    if (expected_root && expected_root == candidate_root) return true;
+
+    const auto expected_owner = GetAncestor(expected, GA_ROOTOWNER);
+    const auto candidate_owner = GetAncestor(candidate, GA_ROOTOWNER);
+    if (expected_owner && expected_owner == candidate_owner) return true;
+
+    return IsChild(expected, candidate) || IsChild(candidate, expected);
 }
 
 bool find_window_slide(IDispatch* collection, IDispatch* expected_presentation,
@@ -326,10 +344,10 @@ bool find_window_slide(IDispatch* collection, IDispatch* expected_presentation,
     for (long index = 1; index <= count; ++index) {
         DispatchPtr window;
         if (FAILED(get_presentation_item(collection, index, window))) continue;
+
         std::uintptr_t hwnd = 0;
-        long slide_id = 0;
-        if (FAILED(read_window_selection(window.get(), hwnd, slide_id)) ||
-            hwnd != expected_hwnd) {
+        if (FAILED(get_window_handle_property(window.get(), L"HWND", hwnd)) ||
+            !same_powerpoint_window(expected_hwnd, hwnd)) {
             continue;
         }
 
@@ -348,7 +366,13 @@ bool find_window_slide(IDispatch* collection, IDispatch* expected_presentation,
                 }
             }
         }
-        active_slide_id = slide_id;
+
+        // Read the active slide only after confirming that this is the
+        // detected PowerPoint window. Non-slide views are not valid targets.
+        if (FAILED(read_window_slide_id(window.get(), active_slide_id))) {
+            active_slide_id = 0;
+            continue;
+        }
         return true;
     }
     return false;
