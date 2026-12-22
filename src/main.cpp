@@ -823,18 +823,38 @@ int main(int argc, char** argv) {
         if (is_powerpoint && detected_document_path_valid &&
             (presentation.document().format == mint_ink::DocumentFormat::PPTX ||
              presentation.document().format == mint_ink::DocumentFormat::PPTM)) {
+            static std::string last_powerpoint_selection_signature;
+            static std::string last_powerpoint_selection_error;
             mint_ink::PowerPointSlideSelection native_selection;
             std::string selection_error;
             if (mint_ink::query_open_powerpoint_slide_selection(
                     mint_ink::path_from_utf8(presentation.document().file_path),
                     presentation.document().native_window_id,
                     native_selection, &selection_error)) {
+                std::string signature =
+                    std::to_string(native_selection.window_id) + ":" +
+                    std::to_string(native_selection.page_number);
+                for (const auto& id : native_selection.slide_ids) {
+                    signature += ":" + id;
+                }
+                if (signature != last_powerpoint_selection_signature) {
+                    std::cerr << "Mint Ink: PowerPoint COM confirmó diapositiva "
+                              << native_selection.page_number << " de "
+                              << native_selection.slide_ids.size() << "; SlideID="
+                              << native_selection.slide_ids[static_cast<std::size_t>(
+                                     native_selection.page_number - 1)] << "\\n";
+                    last_powerpoint_selection_signature = std::move(signature);
+                }
+                last_powerpoint_selection_error.clear();
                 apply_host_slide_selection(
                     native_selection.page_number, native_selection.slide_ids, mon, viewport);
                 powerpoint_selection_confirmed = true;
             } else {
-                std::cerr << "Mint Ink: PowerPoint no confirmó la diapositiva activa; "
-                          << "no se usará el match visual: " << selection_error << "\\n";
+                if (selection_error != last_powerpoint_selection_error) {
+                    std::cerr << "Mint Ink: PowerPoint no confirmó la diapositiva activa; "
+                              << "no se usará el match visual: " << selection_error << "\\n";
+                    last_powerpoint_selection_error = selection_error;
+                }
             }
         }
 #endif
