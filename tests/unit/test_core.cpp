@@ -437,6 +437,13 @@ TEST(FocusedAppTest, OnlyPresentationAppsSupportPresentationMode) {
     EXPECT_EQ(presentation_navigation_steps(FocusedApp::DECKCRAFT, 4), 0);
 }
 
+TEST(DocumentFormatTest, DetectsPptxAndMacroEnabledPptmPaths) {
+    EXPECT_EQ(detect_format_from_path("C:/Presentaciones/demo.pptx"), DocumentFormat::PPTX);
+    EXPECT_EQ(detect_format_from_path("C:/Presentaciones/demo.pptm"), DocumentFormat::PPTM);
+    EXPECT_EQ(detect_format_from_path("C:/Presentaciones/demo.PPTM"), DocumentFormat::PPTM);
+    EXPECT_EQ(detect_format_from_path("C:/Presentaciones/demo.pdf"), DocumentFormat::PDF);
+}
+
 TEST(DocumentTitleParserTest, ExtractsPptxAndPdfFromCommonTitles) {
     const auto onlyoffice = extract_document_candidate_from_title("Clase_01.pptx - ONLYOFFICE");
     ASSERT_TRUE(onlyoffice.has_value());
