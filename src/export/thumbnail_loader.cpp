@@ -301,7 +301,7 @@ bool convert_pptx_with_onlyoffice_x2t(const std::filesystem::path& source,
                                  std::filesystem::file_size(output, ec) > 0;
     if (rc != 0 || !output_nonempty) {
         if (error_out) {
-            *error_out = "x2t no pudo convertir el PPTX a PDF. Estado del proceso: " +
+            *error_out = "x2t no pudo convertir la presentación OOXML a PDF. Estado del proceso: " +
                          std::to_string(rc) + ".";
             const std::string diagnostic = read_diagnostic_log(log_file);
             if (!diagnostic.empty()) {
@@ -388,11 +388,13 @@ bool ThumbnailLoader::load_thumbnails(const DetectedDocument& doc,
     };
 
     std::filesystem::path pdf_path(doc.file_path);
-    std::size_t expected_pptx_slides = 0;
-    if (doc.format == DocumentFormat::PPTX) {
+    std::size_t expected_presentation_slides = 0;
+    const bool is_ooxml_presentation =
+        doc.format == DocumentFormat::PPTX || doc.format == DocumentFormat::PPTM;
+    if (is_ooxml_presentation) {
         std::string sequence_error;
         if (!read_pptx_slide_count_from_ooxml(
-                doc.file_path, tmp_dir, expected_pptx_slides, &sequence_error)) {
+                doc.file_path, tmp_dir, expected_presentation_slides, &sequence_error)) {
             cleanup();
             if (error_out) *error_out = sequence_error;
             return false;
@@ -450,14 +452,14 @@ bool ThumbnailLoader::load_thumbnails(const DetectedDocument& doc,
         cairo_surface_destroy(surf);
     }
 
-    if (doc.format == DocumentFormat::PPTX &&
-        out_thumbs.size() != expected_pptx_slides) {
+    if (is_ooxml_presentation &&
+        out_thumbs.size() != expected_presentation_slides) {
         const std::size_t rendered_count = out_thumbs.size();
         out_thumbs.clear();
         cleanup();
         if (error_out) {
             *error_out = "La secuencia OOXML contiene " +
-                         std::to_string(expected_pptx_slides) +
+                         std::to_string(expected_presentation_slides) +
                          " diapositivas, pero ONLYOFFICE generó " +
                          std::to_string(rendered_count) +
                          " miniaturas. Se canceló la sincronización para no "
