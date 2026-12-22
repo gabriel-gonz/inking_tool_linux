@@ -507,7 +507,7 @@ bool ThumbnailLoader::load_thumbnails(const DetectedDocument& doc,
         if (error_out) {
             *error_out = "La secuencia OOXML contiene " +
                          std::to_string(expected_presentation_slides) +
-                         " diapositivas, pero ONLYOFFICE generó " +
+                         " diapositivas, pero se generaron " +
                          std::to_string(rendered_count) +
                          " miniaturas. Se canceló la sincronización para no "
                          "asignar trazos a páginas incorrectas.";
