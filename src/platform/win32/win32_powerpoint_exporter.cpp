@@ -349,6 +349,50 @@ std::string hwnd_diagnostic(std::uintptr_t value) {
     return out.str();
 }
 
+HRESULT read_active_window_slide(IDispatch* application,
+                                  const std::wstring& expected_path,
+                                  long& slide_id,
+                                  std::string& diagnostics) {
+    DispatchPtr active_window;
+    HRESULT hr = get_dispatch_property(application, L"ActiveWindow", active_window);
+    if (FAILED(hr)) {
+        diagnostics += hresult_message("Application.ActiveWindow", hr) + "\n";
+        return hr;
+    }
+
+    DispatchPtr active_presentation;
+    hr = get_dispatch_property(active_window.get(), L"Presentation", active_presentation);
+    if (FAILED(hr)) {
+        diagnostics += hresult_message("ActiveWindow.Presentation", hr) + "\n";
+        return hr;
+    }
+
+    std::wstring actual_path;
+    hr = get_string_property(active_presentation.get(), L"FullName", actual_path);
+    if (FAILED(hr)) {
+        diagnostics += hresult_message("ActiveWindow.Presentation.FullName", hr) + "\n";
+        return hr;
+    }
+    if (!same_path(normalized_path(expected_path), normalized_path(actual_path))) {
+        diagnostics += "Application.ActiveWindow corresponde a otro documento de PowerPoint.\n";
+        return E_ACCESSDENIED;
+    }
+
+    hr = read_window_slide_id(active_window.get(), slide_id);
+    if (FAILED(hr)) {
+        diagnostics += hresult_message("ActiveWindow.View.Slide.SlideID", hr) + "\n";
+        return hr;
+    }
+
+    std::uintptr_t active_hwnd = 0;
+    if (SUCCEEDED(get_window_handle_property(active_window.get(), L"HWND", active_hwnd))) {
+        diagnostics += "Application.ActiveWindow.HWND=" + hwnd_diagnostic(active_hwnd) + "\n";
+    } else {
+        diagnostics += "Application.ActiveWindow.HWND no está disponible; se validó el documento activo mediante Presentation.FullName.\n";
+    }
+    return S_OK;
+}
+
 bool find_window_slide(IDispatch* collection, IDispatch* expected_presentation,
                        std::uintptr_t expected_hwnd, bool verify_presentation,
                        const char* collection_name, long& active_slide_id,
@@ -491,35 +535,32 @@ bool query_selection_on_sta_thread(const std::filesystem::path& presentation_pat
 
             long active_slide_id = 0;
             std::string window_diagnostics;
-            DispatchPtr document_windows;
-            HRESULT windows_hr = get_dispatch_property(
-                presentation.get(), L"Windows", document_windows);
-            if (SUCCEEDED(windows_hr)) {
-                (void)find_window_slide(document_windows.get(), presentation.get(),
-                                        expected_window_id, false, "Presentation.Windows",
-                                        active_slide_id, window_diagnostics);
-            } else {
-                window_diagnostics += hresult_message("Presentation.Windows", windows_hr) + "\\n";
-            }
+            (void)read_active_window_slide(
+                application.get(), normalized_path(presentation_path),
+                active_slide_id, window_diagnostics);
+
+            // En modo presentación PowerPoint puede no exponer la diapositiva
+            // activa mediante Application.ActiveWindow. Consultar entonces la
+            // colección de ventanas de presentación, específica de ese show.
             if (active_slide_id == 0) {
                 DispatchPtr slide_show_windows;
                 HRESULT slideshow_hr = get_dispatch_property(
                     application.get(), L"SlideShowWindows", slide_show_windows);
                 if (SUCCEEDED(slideshow_hr)) {
                     (void)find_window_slide(slide_show_windows.get(), presentation.get(),
-                                            expected_window_id, true, "Application.SlideShowWindows",
+                                            expected_window_id, true,
+                                            "Application.SlideShowWindows",
                                             active_slide_id, window_diagnostics);
                 } else {
                     window_diagnostics += hresult_message("Application.SlideShowWindows",
-                                                           slideshow_hr) + "\\n";
+                                                           slideshow_hr) + "\n";
                 }
             }
             if (active_slide_id == 0) {
                 std::ostringstream failure;
-                failure << "PowerPoint no confirmó una ventana de edición o presentación "
-                        << "que coincida con el HWND detectado. HWND esperado="
-                        << hwnd_diagnostic(expected_window_id) << ".\\n"
-                        << window_diagnostics;
+                failure << "PowerPoint no confirmó la diapositiva activa del documento "
+                        << "detectado. HWND detectado=" << hwnd_diagnostic(expected_window_id)
+                        << ".\n" << window_diagnostics;
                 error = failure.str();
                 break;
             }
