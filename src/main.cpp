@@ -210,6 +210,7 @@ int main(int argc, char** argv) {
     bool detected_document_available = false;
     bool detected_document_path_valid = false;
     bool detected_document_is_deckcraft = false;
+    bool powerpoint_selection_confirmed = false;
     std::string detected_document_path;
     mint_ink::DocumentFormat detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
     std::string detected_document_name;
@@ -718,6 +719,7 @@ int main(int argc, char** argv) {
             detected_document_available = false;
             detected_document_path_valid = false;
             detected_document_is_deckcraft = false;
+            powerpoint_selection_confirmed = false;
             detected_document_path.clear();
             detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
             detected_document_name.clear();
@@ -817,6 +819,7 @@ int main(int argc, char** argv) {
         }
 
 #ifdef _WIN32
+        powerpoint_selection_confirmed = false;
         if (is_powerpoint && detected_document_path_valid &&
             (presentation.document().format == mint_ink::DocumentFormat::PPTX ||
              presentation.document().format == mint_ink::DocumentFormat::PPTM)) {
@@ -828,6 +831,7 @@ int main(int argc, char** argv) {
                     native_selection, &selection_error)) {
                 apply_host_slide_selection(
                     native_selection.page_number, native_selection.slide_ids, mon, viewport);
+                powerpoint_selection_confirmed = true;
             } else {
                 std::cerr << "Mint Ink: PowerPoint no confirmó la diapositiva activa; "
                           << "no se usará el match visual: " << selection_error << "\\n";
@@ -1008,10 +1012,12 @@ int main(int argc, char** argv) {
                 presentation.document().file_path,
                 presentation.document().native_window_id,
                 native_selection, &selection_error)) {
+            powerpoint_selection_confirmed = false;
             std::cerr << "Mint Ink: PowerPoint no confirmó la diapositiva activa; "
                       << "se canceló el inicio del trazo: " << selection_error << "\\n";
             return false;
         }
+        powerpoint_selection_confirmed = true;
         const auto mon = platform_session.current_monitor();
         const auto& doc = presentation.document();
         const auto viewport = make_document_viewport(doc, mon);
@@ -1241,6 +1247,19 @@ int main(int argc, char** argv) {
         detect_and_sync_presentation(true);
 
         const bool has_session_document = presentation.has_document();
+#ifdef _WIN32
+        if (has_session_document &&
+            mint_ink::identify_presentation_host(
+                presentation.document().window_title, {}) == mint_ink::FocusedApp::POWERPOINT &&
+            !powerpoint_selection_confirmed) {
+            std::cerr << "Mint Ink: [SAVE] cancelado: PowerPoint no confirmó la diapositiva activa.\\n";
+            show_desktop_notification(
+                "No se pudo identificar la diapositiva",
+                "PowerPoint no confirmó la diapositiva activa. No se guardaron las anotaciones para evitar asignarlas a otra diapositiva.",
+                "dialog-warning");
+            return;
+        }
+#endif
         std::cerr << "Mint Ink: [SAVE] detección finalizada"
                   << "; detected_document_available=" << detected_document_available
                   << "; detected_document_path_valid=" << detected_document_path_valid
