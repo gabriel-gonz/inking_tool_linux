@@ -75,6 +75,24 @@ HRESULT property_long(IDispatch* object, const wchar_t* name, long& result) {
     return hr;
 }
 
+HRESULT property_intptr(IDispatch* object, const wchar_t* name, std::uintptr_t& result) {
+    DISPID id = DISPID_UNKNOWN;
+    HRESULT hr = dispid(object, name, id);
+    if (FAILED(hr)) return hr;
+    DISPPARAMS params{};
+    VARIANT value; VariantInit(&value);
+    hr = object->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_PROPERTYGET,
+                        &params, &value, nullptr, nullptr);
+    if (SUCCEEDED(hr)) {
+        if (value.vt != VT_I8) hr = VariantChangeType(&value, &value, 0, VT_I8);
+        if (SUCCEEDED(hr) && value.vt == VT_I8)
+            result = static_cast<std::uintptr_t>(value.llVal);
+        else if (SUCCEEDED(hr)) hr = DISP_E_TYPEMISMATCH;
+    }
+    VariantClear(&value);
+    return hr;
+}
+
 HRESULT property_string(IDispatch* object, const wchar_t* name, std::wstring& result) {
     DISPID id = DISPID_UNKNOWN;
     HRESULT hr = dispid(object, name, id);
@@ -125,8 +143,8 @@ bool paths_equal(const std::wstring& a, const std::wstring& b) {
                              b.c_str(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
 }
 
-HRESULT read_window_slide_id(IDispatch* window, long& hwnd, long& slide_id) {
-    HRESULT hr = property_long(window, L"HWND", hwnd);
+HRESULT read_window_slide_id(IDispatch* window, std::uintptr_t& hwnd, long& slide_id) {
+    HRESULT hr = property_intptr(window, L"HWND", hwnd);
     if (FAILED(hr)) return hr;
     Dispatch view;
     hr = property_dispatch(window, L"View", view);
@@ -169,9 +187,10 @@ bool inspect_window_collection(IDispatch* collection, IDispatch* presentation,
         Dispatch window;
         hr = item_dispatch(collection, i, window);
         if (FAILED(hr)) continue;
-        long hwnd = 0, slide_id = 0;
+        std::uintptr_t hwnd = 0;
+        long slide_id = 0;
         hr = read_window_slide_id(window.get(), hwnd, slide_id);
-        if (FAILED(hr) || static_cast<std::uint32_t>(hwnd) != static_cast<std::uint32_t>(expected_hwnd))
+        if (FAILED(hr) || hwnd != expected_hwnd)
             continue;
 
         // For slide-show windows, ensure the window belongs to the requested
