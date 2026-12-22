@@ -320,41 +320,62 @@ bool read_pptx_slide_count_from_ooxml(const std::filesystem::path& pptx,
                                      std::size_t& count,
                                      std::string* error_out) {
     // Lee el orden real de p:sldId en presentation.xml y resuelve cada r:id
-    // contra presentation.xml.rels. No depende de un editor externo.
+    // contra presentation.xml.rels. El script se ejecuta desde archivo para
+    // evitar problemas de comillas/newlines de Python -c en cmd.exe.
     const std::string script =
-        "import posixpath,sys,zipfile,xml.etree.ElementTree as ET\n"
-        "p=sys.argv[1]\n"
-        "z=zipfile.ZipFile(p,'r')\n"
-        "names=set(z.namelist())\n"
-        "pres=ET.fromstring(z.read('ppt/presentation.xml'))\n"
-        "rels=ET.fromstring(z.read('ppt/_rels/presentation.xml.rels'))\n"
-        "P='{http://schemas.openxmlformats.org/presentationml/2006/main}'\n"
-        "R='{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'\n"
-        "PKG='{http://schemas.openxmlformats.org/package/2006/relationships}'\n"
-        "mapping={e.attrib['Id']:e.attrib['Target'] for e in rels.findall(PKG+'Relationship')}\n"
-        "slides=pres.find(P+'sldIdLst')\n"
-        "ids=[] if slides is None else list(slides.findall(P+'sldId'))\n"
-        "if not ids: raise ValueError('presentation.xml no contiene p:sldId')\n"
-        "for s in ids:\n"
-        " rid=s.attrib.get(R+'id')\n"
-        " target=mapping.get(rid)\n"
-        " if not target: raise ValueError('relación de diapositiva ausente: '+str(rid))\n"
-        " path=posixpath.normpath(target.lstrip('/') if target.startswith('/') else posixpath.join('ppt',target))\n"
-        " if path not in names: raise ValueError('no existe el destino OOXML: '+path)\n"
-        "print(len(ids))\n"
-        "z.close()\n";
+        "import posixpath,sys,zipfile,xml.etree.ElementTree as ET\\n"
+        "p=sys.argv[1]\\n"
+        "with zipfile.ZipFile(p,'r') as z:\\n"
+        " names=set(z.namelist())\\n"
+        " pres=ET.fromstring(z.read('ppt/presentation.xml'))\\n"
+        " rels=ET.fromstring(z.read('ppt/_rels/presentation.xml.rels'))\\n"
+        " P='{http://schemas.openxmlformats.org/presentationml/2006/main}'\\n"
+        " R='{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'\\n"
+        " PKG='{http://schemas.openxmlformats.org/package/2006/relationships}'\\n"
+        " mapping={e.attrib['Id']:e.attrib['Target'] for e in rels.findall(PKG+'Relationship')}\\n"
+        " slides=pres.find(P+'sldIdLst')\\n"
+        " ids=[] if slides is None else list(slides.findall(P+'sldId'))\\n"
+        " if not ids: raise ValueError('presentation.xml no contiene p:sldId')\\n"
+        " for s in ids:\\n"
+        "  rid=s.attrib.get(R+'id')\\n"
+        "  target=mapping.get(rid)\\n"
+        "  if not target: raise ValueError('relación de diapositiva ausente: '+str(rid))\\n"
+        "  path=posixpath.normpath(target.lstrip('/') if target.startswith('/') else posixpath.join('ppt',target))\\n"
+        "  if path not in names: raise ValueError('no existe el destino OOXML: '+path)\\n"
+        " print(len(ids))\\n";
 
+    const auto script_file = temp_dir / "read_pptx_slide_count.py";
     const auto count_file = temp_dir / "pptx_slide_count.txt";
+    const auto log_file = temp_dir / "pptx_slide_count.log";
+    {
+        std::ofstream output(script_file, std::ios::binary | std::ios::trunc);
+        if (!output || !(output << script)) {
+            if (error_out) *error_out = "No se pudo crear el script para leer la secuencia OOXML.";
+            return false;
+        }
+    }
+
+#ifdef _WIN32
+    const std::string python_bin = "python";
+#else
+    const std::string python_bin = "python3";
+#endif
     const std::string command =
-        "python3 -c " + shell_quote(script) + " " +
-        shell_quote(pptx.string()) + " > " + shell_quote(count_file.string()) +
-        " 2>/dev/null";
+        python_bin + " " + shell_quote(script_file.string()) + " " +
+        shell_quote(pptx.string()) + " > " + shell_quote(log_file.string()) + " 2>&1";
     const int rc = std::system(command.c_str());
     std::ifstream input(count_file);
     if (rc != 0 || !(input >> count) || count == 0) {
         if (error_out) {
             *error_out = "No se pudo leer la secuencia OOXML de diapositivas "
-                         "(ppt/presentation.xml y sus relaciones).";
+                         "(ppt/presentation.xml y sus relaciones). Estado del proceso: " +
+                         std::to_string(rc) + ".";
+            const std::string diagnostic = read_diagnostic_log(log_file);
+            if (!diagnostic.empty()) {
+                *error_out += "\\nDiagnóstico Python:\\n" + diagnostic;
+            } else {
+                *error_out += "\\nEl proceso Python no generó un diagnóstico adicional.";
+            }
         }
         return false;
     }
