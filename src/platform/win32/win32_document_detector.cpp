@@ -262,9 +262,9 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
                     resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PPTX);
                     if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PPTX);
                     if (resolved) fmt = DocumentFormat::PPTX;
-                } else if (fmt == DocumentFormat::PPTX) {
-                    resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PPTX);
-                    if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PPTX);
+                } else if (fmt == DocumentFormat::PPTX || fmt == DocumentFormat::PPTM) {
+                    resolved = resolve_recent_by_stem(title_stem, fmt);
+                    if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, fmt);
                 } else if (fmt == DocumentFormat::PDF && host == FocusedApp::ONLYOFFICE) {
                     resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PDF);
                     if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PDF);
