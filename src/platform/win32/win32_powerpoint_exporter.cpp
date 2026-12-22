@@ -271,6 +271,168 @@ bool export_as_pngs(IDispatch* presentation,
     return true;
 }
 
+HRESULT read_window_selection(IDispatch* window, long& hwnd, long& slide_id) {
+    HRESULT hr = get_long_property(window, L"HWND", hwnd);
+    if (FAILED(hr)) return hr;
+    DispatchPtr view;
+    hr = get_dispatch_property(window, L"View", view);
+    if (FAILED(hr)) return hr;
+    DispatchPtr slide;
+    hr = get_dispatch_property(view.get(), L"Slide", slide);
+    if (FAILED(hr)) return hr;
+    return get_long_property(slide.get(), L"SlideID", slide_id);
+}
+
+bool find_window_slide(IDispatch* collection, IDispatch* expected_presentation,
+                       std::uintptr_t expected_hwnd, bool verify_presentation,
+                       long& active_slide_id) {
+    long count = 0;
+    if (FAILED(get_long_property(collection, L"Count", count))) return false;
+    for (long index = 1; index <= count; ++index) {
+        DispatchPtr window;
+        if (FAILED(get_presentation_item(collection, index, window))) continue;
+        long hwnd = 0;
+        long slide_id = 0;
+        if (FAILED(read_window_selection(window.get(), hwnd, slide_id)) ||
+            static_cast<std::uint32_t>(hwnd) != static_cast<std::uint32_t>(expected_hwnd)) {
+            continue;
+        }
+
+        if (verify_presentation) {
+            DispatchPtr window_presentation;
+            if (SUCCEEDED(get_dispatch_property(window.get(), L"Presentation",
+                                                window_presentation))) {
+                std::wstring actual_path;
+                std::wstring expected_path;
+                if (FAILED(get_string_property(window_presentation.get(), L"FullName",
+                                               actual_path)) ||
+                    FAILED(get_string_property(expected_presentation, L"FullName",
+                                               expected_path)) ||
+                    !same_path(actual_path, expected_path)) {
+                    continue;
+                }
+            }
+        }
+        active_slide_id = slide_id;
+        return true;
+    }
+    return false;
+}
+
+bool query_selection_on_sta_thread(const std::filesystem::path& presentation_path,
+                                   std::uintptr_t expected_window_id,
+                                   PowerPointSlideSelection& selection,
+                                   std::string& error) {
+    const HRESULT init_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(init_hr)) {
+        error = hresult_message("No se pudo inicializar COM en el hilo STA", init_hr);
+        return false;
+    }
+
+    bool success = false;
+    CLSID application_clsid{};
+    HRESULT hr = CLSIDFromProgID(L"PowerPoint.Application", &application_clsid);
+    IUnknown* running_application = nullptr;
+    if (SUCCEEDED(hr)) hr = GetActiveObject(application_clsid, nullptr, &running_application);
+    DispatchPtr application;
+    if (SUCCEEDED(hr) && running_application) {
+        hr = running_application->QueryInterface(
+            IID_IDispatch, reinterpret_cast<void**>(application.put()));
+        running_application->Release();
+    }
+
+    if (FAILED(hr) || !application.get()) {
+        error = hresult_message("No se pudo conectar con la instancia activa de PowerPoint", hr);
+    } else {
+        DispatchPtr presentations;
+        hr = get_dispatch_property(application.get(), L"Presentations", presentations);
+        long count = 0;
+        if (SUCCEEDED(hr)) hr = get_long_property(presentations.get(), L"Count", count);
+        bool found_presentation = false;
+
+        for (long index = 1; SUCCEEDED(hr) && index <= count; ++index) {
+            DispatchPtr presentation;
+            if (FAILED(get_presentation_item(presentations.get(), index, presentation))) continue;
+            std::wstring full_name;
+            if (FAILED(get_string_property(presentation.get(), L"FullName", full_name)) ||
+                !same_path(normalized_path(presentation_path), normalized_path(full_name))) {
+                continue;
+            }
+            found_presentation = true;
+
+            DispatchPtr slides;
+            hr = get_dispatch_property(presentation.get(), L"Slides", slides);
+            long slide_count = 0;
+            if (SUCCEEDED(hr)) hr = get_long_property(slides.get(), L"Count", slide_count);
+            if (FAILED(hr) || slide_count <= 0) {
+                error = hresult_message("No se pudo consultar la secuencia de diapositivas", hr);
+                break;
+            }
+
+            std::vector<std::string> slide_ids;
+            slide_ids.reserve(static_cast<std::size_t>(slide_count));
+            for (long slide_index = 1; slide_index <= slide_count; ++slide_index) {
+                DispatchPtr slide;
+                if (FAILED(get_slide_item(slides.get(), slide_index, slide))) {
+                    error = "No se pudo leer una diapositiva de la secuencia PowerPoint.";
+                    break;
+                }
+                long slide_id = 0;
+                if (FAILED(get_long_property(slide.get(), L"SlideID", slide_id)) ||
+                    slide_id <= 0) {
+                    error = "PowerPoint devolvió un SlideID no válido.";
+                    break;
+                }
+                slide_ids.push_back(std::to_string(slide_id));
+            }
+            if (!error.empty()) break;
+
+            long active_slide_id = 0;
+            DispatchPtr document_windows;
+            if (SUCCEEDED(get_dispatch_property(presentation.get(), L"Windows",
+                                                document_windows))) {
+                (void)find_window_slide(document_windows.get(), presentation.get(),
+                                        expected_window_id, false, active_slide_id);
+            }
+            if (active_slide_id == 0) {
+                DispatchPtr slide_show_windows;
+                if (SUCCEEDED(get_dispatch_property(application.get(), L"SlideShowWindows",
+                                                    slide_show_windows))) {
+                    (void)find_window_slide(slide_show_windows.get(), presentation.get(),
+                                            expected_window_id, true, active_slide_id);
+                }
+            }
+            if (active_slide_id == 0) {
+                error = "PowerPoint no confirmó una ventana de edición o presentación "
+                        "que coincida con el HWND detectado.";
+                break;
+            }
+
+            const auto active = std::find(slide_ids.begin(), slide_ids.end(),
+                                          std::to_string(active_slide_id));
+            if (active == slide_ids.end()) {
+                error = "La diapositiva activa no pertenece a la secuencia actual de PowerPoint.";
+                break;
+            }
+            selection.window_id = expected_window_id;
+            selection.page_number =
+                static_cast<int>(std::distance(slide_ids.begin(), active)) + 1;
+            selection.slide_ids = std::move(slide_ids);
+            success = true;
+            break;
+        }
+
+        if (!found_presentation && error.empty()) {
+            error = "La instancia activa de PowerPoint no tiene abierta la presentación detectada.";
+        } else if (FAILED(hr) && error.empty()) {
+            error = hresult_message("No se pudo consultar PowerPoint", hr);
+        }
+    }
+
+    CoUninitialize();
+    return success;
+}
+
 HRESULT export_as_pdf(IDispatch* presentation, const std::filesystem::path& pdf_path) {
     DISPID id = DISPID_UNKNOWN;
     HRESULT hr = get_dispid(presentation, L"ExportAsFixedFormat", id);
@@ -401,6 +563,31 @@ bool export_on_sta_thread(const std::filesystem::path& presentation_path,
 }
 
 }  // namespace
+
+bool query_open_powerpoint_slide_selection(
+    const std::filesystem::path& presentation_path,
+    std::uintptr_t expected_window_id,
+    PowerPointSlideSelection& selection,
+    std::string* error_out) {
+    if (expected_window_id == 0) {
+        if (error_out) *error_out = "La ventana detectada de PowerPoint no tiene un HWND válido.";
+        return false;
+    }
+    std::string error;
+    bool success = false;
+    try {
+        std::thread worker([&]() {
+            success = query_selection_on_sta_thread(
+                presentation_path, expected_window_id, selection, error);
+        });
+        worker.join();
+    } catch (const std::exception& exception) {
+        error = std::string("No se pudo iniciar la consulta COM de PowerPoint: ") +
+                exception.what();
+    }
+    if (!success && error_out) *error_out = error;
+    return success;
+}
 
 bool export_open_powerpoint_presentation_to_pdf(
     const std::filesystem::path& presentation_path,
