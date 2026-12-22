@@ -14,7 +14,8 @@ namespace mint_ink {
 enum class DocumentFormat {
     UNKNOWN,
     PDF,
-    PPTX
+    PPTX,
+    PPTM
 };
 
 struct DetectedDocument {
