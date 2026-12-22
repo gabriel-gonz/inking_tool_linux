@@ -443,6 +443,13 @@ TEST(DocumentTitleParserTest, ExtractsPptxAndPdfFromCommonTitles) {
     EXPECT_EQ(onlyoffice->filename, "Clase_01.pptx");
     EXPECT_EQ(onlyoffice->format, DocumentFormat::PPTX);
 
+    const auto powerpoint_macro = extract_document_candidate_from_title(
+        "pptBC53.pptm [Autoguardado] - PowerPoint");
+    ASSERT_TRUE(powerpoint_macro.has_value());
+    EXPECT_EQ(powerpoint_macro->filename, "pptBC53.pptm");
+    EXPECT_EQ(powerpoint_macro->format, DocumentFormat::PPTM);
+    EXPECT_EQ(document_stem_from_title("pptBC53.pptm [Autoguardado] - PowerPoint"), "pptBC53");
+
     const auto okular = extract_document_candidate_from_title("Apuntes Finales.pdf \xE2\x80\x94 Okular");
     ASSERT_TRUE(okular.has_value());
     EXPECT_EQ(okular->filename, "Apuntes Finales.pdf");
