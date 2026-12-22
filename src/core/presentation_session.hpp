@@ -28,6 +28,7 @@ struct DetectedDocument {
     int win_w{0};
     int win_h{0};
     std::string window_title;
+    std::string window_class;
     // Native window identity for host APIs (HWND on Windows); zero elsewhere.
     std::uintptr_t native_window_id{0};
 
