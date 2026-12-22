@@ -323,26 +323,26 @@ bool read_pptx_slide_count_from_ooxml(const std::filesystem::path& pptx,
     // contra presentation.xml.rels. El script se ejecuta desde archivo para
     // evitar problemas de comillas/newlines de Python -c en cmd.exe.
     const std::string script =
-        "import posixpath,sys,zipfile,xml.etree.ElementTree as ET\\n"
-        "p=sys.argv[1]\\n"
-        "with zipfile.ZipFile(p,'r') as z:\\n"
-        " names=set(z.namelist())\\n"
-        " pres=ET.fromstring(z.read('ppt/presentation.xml'))\\n"
-        " rels=ET.fromstring(z.read('ppt/_rels/presentation.xml.rels'))\\n"
-        " P='{http://schemas.openxmlformats.org/presentationml/2006/main}'\\n"
-        " R='{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'\\n"
-        " PKG='{http://schemas.openxmlformats.org/package/2006/relationships}'\\n"
-        " mapping={e.attrib['Id']:e.attrib['Target'] for e in rels.findall(PKG+'Relationship')}\\n"
-        " slides=pres.find(P+'sldIdLst')\\n"
-        " ids=[] if slides is None else list(slides.findall(P+'sldId'))\\n"
-        " if not ids: raise ValueError('presentation.xml no contiene p:sldId')\\n"
-        " for s in ids:\\n"
-        "  rid=s.attrib.get(R+'id')\\n"
-        "  target=mapping.get(rid)\\n"
-        "  if not target: raise ValueError('relación de diapositiva ausente: '+str(rid))\\n"
-        "  path=posixpath.normpath(target.lstrip('/') if target.startswith('/') else posixpath.join('ppt',target))\\n"
-        "  if path not in names: raise ValueError('no existe el destino OOXML: '+path)\\n"
-        " print(len(ids))\\n";
+        "import posixpath,sys,zipfile,xml.etree.ElementTree as ET\n"
+        "p=sys.argv[1]\n"
+        "with zipfile.ZipFile(p,'r') as z:\n"
+        " names=set(z.namelist())\n"
+        " pres=ET.fromstring(z.read('ppt/presentation.xml'))\n"
+        " rels=ET.fromstring(z.read('ppt/_rels/presentation.xml.rels'))\n"
+        " P='{http://schemas.openxmlformats.org/presentationml/2006/main}'\n"
+        " R='{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'\n"
+        " PKG='{http://schemas.openxmlformats.org/package/2006/relationships}'\n"
+        " mapping={e.attrib['Id']:e.attrib['Target'] for e in rels.findall(PKG+'Relationship')}\n"
+        " slides=pres.find(P+'sldIdLst')\n"
+        " ids=[] if slides is None else list(slides.findall(P+'sldId'))\n"
+        " if not ids: raise ValueError('presentation.xml no contiene p:sldId')\n"
+        " for s in ids:\n"
+        "  rid=s.attrib.get(R+'id')\n"
+        "  target=mapping.get(rid)\n"
+        "  if not target: raise ValueError('relación de diapositiva ausente: '+str(rid))\n"
+        "  path=posixpath.normpath(target.lstrip('/') if target.startswith('/') else posixpath.join('ppt',target))\n"
+        "  if path not in names: raise ValueError('no existe el destino OOXML: '+path)\n"
+        " print(len(ids))\n";
 
     const auto script_file = temp_dir / "read_pptx_slide_count.py";
     const auto count_file = temp_dir / "pptx_slide_count.txt";
@@ -373,9 +373,9 @@ bool read_pptx_slide_count_from_ooxml(const std::filesystem::path& pptx,
                          std::to_string(rc) + ".";
             const std::string diagnostic = read_diagnostic_log(log_file);
             if (!diagnostic.empty()) {
-                *error_out += "\\nDiagnóstico Python:\\n" + diagnostic;
+                *error_out += "\nDiagnóstico Python:\n" + diagnostic;
             } else {
-                *error_out += "\\nEl proceso Python no generó un diagnóstico adicional.";
+                *error_out += "\nEl proceso Python no generó un diagnóstico adicional.";
             }
         }
         return false;
