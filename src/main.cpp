@@ -27,7 +27,7 @@
 
 #ifdef _WIN32
 #include "platform/win32/win32_types.hpp"
-#include "platform/win32/win32_powerpoint_adapter.hpp"
+#include "platform/win32/win32_powerpoint_exporter.hpp"
 #include "ipc/win32_ipc_controller.hpp"
 #include "platform/win32/global_hotkeys.hpp"
 #include "platform/win32/win32_input.hpp"
@@ -825,7 +825,7 @@ int main(int argc, char** argv) {
              presentation.document().format == mint_ink::DocumentFormat::PPTM)) {
             mint_ink::PowerPointSlideSelection native_selection;
             std::string selection_error;
-            if (mint_ink::query_powerpoint_slide_selection(
+            if (mint_ink::query_open_powerpoint_slide_selection(
                     mint_ink::path_from_utf8(presentation.document().file_path),
                     presentation.document().native_window_id,
                     native_selection, &selection_error)) {
@@ -1008,7 +1008,7 @@ int main(int argc, char** argv) {
 
         mint_ink::PowerPointSlideSelection native_selection;
         std::string selection_error;
-        if (!mint_ink::query_powerpoint_slide_selection(
+        if (!mint_ink::query_open_powerpoint_slide_selection(
                 mint_ink::path_from_utf8(presentation.document().file_path),
                 presentation.document().native_window_id,
                 native_selection, &selection_error)) {
