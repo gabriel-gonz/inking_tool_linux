@@ -294,6 +294,7 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
             doc.win_w = ww;
             doc.win_h = wh;
             doc.window_title = title;
+            doc.native_window_id = reinterpret_cast<std::uintptr_t>(hwnd);
             return doc;
         }
 
@@ -306,6 +307,7 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         doc.win_w = ww;
         doc.win_h = wh;
         doc.window_title = title;
+        doc.native_window_id = reinterpret_cast<std::uintptr_t>(hwnd);
         return doc;
     }
 
