@@ -210,7 +210,9 @@ int main(int argc, char** argv) {
     bool detected_document_available = false;
     bool detected_document_path_valid = false;
     bool detected_document_is_deckcraft = false;
+#ifdef _WIN32
     bool powerpoint_selection_confirmed = false;
+#endif
     std::string detected_document_path;
     mint_ink::DocumentFormat detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
     std::string detected_document_name;
@@ -719,7 +721,9 @@ int main(int argc, char** argv) {
             detected_document_available = false;
             detected_document_path_valid = false;
             detected_document_is_deckcraft = false;
+#ifdef _WIN32
             powerpoint_selection_confirmed = false;
+#endif
             detected_document_path.clear();
             detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
             detected_document_name.clear();
