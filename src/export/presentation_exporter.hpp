@@ -10,7 +10,7 @@ namespace mint_ink {
 class PresentationExporter {
 public:
     /**
-     * @brief Exports all per-page annotations into a copy of the .pdf or .pptx file.
+     * @brief Exports all per-page annotations into a copy of the .pdf, .pptx or .pptm file.
      */
     [[nodiscard]] static bool export_annotated(const PresentationSession& session,
                                                std::filesystem::path* out_path = nullptr,
