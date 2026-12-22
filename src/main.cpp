@@ -27,6 +27,7 @@
 
 #ifdef _WIN32
 #include "platform/win32/win32_types.hpp"
+#include "platform/win32/win32_powerpoint_adapter.hpp"
 #include "ipc/win32_ipc_controller.hpp"
 #include "platform/win32/global_hotkeys.hpp"
 #include "platform/win32/win32_input.hpp"
@@ -808,6 +809,30 @@ int main(int argc, char** argv) {
             }
         }
 
+#ifdef _WIN32
+        const bool is_powerpoint =
+            mint_ink::identify_presentation_host(detected->window_title, {}) ==
+            mint_ink::FocusedApp::POWERPOINT;
+        if (is_powerpoint && detected_document_path_valid &&
+            (presentation.document().format == mint_ink::DocumentFormat::PPTX ||
+             presentation.document().format == mint_ink::DocumentFormat::PPTM)) {
+            mint_ink::PowerPointSlideSelection native_selection;
+            std::string selection_error;
+            if (mint_ink::query_powerpoint_slide_selection(
+                    presentation.document().file_path,
+                    presentation.document().native_window_id,
+                    native_selection, &selection_error)) {
+                apply_host_slide_selection(
+                    native_selection.page_number, native_selection.slide_ids, mon, viewport);
+            } else {
+                std::cerr << "Mint Ink: PowerPoint no confirmó la diapositiva activa; "
+                          << "no se usará el match visual: " << selection_error << "\\n";
+            }
+        }
+#else
+        const bool is_powerpoint = false;
+#endif
+
 #ifndef _WIN32
         // DeckCraft proporciona la selección exacta mediante su API nativa.
         // No usar comparación visual en esta aplicación: una miniatura ausente
@@ -827,7 +852,7 @@ int main(int argc, char** argv) {
             }
         } else
 #endif
-        if (run_visual_match && !visual_match_suspended() &&
+        if (!is_powerpoint && run_visual_match && !visual_match_suspended() &&
             page_matcher.page_count() > 0 && rw > 20 && rh > 20) {
 #ifndef _WIN32
             // Once the official plugin has reported a slide, its native event
@@ -953,11 +978,40 @@ int main(int argc, char** argv) {
     // Sincroniza la diapositiva de DeckCraft justo antes de iniciar una
     // operación de tinta. Así el canvas anterior se guarda en su página y
     // el nuevo trazo nunca se etiqueta con un índice desactualizado.
-    auto sync_deckcraft_selection_before_ink = [&]() -> bool {
-#ifndef _WIN32
-        // No consultar document() hasta confirmar que la sesión sigue activa.
+    auto sync_host_selection_before_ink = [&]() -> bool {
+#ifdef _WIN32
         if (!presentation.has_document()) return true;
+        const bool is_powerpoint_session =
+            mint_ink::identify_presentation_host(
+                presentation.document().window_title, {}) == mint_ink::FocusedApp::POWERPOINT;
+        if (!is_powerpoint_session) return true;
+        if (!detected_document_path_valid ||
+            presentation.document().file_path != detected_document_path ||
+            presentation.document().native_window_id == 0) {
+            std::cerr << "Mint Ink: no se pudo vincular la ventana PowerPoint con el documento; "
+                         "se canceló el inicio del trazo.\\n";
+            return false;
+        }
 
+        mint_ink::PowerPointSlideSelection native_selection;
+        std::string selection_error;
+        if (!mint_ink::query_powerpoint_slide_selection(
+                presentation.document().file_path,
+                presentation.document().native_window_id,
+                native_selection, &selection_error)) {
+            std::cerr << "Mint Ink: PowerPoint no confirmó la diapositiva activa; "
+                      << "se canceló el inicio del trazo: " << selection_error << "\\n";
+            return false;
+        }
+        const auto mon = platform_session.current_monitor();
+        const auto& doc = presentation.document();
+        const auto viewport = make_document_viewport(doc, mon);
+        apply_host_slide_selection(
+            native_selection.page_number, native_selection.slide_ids, mon, viewport);
+        sync_presentation_status(true, is_pptx_document(), doc.display_name);
+        return true;
+#else
+        if (!presentation.has_document()) return true;
         const bool is_deckcraft_session =
             detected_document_is_deckcraft ||
             mint_ink::identify_presentation_host(
@@ -986,10 +1040,10 @@ int main(int argc, char** argv) {
         const auto mon = platform_session.current_monitor();
         const auto& doc = presentation.document();
         const auto viewport = make_document_viewport(doc, mon);
-        apply_deckcraft_selection(native_selection, mon, viewport);
+        apply_host_slide_selection(native_selection, mon, viewport);
         sync_presentation_status(true, true, doc.display_name);
-#endif
         return true;
+#endif
     };
     auto send_shortcut = [&](const char* windows_combo, const char* x11_combo) {
 #ifdef _WIN32
@@ -1421,7 +1475,7 @@ int main(int argc, char** argv) {
             if ((incoming_tool == mint_ink::ToolType::PEN ||
                  incoming_tool == mint_ink::ToolType::HIGHLIGHTER ||
                  incoming_tool == mint_ink::ToolType::ERASER_STROKE) &&
-                !sync_deckcraft_selection_before_ink()) {
+                !sync_host_selection_before_ink()) {
                 return;
             }
 
