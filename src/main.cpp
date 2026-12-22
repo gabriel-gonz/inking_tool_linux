@@ -1174,12 +1174,31 @@ int main(int argc, char** argv) {
         }
     };
     ui_cbs.on_save_presentation = [&]() {
+        std::cerr << "Mint Ink: [SAVE] clic recibido; iniciando sincronización del documento.\\n";
         detect_and_sync_presentation(true);
+
+        const bool has_session_document = presentation.has_document();
+        std::cerr << "Mint Ink: [SAVE] detección finalizada"
+                  << "; detected_document_available=" << detected_document_available
+                  << "; detected_document_path_valid=" << detected_document_path_valid
+                  << "; session_has_document=" << has_session_document
+                  << "; detected_path=\"" << detected_document_path << "\"";
+        if (has_session_document) {
+            std::cerr << "; session_path=\"" << presentation.document().file_path << "\""
+                      << "; format=" << static_cast<int>(presentation.document().format)
+                      << "; current_page=" << presentation.current_page()
+                      << "; total_pages=" << presentation.total_pages()
+                      << "; annotated_pages=" << presentation.pages().size()
+                      << "; has_annotations=" << presentation.has_any_annotations();
+        }
+        std::cerr << "\\n";
+
         // Nunca exportar usando una sesión anterior si la ventana visible no
         // pudo vincularse inequívocamente a su archivo local.
         if (!detected_document_available || !detected_document_path_valid ||
-            !presentation.has_document() ||
+            !has_session_document ||
             presentation.document().file_path != detected_document_path) {
+            std::cerr << "Mint Ink: [SAVE] cancelado: no se confirmó la ruta del documento activo.\\n";
             show_desktop_notification(
                 "No se pudo confirmar el archivo",
                 "DeckCraft/el editor está visible, pero Mint Ink no pudo confirmar "
@@ -1187,7 +1206,8 @@ int main(int argc, char** argv) {
                 "dialog-warning");
             return;
         }
-        if (!presentation.has_document()) {
+        if (!has_session_document) {
+            std::cerr << "Mint Ink: [SAVE] cancelado: no hay documento en PresentationSession.\\n";
             show_desktop_notification("Sin documento", "No se detectó ningún PDF o PPTX en pantalla.", "dialog-warning");
             return;
         }
@@ -1273,11 +1293,26 @@ int main(int argc, char** argv) {
 #endif
         sync_current_presentation_page();
 
+        std::cerr << "Mint Ink: [SAVE] preparando exportación"
+                  << "; path=\"" << presentation.document().file_path << "\""
+                  << "; format=" << static_cast<int>(presentation.document().format)
+                  << "; current_page=" << presentation.current_page()
+                  << "; total_pages=" << presentation.total_pages()
+                  << "; annotated_pages=" << presentation.pages().size()
+                  << "; has_annotations=" << presentation.has_any_annotations()
+                  << ".\\n";
+
         std::filesystem::path saved_path;
         std::string err;
-        if (mint_ink::PresentationExporter::export_annotated(presentation, &saved_path, &err)) {
+        std::cerr << "Mint Ink: [SAVE] invocando PresentationExporter::export_annotated().\\n";
+        const bool export_ok =
+            mint_ink::PresentationExporter::export_annotated(presentation, &saved_path, &err);
+        if (export_ok) {
+            std::cerr << "Mint Ink: [SAVE] exportación correcta; saved_path=\""
+                      << saved_path.string() << "\".\\n";
             show_desktop_notification("Presentación guardada", saved_path.string().c_str(), "document-save");
         } else {
+            std::cerr << "Mint Ink: [SAVE] exportación fallida; error=\"" << err << "\".\\n";
             show_desktop_notification("Error al guardar", err.c_str(), "dialog-error");
         }
     };
