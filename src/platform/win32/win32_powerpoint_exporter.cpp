@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <sstream>
 #include <thread>
+#include <utility>
 #include <vector>
 #include <set>
 #include <mutex>
@@ -1128,18 +1129,18 @@ bool save_ink_images_on_sta_thread(
         return false;
     }
 
-    static std::mutex saved_sessions_mutex;
-    static std::set<std::wstring> initialized_slide_layers;
-    std::lock_guard<std::mutex> layer_lock(saved_sessions_mutex);
-
+    // Resolve and validate every stable SlideID before changing any slide.
+    // This prevents a partial update if a later annotation refers to a stale ID.
+    std::vector<DispatchPtr> target_slides;
+    target_slides.reserve(images.size());
     for (const auto& image : images) {
-        if (image.slide_id <= 0 || image.width <= 0 || image.height <= 0) {
+        if (image.slide_id <= 0 || image.width <= 0 || image.height <= 0 ||
+            image.ref_width <= 0 || image.ref_height <= 0) {
             error = "Se rechazó una anotación sin SlideID o geometría válida.";
             CoUninitialize();
             return false;
         }
         DispatchPtr slide;
-        bool slide_found = false;
         for (long index = 1; index <= slide_count; ++index) {
             DispatchPtr candidate;
             if (FAILED(get_slide_item(slides.get(), index, candidate))) continue;
@@ -1147,17 +1148,25 @@ bool save_ink_images_on_sta_thread(
             if (SUCCEEDED(get_long_property(candidate.get(), L"SlideID", id)) &&
                 id == image.slide_id) {
                 slide = std::move(candidate);
-                slide_found = true;
                 break;
             }
         }
-        if (!slide_found) {
+        if (!slide.get()) {
             error = "No se encontró en PowerPoint el SlideID " + std::to_string(image.slide_id) +
                     "; se canceló el guardado para evitar asignar trazos a otra diapositiva.";
             CoUninitialize();
             return false;
         }
+        target_slides.push_back(std::move(slide));
+    }
 
+    static std::mutex saved_sessions_mutex;
+    static std::set<std::wstring> initialized_slide_layers;
+    std::lock_guard<std::mutex> layer_lock(saved_sessions_mutex);
+
+    for (std::size_t image_index = 0; image_index < images.size(); ++image_index) {
+        const auto& image = images[image_index];
+        DispatchPtr& slide = target_slides[image_index];
         DispatchPtr shapes;
         hr = get_dispatch_property(slide.get(), L"Shapes", shapes);
         if (FAILED(hr)) {
