@@ -573,6 +573,43 @@ TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {
     EXPECT_EQ(canvas.strokes().size(), 1u);
 }
 
+TEST(PresentationSessionTest, ClearsOnlyCommittedInkAndKeepsActiveSlideIdentity) {
+    CanvasState canvas;
+    PresentationSession session;
+    DetectedDocument doc;
+    doc.file_path = "/tmp/committed_ink.pptx";
+    doc.display_name = "committed_ink.pptx";
+    doc.format = DocumentFormat::PPTX;
+
+    ASSERT_TRUE(session.set_document(doc, canvas, 1920, 1080, 0, 0, 1280, 720));
+    const std::vector<std::string> slide_ids{"slide-A", "slide-B"};
+    ASSERT_TRUE(session.switch_page_from_host(
+        1, slide_ids, canvas, 1920, 1080, 0, 0, 1280, 720));
+
+    canvas.set_tool(ToolType::PEN);
+    ASSERT_TRUE(canvas.begin_stroke(10.0, 10.0, 1.0, 10));
+    ASSERT_TRUE(canvas.append_stroke_point(20.0, 20.0, 1.0, 20));
+    ASSERT_TRUE(canvas.end_stroke());
+    session.sync_current_page(canvas, 1920, 1080, 0, 0, 1280, 720);
+    ASSERT_FALSE(session.pages().empty());
+
+    session.clear_saved_annotations(canvas);
+
+    EXPECT_TRUE(canvas.strokes().empty());
+    EXPECT_TRUE(session.pages().empty());
+    EXPECT_TRUE(session.has_document());
+    EXPECT_EQ(session.current_page(), 1);
+
+    // New ink after a confirmed save is stored normally under the same ID.
+    ASSERT_TRUE(canvas.begin_stroke(30.0, 30.0, 1.0, 30));
+    ASSERT_TRUE(canvas.append_stroke_point(40.0, 40.0, 1.0, 40));
+    ASSERT_TRUE(canvas.end_stroke());
+    session.sync_current_page(canvas, 1920, 1080, 0, 0, 1280, 720);
+    ASSERT_EQ(session.pages().size(), 1U);
+    EXPECT_EQ(session.pages().at(1).slide_id, "slide-A");
+    EXPECT_EQ(session.pages().at(1).strokes.size(), 1U);
+}
+
 TEST(PresentationSessionTest, FirstHostIdentitySyncDoesNotGuessOtherPagesByIndex) {
     CanvasState canvas;
     PresentationSession session;
