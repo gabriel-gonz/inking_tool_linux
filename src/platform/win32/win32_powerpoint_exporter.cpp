@@ -29,6 +29,15 @@ public:
 
     DispatchPtr(const DispatchPtr&) = delete;
     DispatchPtr& operator=(const DispatchPtr&) = delete;
+    DispatchPtr(DispatchPtr&& other) noexcept : value_(other.value_) { other.value_ = nullptr; }
+    DispatchPtr& operator=(DispatchPtr&& other) noexcept {
+        if (this != &other) {
+            if (value_) value_->Release();
+            value_ = other.value_;
+            other.value_ = nullptr;
+        }
+        return *this;
+    }
 
     IDispatch* get() const { return value_; }
     IDispatch** put() {
@@ -983,7 +992,8 @@ HRESULT set_string_property(IDispatch* object, const wchar_t* name,
     argument.vt = VT_BSTR;
     argument.bstrVal = SysAllocStringLen(value.data(), static_cast<UINT>(value.size()));
     if (!argument.bstrVal) return E_OUTOFMEMORY;
-    DISPPARAMS params{&argument, nullptr, 1, 0};
+    DISPID named_id = DISPID_PROPERTYPUT;
+    DISPPARAMS params{&argument, &named_id, 1, 1};
     hr = object->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_PROPERTYPUT,
                         &params, nullptr, nullptr, nullptr);
     VariantClear(&argument);
@@ -1009,15 +1019,16 @@ HRESULT add_picture(IDispatch* shapes, const std::filesystem::path& png,
     VARIANT args[7];
     for (auto& arg : args) VariantInit(&arg);
     const std::wstring file = png.wstring();
-    args[0].vt = VT_BSTR;
-    args[0].bstrVal = SysAllocStringLen(file.data(), static_cast<UINT>(file.size()));
-    args[1].vt = VT_BOOL; args[1].boolVal = VARIANT_FALSE; // LinkToFile
-    args[2].vt = VT_BOOL; args[2].boolVal = VARIANT_TRUE;  // SaveWithDocument
+    // COM arguments are supplied in reverse declaration order.
+    args[0].vt = VT_R8; args[0].dblVal = height;
+    args[1].vt = VT_R8; args[1].dblVal = width;
+    args[2].vt = VT_R8; args[2].dblVal = top;
     args[3].vt = VT_R8; args[3].dblVal = left;
-    args[4].vt = VT_R8; args[4].dblVal = top;
-    args[5].vt = VT_R8; args[5].dblVal = width;
-    args[6].vt = VT_R8; args[6].dblVal = height;
-    if (!args[0].bstrVal) {
+    args[4].vt = VT_BOOL; args[4].boolVal = VARIANT_TRUE;  // SaveWithDocument
+    args[5].vt = VT_BOOL; args[5].boolVal = VARIANT_FALSE; // LinkToFile
+    args[6].vt = VT_BSTR;
+    args[6].bstrVal = SysAllocStringLen(file.data(), static_cast<UINT>(file.size()));
+    if (!args[6].bstrVal) {
         for (auto& arg : args) VariantClear(&arg);
         return E_OUTOFMEMORY;
     }
@@ -1046,6 +1057,8 @@ struct PowerPointInkImage {
     int y{0};
     int width{0};
     int height{0};
+    int ref_width{1};
+    int ref_height{1};
 };
 
 bool save_ink_images_on_sta_thread(
@@ -1185,16 +1198,17 @@ bool save_ink_images_on_sta_thread(
             }
         }
 
+        // Map viewport-relative PNG geometry to PowerPoint's point-based
+        // slide coordinate system, preserving aspect and original placement.
         const double sx = static_cast<double>(slide_width) /
-                          static_cast<double>(std::max(1, image.width /* replaced below */));
-        (void)sx;
-        // The renderer stores coordinates relative to the viewport; map using
-        // the annotation reference dimensions carried in the PNG entry.
+                          static_cast<double>(std::max(1, image.ref_width));
+        const double sy = static_cast<double>(slide_height) /
+                          static_cast<double>(std::max(1, image.ref_height));
         DispatchPtr shape;
-        const double left = static_cast<double>(image.x);
-        const double top = static_cast<double>(image.y);
-        const double width = static_cast<double>(image.width);
-        const double height = static_cast<double>(image.height);
+        const double left = static_cast<double>(image.x) * sx;
+        const double top = static_cast<double>(image.y) * sy;
+        const double width = static_cast<double>(image.width) * sx;
+        const double height = static_cast<double>(image.height) * sy;
         hr = add_picture(shapes.get(), image.png, left, top, width, height, shape);
         if (FAILED(hr)) {
             error = hresult_message("PowerPoint no pudo insertar el PNG de anotaciones", hr);
@@ -1269,8 +1283,8 @@ bool save_powerpoint_session_via_com(const PresentationSession& session,
         image.y = rendered.image_y;
         image.width = rendered.image_w;
         image.height = rendered.image_h;
-        // Scale is calculated in COM from the slide dimensions and these
-        // reference dimensions, retained separately in the entry.
+        image.ref_width = annotation.ref_w;
+        image.ref_height = annotation.ref_h;
         images.push_back(std::move(image));
     }
     if (images.empty()) {
