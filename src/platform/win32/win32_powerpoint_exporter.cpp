@@ -336,6 +336,38 @@ bool same_powerpoint_window(std::uintptr_t expected_value,
     return IsChild(expected, candidate) || IsChild(candidate, expected);
 }
 
+std::string describe_native_window(std::uintptr_t value) {
+    std::ostringstream out;
+    out << "hwnd=0x" << std::hex << value << std::dec;
+    const HWND hwnd = reinterpret_cast<HWND>(value);
+    if (!hwnd || !IsWindow(hwnd)) {
+        out << " IsWindow=no";
+        return out.str();
+    }
+
+    DWORD process_id = 0;
+    GetWindowThreadProcessId(hwnd, &process_id);
+    wchar_t title[512]{};
+    wchar_t class_name[256]{};
+    GetWindowTextW(hwnd, title, static_cast<int>(std::size(title)));
+    GetClassNameW(hwnd, class_name, static_cast<int>(std::size(class_name)));
+    out << " IsWindow=yes pid=" << process_id
+        << " root=0x" << std::hex
+        << reinterpret_cast<std::uintptr_t>(GetAncestor(hwnd, GA_ROOT))
+        << " rootOwner=0x"
+        << reinterpret_cast<std::uintptr_t>(GetAncestor(hwnd, GA_ROOTOWNER))
+        << std::dec << " title=\"" ;
+    for (const wchar_t ch : std::wstring(title)) {
+        out << (ch >= 0x20 && ch <= 0x7e ? static_cast<char>(ch) : '?');
+    }
+    out << "\" class=\"";
+    for (const wchar_t ch : std::wstring(class_name)) {
+        out << (ch >= 0x20 && ch <= 0x7e ? static_cast<char>(ch) : '?');
+    }
+    out << "\"";
+    return out.str();
+}
+
 bool find_document_path_in_window_collection(
     IDispatch* collection, std::uintptr_t expected_window_id,
     std::filesystem::path& presentation_path, std::string& diagnostics,
@@ -348,14 +380,31 @@ bool find_document_path_in_window_collection(
         return false;
     }
 
+    diagnostics += std::string(collection_name) + ": Count=" +
+                   std::to_string(count) + "; expected " +
+                   describe_native_window(expected_window_id) + "\\n";
     for (long index = 1; index <= count; ++index) {
         DispatchPtr window;
         hr = get_presentation_item(collection, index, window);
-        if (FAILED(hr)) continue;
+        if (FAILED(hr)) {
+            diagnostics += std::string(collection_name) + "[" +
+                           std::to_string(index) + "]: Item falló; " +
+                           hresult_message("Item", hr) + "\\n";
+            continue;
+        }
 
         std::uintptr_t window_id = 0;
         hr = get_window_handle_property(window.get(), L"HWND", window_id);
-        if (FAILED(hr) || !same_powerpoint_window(expected_window_id, window_id)) continue;
+        if (FAILED(hr)) {
+            diagnostics += std::string(collection_name) + "[" +
+                           std::to_string(index) + "]: HWND no disponible; " +
+                           hresult_message("HWND", hr) + "\\n";
+            continue;
+        }
+        diagnostics += std::string(collection_name) + "[" +
+                       std::to_string(index) + "]: " +
+                       describe_native_window(window_id) + "\\n";
+        if (!same_powerpoint_window(expected_window_id, window_id)) continue;
 
         DispatchPtr presentation;
         hr = get_dispatch_property(window.get(), L"Presentation", presentation);
