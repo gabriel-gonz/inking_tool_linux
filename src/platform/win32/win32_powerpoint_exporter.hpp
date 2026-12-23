@@ -14,6 +14,13 @@ struct PowerPointSlideSelection {
     std::vector<std::string> slide_ids;
 };
 
+// Resolves the full path of the presentation attached to the exact detected
+// PowerPoint window. Uses both editing and slide-show window collections.
+[[nodiscard]] bool resolve_open_powerpoint_document(
+    std::uintptr_t expected_window_id,
+    std::filesystem::path& presentation_path,
+    std::string* error_out = nullptr);
+
 // Queries the exact detected PowerPoint window through the same COM bridge
 // used by the exporter. Failure means the caller must not assign ink.
 [[nodiscard]] bool query_open_powerpoint_slide_selection(
