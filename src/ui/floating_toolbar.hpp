@@ -65,6 +65,7 @@ public:
     void sync_tool_state(ToolType tool, BackdropMode backdrop, const std::string& color_hex);
     void sync_presentation_status(bool detected, bool is_pptx, const std::string& doc_name, int current_page, int total_pages);
     void sync_presentation_mode(bool active);
+    void set_save_in_progress(bool saving);
     void sync_timer_display(const std::string& text, TimerStatus status, bool is_running, bool is_visible);
     void set_timer_config_values(TimerMode mode, uint32_t duration_sec);
 
