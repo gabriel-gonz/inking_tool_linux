@@ -297,7 +297,7 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         if (diagnostic_candidate) {
             DWORD process_id = 0;
             GetWindowThreadProcessId(hwnd, &process_id);
-            diagnostic << "\\n[ventana]"
+            diagnostic << "\n[ventana]"
                        << " hwnd=0x" << std::hex
                        << reinterpret_cast<std::uintptr_t>(hwnd) << std::dec
                        << " pid=" << process_id
