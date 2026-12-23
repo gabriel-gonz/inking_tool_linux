@@ -239,6 +239,11 @@ int PresentationSession::insert_page_after_current(CanvasState& canvas,
     return current_page_;
 }
 
+void PresentationSession::clear_saved_annotations(CanvasState& canvas) {
+    pages_.clear();
+    canvas.replace_strokes({});
+}
+
 void PresentationSession::set_total_pages(int total_pages) {
     total_pages_ = std::max(0, total_pages);
     if (total_pages_ > 0 && current_page_ > total_pages_) {
