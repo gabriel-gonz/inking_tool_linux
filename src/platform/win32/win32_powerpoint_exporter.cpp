@@ -315,8 +315,7 @@ std::string describe_native_window(std::uintptr_t value) {
 
 bool get_native_window_identity(std::uintptr_t value,
                                 std::wstring& title,
-                                std::wstring& class_name,
-                                DWORD& process_id) {
+                                std::wstring& class_name) {
     const HWND hwnd = reinterpret_cast<HWND>(value);
     if (!hwnd || !IsWindow(hwnd)) return false;
     wchar_t title_buffer[512]{};
@@ -325,10 +324,9 @@ bool get_native_window_identity(std::uintptr_t value,
                    static_cast<int>(sizeof(title_buffer) / sizeof(title_buffer[0])));
     GetClassNameW(hwnd, class_buffer,
                   static_cast<int>(sizeof(class_buffer) / sizeof(class_buffer[0])));
-    GetWindowThreadProcessId(hwnd, &process_id);
     title = title_buffer;
     class_name = class_buffer;
-    return process_id != 0;
+    return true;
 }
 
 bool wide_equals(const std::wstring& left, const std::wstring& right) {
@@ -352,9 +350,8 @@ bool find_document_path_in_window_collection(
 
     std::wstring native_title;
     std::wstring native_class;
-    DWORD native_pid = 0;
     if (!get_native_window_identity(expected_window_id, native_title,
-                                    native_class, native_pid)) {
+                                    native_class)) {
         diagnostics += std::string(collection_name) +
                        ": el HWND detectado dejó de ser válido.\n";
         return false;
@@ -595,9 +592,8 @@ bool find_window_slide(IDispatch* collection, IDispatch* expected_presentation,
 
     std::wstring native_title;
     std::wstring native_class;
-    DWORD native_pid = 0;
     if (!get_native_window_identity(expected_hwnd, native_title,
-                                    native_class, native_pid) ||
+                                    native_class) ||
         !wide_equals(native_class, L"screenClass")) {
         diagnostics += std::string(collection_name) +
                        ": el HWND no corresponde a una ventana de presentación válida.\n";
