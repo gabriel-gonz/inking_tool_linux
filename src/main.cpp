@@ -1426,10 +1426,16 @@ int main(int argc, char** argv) {
                          "el documento permanecerá abierto.\\n";
             if (mint_ink::save_open_powerpoint_annotations(
                     presentation, &powerpoint_error)) {
-                std::cerr << "Mint Ink: [SAVE] guardado COM confirmado por PowerPoint.\\n";
+                // PowerPoint confirmed persistence. Clear the virtual board and
+                // the session snapshot so the same ink is not shown twice and
+                // the next save contains only newly drawn strokes.
+                presentation.clear_saved_annotations(canvas);
+                redraw_canvas();
+                std::cerr << "Mint Ink: [SAVE] guardado COM confirmado por PowerPoint; "
+                             "pizarra virtual limpiada.\\n";
                 show_desktop_notification(
                     "Presentación guardada",
-                    "Las anotaciones se incorporaron mediante PowerPoint COM.",
+                    "Las anotaciones se guardaron en PowerPoint y se limpiaron de la pizarra virtual.",
                     "document-save");
             } else {
                 std::cerr << "Mint Ink: [SAVE] guardado COM fallido; error=\""
