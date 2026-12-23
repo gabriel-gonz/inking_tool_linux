@@ -1413,6 +1413,36 @@ int main(int argc, char** argv) {
 #endif
         sync_current_presentation_page();
 
+#ifdef _WIN32
+        const bool powerpoint_save_target =
+            mint_ink::identify_presentation_host(
+                presentation.document().window_title,
+                presentation.document().window_class) == mint_ink::FocusedApp::POWERPOINT;
+        if (powerpoint_save_target &&
+            (presentation.document().format == mint_ink::DocumentFormat::PPTX ||
+             presentation.document().format == mint_ink::DocumentFormat::PPTM)) {
+            std::string powerpoint_error;
+            std::cerr << "Mint Ink: [SAVE] usando guardado COM de PowerPoint; "
+                         "el documento permanecerá abierto.\\n";
+            if (mint_ink::save_open_powerpoint_annotations(
+                    presentation, &powerpoint_error)) {
+                std::cerr << "Mint Ink: [SAVE] guardado COM confirmado por PowerPoint.\\n";
+                show_desktop_notification(
+                    "Presentación guardada",
+                    "Las anotaciones se incorporaron mediante PowerPoint COM.",
+                    "document-save");
+            } else {
+                std::cerr << "Mint Ink: [SAVE] guardado COM fallido; error=\\""
+                          << powerpoint_error << "\\".\\n";
+                show_desktop_notification(
+                    "Error al guardar en PowerPoint",
+                    powerpoint_error.c_str(),
+                    "dialog-error");
+            }
+            return;
+        }
+#endif
+
         std::cerr << "Mint Ink: [SAVE] preparando exportación"
                   << "; path=\"" << presentation.document().file_path << "\""
                   << "; format=" << static_cast<int>(presentation.document().format)
