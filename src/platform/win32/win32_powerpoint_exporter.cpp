@@ -1406,6 +1406,14 @@ bool export_open_powerpoint_presentation_to_pngs(
     return success;
 }
 
+bool save_open_powerpoint_annotations(const PresentationSession& session,
+                                      std::string* error_out) {
+    std::string error;
+    const bool success = save_powerpoint_session_via_com(session, error);
+    if (!success && error_out) *error_out = error;
+    return success;
+}
+
 }  // namespace mint_ink
 
 #endif  // _WIN32
