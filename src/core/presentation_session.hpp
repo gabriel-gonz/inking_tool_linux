@@ -97,6 +97,10 @@ public:
                            int canvas_w, int canvas_h,
                            int ref_x, int ref_y, int ref_w, int ref_h);
 
+    // Clears only annotations confirmed as persisted by the host application.
+    // Keeps the active document, slide sequence and current page identity.
+    void clear_saved_annotations(CanvasState& canvas);
+
     void set_total_pages(int total_pages);
 
     // Reconciles session indices with a freshly reloaded document sequence.
