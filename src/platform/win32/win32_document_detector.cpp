@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <sstream>
 #include <vector>
 
 namespace mint_ink {
@@ -203,7 +204,10 @@ bool looks_like_known_document_editor(const std::string& title, const std::strin
 }  // namespace
 
 std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
-    HWND own_canvas_win, HWND own_toolbar_win) {
+    HWND own_canvas_win, HWND own_toolbar_win, std::string* diagnostic_out) {
+    std::ostringstream diagnostic;
+    diagnostic << "Diagnóstico de ventanas Win32 candidatas:";
+
     for (HWND hwnd = GetTopWindow(nullptr); hwnd != nullptr; hwnd = GetWindow(hwnd, GW_HWNDNEXT)) {
         if (hwnd == own_canvas_win || hwnd == own_toolbar_win) continue;
         if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) continue;
@@ -280,6 +284,40 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
                 }
             }
         }
+        // Diagnóstico acotado a ventanas relacionadas con presentaciones o
+        // títulos que contienen una extensión reconocible. No altera la selección.
+        const std::string title_lower = to_lower_ascii(title);
+        const bool diagnostic_candidate =
+            host != FocusedApp::OTHER || cand.has_value() ||
+            title_lower.find("powerpoint") != std::string::npos ||
+            title_lower.find("ppt") != std::string::npos ||
+            title_lower.find("onlyoffice") != std::string::npos ||
+            title_lower.find("deckcraft") != std::string::npos ||
+            title_lower.find("impress") != std::string::npos;
+        if (diagnostic_candidate) {
+            DWORD process_id = 0;
+            GetWindowThreadProcessId(hwnd, &process_id);
+            diagnostic << "\\n[ventana]"
+                       << " hwnd=0x" << std::hex
+                       << reinterpret_cast<std::uintptr_t>(hwnd) << std::dec
+                       << " pid=" << process_id
+                       << " title=\"" << title << "\""
+                       << " class=\"" << class_name << "\""
+                       << " host=" << static_cast<int>(host)
+                       << " candidate=\"" << (cand ? cand->filename : std::string{}) << "\""
+                       << " format=" << static_cast<int>(fmt)
+                       << " resolved=\"" << (resolved ? *resolved : std::string{}) << "\"";
+            if (fmt == DocumentFormat::UNKNOWN) {
+                diagnostic << " decision=descartada_formato_desconocido";
+            } else if (!resolved && !looks_like_known_document_editor(title, class_name)) {
+                diagnostic << " decision=descartada_editor_no_reconocido";
+            } else if (!resolved) {
+                diagnostic << " decision=editor_reconocido_sin_ruta";
+            } else {
+                diagnostic << " decision=documento_resuelto";
+            }
+        }
+
         if (fmt == DocumentFormat::UNKNOWN) continue;
 
         if (!resolved) {
@@ -313,6 +351,9 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         return doc;
     }
 
+    if (diagnostic_out) {
+        *diagnostic_out = diagnostic.str();
+    }
     return std::nullopt;
 }
 
