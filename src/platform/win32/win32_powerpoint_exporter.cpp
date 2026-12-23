@@ -554,7 +554,8 @@ bool resolve_document_on_sta_thread(std::uintptr_t expected_window_id,
     }
 
     if (FAILED(hr) || !application.get()) {
-        error = hresult_message("No se pudo conectar con la instancia activa de PowerPoint", hr) +\n                (connection_diagnostics.empty() ? std::string() : " " + connection_diagnostics);
+        error = hresult_message("No se pudo conectar con la instancia activa de PowerPoint", hr) +
+                (connection_diagnostics.empty() ? std::string() : " " + connection_diagnostics);
     } else {
         std::string diagnostics;
         DispatchPtr windows;
@@ -733,7 +734,8 @@ bool query_selection_on_sta_thread(const std::filesystem::path& presentation_pat
     }
 
     if (FAILED(hr) || !application.get()) {
-        error = hresult_message("No se pudo conectar con la instancia activa de PowerPoint", hr);
+        error = hresult_message("No se pudo conectar con la instancia activa de PowerPoint", hr) +
+                (connection_diagnostics.empty() ? std::string() : " " + connection_diagnostics);
     } else {
         DispatchPtr presentations;
         hr = get_dispatch_property(application.get(), L"Presentations", presentations);
