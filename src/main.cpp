@@ -1432,8 +1432,8 @@ int main(int argc, char** argv) {
                     "Las anotaciones se incorporaron mediante PowerPoint COM.",
                     "document-save");
             } else {
-                std::cerr << "Mint Ink: [SAVE] guardado COM fallido; error=\\""
-                          << powerpoint_error << "\\".\\n";
+                std::cerr << "Mint Ink: [SAVE] guardado COM fallido; error=\""
+                          << powerpoint_error << "\".\\n";
                 show_desktop_notification(
                     "Error al guardar en PowerPoint",
                     powerpoint_error.c_str(),
