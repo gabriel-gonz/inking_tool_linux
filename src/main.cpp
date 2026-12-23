@@ -711,13 +711,24 @@ int main(int argc, char** argv) {
     };
     auto detect_and_sync_presentation = [&](bool run_visual_match) {
 #ifdef _WIN32
+        std::string detection_diagnostic;
         auto detected = mint_ink::DocumentDetector::detect_visible_document(
-            platform_session.canvas_window(), toolbar.native_window_id());
+            platform_session.canvas_window(), toolbar.native_window_id(),
+            &detection_diagnostic);
 #else
         auto detected = mint_ink::DocumentDetector::detect_visible_document(
             platform_session.display(), platform_session.canvas_window(), toolbar.native_window_id());
 #endif
         if (!detected.has_value()) {
+#ifdef _WIN32
+            std::cerr << "Mint Ink: [DETECT] no se encontró un documento visible confirmado.";
+            if (!detection_diagnostic.empty()) {
+                std::cerr << detection_diagnostic;
+            } else {
+                std::cerr << " No hubo ventanas candidatas con título legible.";
+            }
+            std::cerr << "\\n";
+#endif
             detected_document_available = false;
             detected_document_path_valid = false;
             detected_document_is_deckcraft = false;
