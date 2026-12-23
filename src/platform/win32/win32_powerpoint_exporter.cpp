@@ -336,6 +336,19 @@ bool wide_equals(const std::wstring& left, const std::wstring& right) {
                                 TRUE) == CSTR_EQUAL;
 }
 
+bool slideshow_title_matches_presentation(const std::wstring& native_title,
+                                           const std::wstring& presentation_full_name) {
+    const auto open = native_title.rfind(L'[');
+    const auto close = native_title.rfind(L']');
+    if (open == std::wstring::npos || close == std::wstring::npos || close <= open + 1) {
+        return false;
+    }
+    const std::wstring window_name = native_title.substr(open + 1, close - open - 1);
+    const std::filesystem::path presentation_path(presentation_full_name);
+    const std::wstring presentation_stem = presentation_path.stem().wstring();
+    return wide_equals(window_name, presentation_stem);
+}
+
 bool find_document_path_in_window_collection(
     IDispatch* collection, std::uintptr_t expected_window_id,
     std::filesystem::path& presentation_path, std::string& diagnostics,
@@ -407,6 +420,13 @@ bool find_document_path_in_window_collection(
             std::wstring full_name;
             hr = get_string_property(presentation.get(), L"FullName", full_name);
             if (FAILED(hr) || full_name.empty()) continue;
+            if (!wide_equals(caption, std::filesystem::path(full_name).stem().wstring())) {
+                diagnostics += std::string(collection_name) + "[" +
+                               std::to_string(index) +
+                               "]: Caption no coincide con el nombre del archivo.
+";
+                continue;
+            }
 
             ++matches;
             matched_path = std::filesystem::path(full_name);
@@ -455,6 +475,11 @@ bool find_document_path_in_window_collection(
     hr = get_string_property(presentation.get(), L"FullName", full_name);
     if (FAILED(hr) || full_name.empty()) {
         diagnostics += hresult_message("SlideShowWindow.Presentation.FullName", hr) + "\n";
+        return false;
+    }
+    if (!slideshow_title_matches_presentation(native_title, full_name)) {
+        diagnostics += "El título nativo de la presentación no coincide con el nombre del archivo "
+                       "de SlideShowWindow.Presentation.\n";
         return false;
     }
 
@@ -624,8 +649,9 @@ bool find_window_slide(IDispatch* collection, IDispatch* expected_presentation,
         std::wstring expected_path;
         if (FAILED(get_string_property(window_presentation.get(), L"FullName", actual_path)) ||
             FAILED(get_string_property(expected_presentation, L"FullName", expected_path)) ||
-            !same_path(normalized_path(actual_path), normalized_path(expected_path))) {
-            diagnostics += "La única SlideShowWindow no corresponde al documento detectado.\n";
+            !same_path(normalized_path(actual_path), normalized_path(expected_path)) ||
+            !slideshow_title_matches_presentation(native_title, actual_path)) {
+            diagnostics += "La única SlideShowWindow no coincide con el documento y título detectados.\n";
             return false;
         }
     }
