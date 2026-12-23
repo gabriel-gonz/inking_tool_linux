@@ -1342,15 +1342,20 @@ bool save_powerpoint_session_via_com(const PresentationSession& session,
         error = std::string("No se pudo iniciar el guardado COM de PowerPoint: ") +
                 exception.what();
     }
-    const auto overall_finished = std::chrono::steady_clock::now();
-    std::cerr << "Mint Ink: [SAVE-TIME] COM + limpieza temporal="
+    const auto com_finished = std::chrono::steady_clock::now();
+    std::cerr << "Mint Ink: [SAVE-TIME] ejecución COM (incluye espera del hilo)="
               << std::chrono::duration_cast<std::chrono::milliseconds>(
-                     overall_finished - render_finished).count()
+                     com_finished - render_finished).count()
+              << " ms.\\n";
+    std::filesystem::remove_all(temp_root, ec);
+    const auto overall_finished = std::chrono::steady_clock::now();
+    std::cerr << "Mint Ink: [SAVE-TIME] limpieza temporal="
+              << std::chrono::duration_cast<std::chrono::milliseconds>(
+                     overall_finished - com_finished).count()
               << " ms; total del guardado="
               << std::chrono::duration_cast<std::chrono::milliseconds>(
                      overall_finished - overall_started).count()
               << " ms.\\n";
-    std::filesystem::remove_all(temp_root, ec);
     return success;
 }
 
