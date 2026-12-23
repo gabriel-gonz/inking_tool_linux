@@ -8,6 +8,8 @@
 
 namespace mint_ink {
 
+class PresentationSession;
+
 struct PowerPointSlideSelection {
     std::uintptr_t window_id{0};
     int page_number{0};
@@ -34,6 +36,11 @@ struct PowerPointSlideSelection {
 [[nodiscard]] bool export_open_powerpoint_presentation_to_pdf(
     const std::filesystem::path& presentation_path,
     const std::filesystem::path& pdf_path,
+    std::string* error_out = nullptr);
+
+// Saves Mint Ink annotations into the exact open PowerPoint presentation via COM.
+[[nodiscard]] bool save_open_powerpoint_annotations(
+    const PresentationSession& session,
     std::string* error_out = nullptr);
 
 // Exports each slide of the exact open presentation as an ordered PNG sequence.
