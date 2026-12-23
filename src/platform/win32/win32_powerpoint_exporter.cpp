@@ -423,8 +423,7 @@ bool find_document_path_in_window_collection(
             if (!wide_equals(caption, std::filesystem::path(full_name).stem().wstring())) {
                 diagnostics += std::string(collection_name) + "[" +
                                std::to_string(index) +
-                               "]: Caption no coincide con el nombre del archivo.
-";
+                               "]: Caption no coincide con el nombre del archivo.\n";
                 continue;
             }
 
