@@ -258,7 +258,7 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         // títulos de ventana. Resolverlo por COM usando el HWND exacto evita
         // inferir PPTX/PPTM a partir del nombre visible.
         std::string powerpoint_com_diagnostic;
-        if (!resolved && host == FocusedApp::POWERPOINT) {
+        if (host == FocusedApp::POWERPOINT) {
             std::filesystem::path com_path;
             if (resolve_open_powerpoint_document(
                     reinterpret_cast<std::uintptr_t>(hwnd), com_path,
@@ -272,7 +272,7 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
                     fmt = com_format;
                 } else {
                     powerpoint_com_diagnostic +=
-                        "FullName no corresponde a un archivo PPTX/PPTM accesible.\\n";
+                        "FullName no corresponde a un archivo PPTX/PPTM accesible.\n";
                 }
             }
         }
