@@ -1,6 +1,7 @@
 #include "platform/document_detector.hpp"
 #include "core/document_title_parser.hpp"
 #include "core/presentation_host.hpp"
+#include "platform/win32/win32_powerpoint_exporter.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -253,6 +254,29 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
             if (!resolved) resolved = resolve_from_common_win_dirs(cand->filename);
         }
 
+        // PowerPoint puede omitir la extensión y el nombre del archivo en sus
+        // títulos de ventana. Resolverlo por COM usando el HWND exacto evita
+        // inferir PPTX/PPTM a partir del nombre visible.
+        std::string powerpoint_com_diagnostic;
+        if (!resolved && host == FocusedApp::POWERPOINT) {
+            std::filesystem::path com_path;
+            if (resolve_open_powerpoint_document(
+                    reinterpret_cast<std::uintptr_t>(hwnd), com_path,
+                    &powerpoint_com_diagnostic)) {
+                const std::string com_path_utf8 = wide_to_utf8(com_path.wstring());
+                const DocumentFormat com_format = detect_format_from_path(com_path_utf8);
+                if ((com_format == DocumentFormat::PPTX ||
+                     com_format == DocumentFormat::PPTM) &&
+                    std::filesystem::is_regular_file(com_path, ec)) {
+                    resolved = com_path_utf8;
+                    fmt = com_format;
+                } else {
+                    powerpoint_com_diagnostic +=
+                        "FullName no corresponde a un archivo PPTX/PPTM accesible.\\n";
+                }
+            }
+        }
+
         // PowerPoint y ONLYOFFICE suelen omitir la extensión del archivo
         // en el título. Reutilizar la resolución por nombre base evita exigir
         // una integración específica de PowerPoint para identificar el PPTX.
@@ -307,6 +331,9 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
                        << " candidate=\"" << (cand ? cand->filename : std::string{}) << "\""
                        << " format=" << static_cast<int>(fmt)
                        << " resolved=\"" << (resolved ? *resolved : std::string{}) << "\"";
+            if (!powerpoint_com_diagnostic.empty()) {
+                diagnostic << " com=\"" << powerpoint_com_diagnostic << "\"";
+            }
             if (fmt == DocumentFormat::UNKNOWN) {
                 diagnostic << " decision=descartada_formato_desconocido";
             } else if (!resolved && !looks_like_known_document_editor(title, class_name)) {
