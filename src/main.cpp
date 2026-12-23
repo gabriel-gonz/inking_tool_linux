@@ -1424,8 +1424,19 @@ int main(int argc, char** argv) {
             std::string powerpoint_error;
             std::cerr << "Mint Ink: [SAVE] usando guardado COM de PowerPoint; "
                          "el documento permanecerá abierto.\\n";
-            if (mint_ink::save_open_powerpoint_annotations(
-                    presentation, &powerpoint_error)) {
+            toolbar.set_save_in_progress(true);
+            // Paint the progress state before entering the synchronous COM call.
+            while (gtk_events_pending()) {
+                gtk_main_iteration();
+            }
+            const bool powerpoint_save_ok =
+                mint_ink::save_open_powerpoint_annotations(
+                    presentation, &powerpoint_error);
+            toolbar.set_save_in_progress(false);
+            while (gtk_events_pending()) {
+                gtk_main_iteration();
+            }
+            if (powerpoint_save_ok) {
                 // PowerPoint confirmed persistence. Clear the virtual board and
                 // the session snapshot so the same ink is not shown twice and
                 // the next save contains only newly drawn strokes.
