@@ -982,6 +982,16 @@ void FloatingToolbar::sync_presentation_status(bool detected,
     gtk_widget_set_tooltip_text(btn_save_presentation_, tip.c_str());
 }
 
+void FloatingToolbar::set_save_in_progress(bool saving) {
+    if (!btn_save_presentation_) return;
+    gtk_button_set_label(GTK_BUTTON(btn_save_presentation_), saving ? "…" : "💾");
+    gtk_widget_set_tooltip_text(
+        btn_save_presentation_,
+        saving ? "Guardando anotaciones en PowerPoint…"
+               : "Guardar trazos en el documento (.pdf/.pptx) detectado. Clic derecho: ajustar página");
+    gtk_widget_queue_draw(btn_save_presentation_);
+}
+
 void FloatingToolbar::sync_presentation_mode(bool active) {
     presentation_mode_active_ = active;
     if (!btn_start_presentation_) return;
