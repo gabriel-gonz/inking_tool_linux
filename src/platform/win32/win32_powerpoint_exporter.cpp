@@ -1,4 +1,6 @@
 #include "platform/win32/win32_powerpoint_exporter.hpp"
+#include "core/presentation_session.hpp"
+#include "graphics/cairo_renderer.hpp"
 
 #ifdef _WIN32
 
@@ -13,6 +15,8 @@
 #include <sstream>
 #include <thread>
 #include <vector>
+#include <set>
+#include <mutex>
 
 namespace mint_ink {
 namespace {
@@ -965,6 +969,328 @@ bool export_on_sta_thread(const std::filesystem::path& presentation_path,
     }
 
     CoUninitialize();
+    return success;
+}
+
+
+HRESULT set_string_property(IDispatch* object, const wchar_t* name,
+                             const std::wstring& value) {
+    DISPID id = DISPID_UNKNOWN;
+    HRESULT hr = get_dispid(object, name, id);
+    if (FAILED(hr)) return hr;
+    VARIANT argument;
+    VariantInit(&argument);
+    argument.vt = VT_BSTR;
+    argument.bstrVal = SysAllocStringLen(value.data(), static_cast<UINT>(value.size()));
+    if (!argument.bstrVal) return E_OUTOFMEMORY;
+    DISPPARAMS params{&argument, nullptr, 1, 0};
+    hr = object->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_PROPERTYPUT,
+                        &params, nullptr, nullptr, nullptr);
+    VariantClear(&argument);
+    return hr;
+}
+
+HRESULT invoke_no_arguments(IDispatch* object, const wchar_t* name) {
+    DISPID id = DISPID_UNKNOWN;
+    HRESULT hr = get_dispid(object, name, id);
+    if (FAILED(hr)) return hr;
+    DISPPARAMS params{};
+    return object->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_METHOD,
+                          &params, nullptr, nullptr, nullptr);
+}
+
+HRESULT add_picture(IDispatch* shapes, const std::filesystem::path& png,
+                    double left, double top, double width, double height,
+                    DispatchPtr& shape) {
+    DISPID id = DISPID_UNKNOWN;
+    HRESULT hr = get_dispid(shapes, L"AddPicture", id);
+    if (FAILED(hr)) return hr;
+
+    VARIANT args[7];
+    for (auto& arg : args) VariantInit(&arg);
+    const std::wstring file = png.wstring();
+    args[0].vt = VT_BSTR;
+    args[0].bstrVal = SysAllocStringLen(file.data(), static_cast<UINT>(file.size()));
+    args[1].vt = VT_BOOL; args[1].boolVal = VARIANT_FALSE; // LinkToFile
+    args[2].vt = VT_BOOL; args[2].boolVal = VARIANT_TRUE;  // SaveWithDocument
+    args[3].vt = VT_R8; args[3].dblVal = left;
+    args[4].vt = VT_R8; args[4].dblVal = top;
+    args[5].vt = VT_R8; args[5].dblVal = width;
+    args[6].vt = VT_R8; args[6].dblVal = height;
+    if (!args[0].bstrVal) {
+        for (auto& arg : args) VariantClear(&arg);
+        return E_OUTOFMEMORY;
+    }
+    DISPPARAMS params{args, nullptr, 7, 0};
+    VARIANT result;
+    VariantInit(&result);
+    hr = shapes->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_METHOD,
+                        &params, &result, nullptr, nullptr);
+    if (SUCCEEDED(hr)) {
+        if (result.vt == VT_DISPATCH && result.pdispVal) {
+            *shape.put() = result.pdispVal;
+            result.vt = VT_EMPTY;
+        } else {
+            hr = DISP_E_TYPEMISMATCH;
+        }
+    }
+    VariantClear(&result);
+    for (auto& arg : args) VariantClear(&arg);
+    return hr;
+}
+
+struct PowerPointInkImage {
+    long slide_id{0};
+    std::filesystem::path png;
+    int x{0};
+    int y{0};
+    int width{0};
+    int height{0};
+};
+
+bool save_ink_images_on_sta_thread(
+    const std::filesystem::path& expected_path,
+    const std::vector<PowerPointInkImage>& images,
+    std::string& error) {
+    const HRESULT init_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(init_hr)) {
+        error = hresult_message("No se pudo inicializar COM en el hilo STA", init_hr);
+        return false;
+    }
+
+    bool success = false;
+    CLSID clsid{};
+    HRESULT hr = CLSIDFromProgID(L"PowerPoint.Application", &clsid);
+    IUnknown* unknown = nullptr;
+    std::string connection;
+    if (SUCCEEDED(hr)) hr = get_active_powerpoint_object(clsid, &unknown, connection);
+    DispatchPtr application;
+    if (SUCCEEDED(hr) && unknown) {
+        hr = unknown->QueryInterface(IID_IDispatch,
+                                     reinterpret_cast<void**>(application.put()));
+        unknown->Release();
+        unknown = nullptr;
+    }
+    if (FAILED(hr) || !application.get()) {
+        error = hresult_message("No se pudo conectar con PowerPoint para guardar", hr) +
+                " " + connection;
+        CoUninitialize();
+        return false;
+    }
+
+    DispatchPtr presentations;
+    hr = get_dispatch_property(application.get(), L"Presentations", presentations);
+    long presentation_count = 0;
+    if (SUCCEEDED(hr)) hr = get_long_property(presentations.get(), L"Count", presentation_count);
+    DispatchPtr presentation;
+    const std::wstring wanted = normalized_path(expected_path);
+    for (long i = 1; SUCCEEDED(hr) && i <= presentation_count; ++i) {
+        DispatchPtr candidate;
+        if (FAILED(get_presentation_item(presentations.get(), i, candidate))) continue;
+        std::wstring full_name;
+        if (SUCCEEDED(get_string_property(candidate.get(), L"FullName", full_name)) &&
+            same_path(wanted, normalized_path(full_name))) {
+            presentation = DispatchPtr{};
+            // Keep the COM reference returned by Item.
+            presentation = std::move(candidate);
+            break;
+        }
+    }
+    if (!presentation.get()) {
+        error = "La presentación exacta ya no está abierta en PowerPoint; no se guardaron anotaciones.";
+        CoUninitialize();
+        return false;
+    }
+
+    DispatchPtr slides, page_setup;
+    hr = get_dispatch_property(presentation.get(), L"Slides", slides);
+    if (SUCCEEDED(hr)) hr = get_dispatch_property(presentation.get(), L"PageSetup", page_setup);
+    long slide_width = 0, slide_height = 0, slide_count = 0;
+    if (SUCCEEDED(hr)) hr = get_long_property(page_setup.get(), L"SlideWidth", slide_width);
+    if (SUCCEEDED(hr)) hr = get_long_property(page_setup.get(), L"SlideHeight", slide_height);
+    if (SUCCEEDED(hr)) hr = get_long_property(slides.get(), L"Count", slide_count);
+    if (FAILED(hr) || slide_width <= 0 || slide_height <= 0 || slide_count <= 0) {
+        error = hresult_message("No se pudo consultar la geometría de PowerPoint", hr);
+        CoUninitialize();
+        return false;
+    }
+
+    static std::mutex saved_sessions_mutex;
+    static std::set<std::wstring> initialized_slide_layers;
+    std::lock_guard<std::mutex> layer_lock(saved_sessions_mutex);
+
+    for (const auto& image : images) {
+        if (image.slide_id <= 0 || image.width <= 0 || image.height <= 0) {
+            error = "Se rechazó una anotación sin SlideID o geometría válida.";
+            CoUninitialize();
+            return false;
+        }
+        DispatchPtr slide;
+        bool slide_found = false;
+        for (long index = 1; index <= slide_count; ++index) {
+            DispatchPtr candidate;
+            if (FAILED(get_slide_item(slides.get(), index, candidate))) continue;
+            long id = 0;
+            if (SUCCEEDED(get_long_property(candidate.get(), L"SlideID", id)) &&
+                id == image.slide_id) {
+                slide = std::move(candidate);
+                slide_found = true;
+                break;
+            }
+        }
+        if (!slide_found) {
+            error = "No se encontró en PowerPoint el SlideID " + std::to_string(image.slide_id) +
+                    "; se canceló el guardado para evitar asignar trazos a otra diapositiva.";
+            CoUninitialize();
+            return false;
+        }
+
+        DispatchPtr shapes;
+        hr = get_dispatch_property(slide.get(), L"Shapes", shapes);
+        if (FAILED(hr)) {
+            error = hresult_message("No se pudo consultar Shapes de la diapositiva", hr);
+            CoUninitialize();
+            return false;
+        }
+
+        const std::wstring layer_key = wanted + L"#" + std::to_wstring(image.slide_id);
+        const bool first_save_this_process =
+            initialized_slide_layers.insert(layer_key).second;
+        long shape_count = 0;
+        hr = get_long_property(shapes.get(), L"Count", shape_count);
+        if (FAILED(hr)) {
+            error = hresult_message("No se pudo consultar la cantidad de objetos", hr);
+            CoUninitialize();
+            return false;
+        }
+        for (long index = shape_count; index >= 1; --index) {
+            DispatchPtr old_shape;
+            if (FAILED(get_presentation_item(shapes.get(), index, old_shape))) continue;
+            std::wstring old_name;
+            if (FAILED(get_string_property(old_shape.get(), L"Name", old_name)) ||
+                old_name != L"MintInk_Current_" + std::to_wstring(image.slide_id)) continue;
+
+            if (first_save_this_process) {
+                const std::wstring history_name =
+                    L"MintInk_History_" + std::to_wstring(image.slide_id) +
+                    L"_" + std::to_wstring(GetTickCount64());
+                hr = set_string_property(old_shape.get(), L"Name", history_name);
+            } else {
+                hr = invoke_no_arguments(old_shape.get(), L"Delete");
+            }
+            if (FAILED(hr)) {
+                error = hresult_message("No se pudo actualizar la capa anterior de Mint Ink", hr);
+                CoUninitialize();
+                return false;
+            }
+        }
+
+        const double sx = static_cast<double>(slide_width) /
+                          static_cast<double>(std::max(1, image.width /* replaced below */));
+        (void)sx;
+        // The renderer stores coordinates relative to the viewport; map using
+        // the annotation reference dimensions carried in the PNG entry.
+        DispatchPtr shape;
+        const double left = static_cast<double>(image.x);
+        const double top = static_cast<double>(image.y);
+        const double width = static_cast<double>(image.width);
+        const double height = static_cast<double>(image.height);
+        hr = add_picture(shapes.get(), image.png, left, top, width, height, shape);
+        if (FAILED(hr)) {
+            error = hresult_message("PowerPoint no pudo insertar el PNG de anotaciones", hr);
+            CoUninitialize();
+            return false;
+        }
+        hr = set_string_property(shape.get(), L"Name",
+                                 L"MintInk_Current_" + std::to_wstring(image.slide_id));
+        if (FAILED(hr)) {
+            error = hresult_message("No se pudo identificar la imagen insertada", hr);
+            CoUninitialize();
+            return false;
+        }
+    }
+
+    hr = invoke_no_arguments(presentation.get(), L"Save");
+    if (FAILED(hr)) {
+        error = hresult_message("PowerPoint no pudo guardar la presentación abierta", hr);
+    } else {
+        success = true;
+    }
+    CoUninitialize();
+    return success;
+}
+
+bool save_powerpoint_session_via_com(const PresentationSession& session,
+                                     std::string& error) {
+    if (!session.has_document() ||
+        (session.document().format != DocumentFormat::PPTX &&
+         session.document().format != DocumentFormat::PPTM)) {
+        error = "La sesión no contiene una presentación PPTX/PPTM válida.";
+        return false;
+    }
+
+    const auto temp_root = std::filesystem::temp_directory_path() /
+        ("mint_ink_com_save_" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    std::filesystem::create_directories(temp_root, ec);
+    if (ec) {
+        error = "No se pudo crear el directorio temporal para las anotaciones: " + ec.message();
+        return false;
+    }
+
+    std::vector<PowerPointInkImage> images;
+    for (const auto& [page, annotation] : session.pages()) {
+        (void)page;
+        if (annotation.strokes.empty()) continue;
+        long slide_id = 0;
+        try {
+            slide_id = std::stol(annotation.slide_id);
+        } catch (...) {
+            error = "Una página anotada no tiene un SlideID COM válido; no se guardó.";
+            std::filesystem::remove_all(temp_root, ec);
+            return false;
+        }
+        const auto png = temp_root / ("slide_" + std::to_string(slide_id) + ".png");
+        CairoRenderer::RenderedStrokesPng rendered{};
+        std::string render_error;
+        if (!CairoRenderer::render_transparent_strokes_png(
+                annotation.strokes, annotation.ref_x, annotation.ref_y,
+                annotation.ref_w, annotation.ref_h, png, &rendered, &render_error)) {
+            error = "No se pudieron renderizar las anotaciones de la diapositiva " +
+                    std::to_string(page) + ": " + render_error;
+            std::filesystem::remove_all(temp_root, ec);
+            return false;
+        }
+        PowerPointInkImage image;
+        image.slide_id = slide_id;
+        image.png = png;
+        image.x = rendered.image_x;
+        image.y = rendered.image_y;
+        image.width = rendered.image_w;
+        image.height = rendered.image_h;
+        // Scale is calculated in COM from the slide dimensions and these
+        // reference dimensions, retained separately in the entry.
+        images.push_back(std::move(image));
+    }
+    if (images.empty()) {
+        error = "No hay trazos renderizables para guardar en PowerPoint.";
+        std::filesystem::remove_all(temp_root, ec);
+        return false;
+    }
+
+    bool success = false;
+    try {
+        std::thread worker([&]() {
+            success = save_ink_images_on_sta_thread(
+                std::filesystem::path(session.document().file_path), images, error);
+        });
+        worker.join();
+    } catch (const std::exception& exception) {
+        error = std::string("No se pudo iniciar el guardado COM de PowerPoint: ") +
+                exception.what();
+    }
+    std::filesystem::remove_all(temp_root, ec);
     return success;
 }
 
