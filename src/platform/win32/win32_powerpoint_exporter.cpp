@@ -9,6 +9,7 @@
 #include <oleauto.h>
 
 #include <exception>
+#include <iostream>
 #include <filesystem>
 #include <iomanip>
 #include <algorithm>
@@ -1072,6 +1073,10 @@ bool save_ink_images_on_sta_thread(
         return false;
     }
 
+    const auto com_started = std::chrono::steady_clock::now();
+    auto elapsed_ms = [](const auto& from, const auto& to) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count();
+    };
     bool success = false;
     CLSID clsid{};
     HRESULT hr = CLSIDFromProgID(L"PowerPoint.Application", &clsid);
@@ -1091,6 +1096,10 @@ bool save_ink_images_on_sta_thread(
         CoUninitialize();
         return false;
     }
+
+    const auto connected_at = std::chrono::steady_clock::now();
+    std::cerr << "Mint Ink: [SAVE-TIME] conexión COM PowerPoint="
+              << elapsed_ms(com_started, connected_at) << " ms.\\n";
 
     DispatchPtr presentations;
     hr = get_dispatch_property(application.get(), L"Presentations", presentations);
@@ -1129,6 +1138,10 @@ bool save_ink_images_on_sta_thread(
         return false;
     }
 
+    const auto presentation_resolved_at = std::chrono::steady_clock::now();
+    std::cerr << "Mint Ink: [SAVE-TIME] localizar presentación y consultar geometría="
+              << elapsed_ms(connected_at, presentation_resolved_at) << " ms.\\n";
+
     // Resolve and validate every stable SlideID before changing any slide.
     // This prevents a partial update if a later annotation refers to a stale ID.
     std::vector<DispatchPtr> target_slides;
@@ -1159,6 +1172,11 @@ bool save_ink_images_on_sta_thread(
         }
         target_slides.push_back(std::move(slide));
     }
+
+    const auto slides_resolved_at = std::chrono::steady_clock::now();
+    std::cerr << "Mint Ink: [SAVE-TIME] resolver SlideID de "
+              << images.size() << " diapositiva(s)="
+              << elapsed_ms(presentation_resolved_at, slides_resolved_at) << " ms.\\n";
 
     for (std::size_t image_index = 0; image_index < images.size(); ++image_index) {
         const auto& image = images[image_index];
@@ -1225,7 +1243,16 @@ bool save_ink_images_on_sta_thread(
         }
     }
 
+    const auto insertion_finished_at = std::chrono::steady_clock::now();
+    std::cerr << "Mint Ink: [SAVE-TIME] insertar imágenes="
+              << elapsed_ms(slides_resolved_at, insertion_finished_at) << " ms.\\n";
+
+    const auto save_started_at = std::chrono::steady_clock::now();
     hr = invoke_no_arguments(presentation.get(), L"Save");
+    const auto save_finished_at = std::chrono::steady_clock::now();
+    std::cerr << "Mint Ink: [SAVE-TIME] Presentation.Save="
+              << elapsed_ms(save_started_at, save_finished_at) << " ms; total COM="
+              << elapsed_ms(com_started, save_finished_at) << " ms.\\n";
     if (FAILED(hr)) {
         error = hresult_message("PowerPoint no pudo guardar la presentación abierta", hr);
     } else {
@@ -1254,6 +1281,8 @@ bool save_powerpoint_session_via_com(const PresentationSession& session,
         return false;
     }
 
+    const auto overall_started = std::chrono::steady_clock::now();
+    const auto render_started = overall_started;
     std::vector<PowerPointInkImage> images;
     for (const auto& [page, annotation] : session.pages()) {
         (void)page;
@@ -1288,6 +1317,13 @@ bool save_powerpoint_session_via_com(const PresentationSession& session,
         image.ref_height = annotation.ref_h;
         images.push_back(std::move(image));
     }
+    const auto render_finished = std::chrono::steady_clock::now();
+    std::cerr << "Mint Ink: [SAVE-TIME] renderizar "
+              << images.size() << " PNG(s)="
+              << std::chrono::duration_cast<std::chrono::milliseconds>(
+                     render_finished - render_started).count()
+              << " ms.\\n";
+
     if (images.empty()) {
         // A previous successful save may already have cleared the virtual
         // board. Treat a repeated Save click with no pending ink as a no-op.
@@ -1306,6 +1342,14 @@ bool save_powerpoint_session_via_com(const PresentationSession& session,
         error = std::string("No se pudo iniciar el guardado COM de PowerPoint: ") +
                 exception.what();
     }
+    const auto overall_finished = std::chrono::steady_clock::now();
+    std::cerr << "Mint Ink: [SAVE-TIME] COM + limpieza temporal="
+              << std::chrono::duration_cast<std::chrono::milliseconds>(
+                     overall_finished - render_finished).count()
+              << " ms; total del guardado="
+              << std::chrono::duration_cast<std::chrono::milliseconds>(
+                     overall_finished - overall_started).count()
+              << " ms.\\n";
     std::filesystem::remove_all(temp_root, ec);
     return success;
 }
