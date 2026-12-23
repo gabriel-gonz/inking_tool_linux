@@ -21,7 +21,7 @@ class DocumentDetector {
 public:
 #ifdef _WIN32
     [[nodiscard]] static std::optional<DetectedDocument> detect_visible_document(
-        HWND own_canvas_win, HWND own_toolbar_win);
+        HWND own_canvas_win, HWND own_toolbar_win, std::string* diagnostic_out = nullptr);
 #else
     [[nodiscard]] static std::optional<DetectedDocument> detect_visible_document(
         Display* dpy, Window own_canvas_win, Window own_toolbar_win);
