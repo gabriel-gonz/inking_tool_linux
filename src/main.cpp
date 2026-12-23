@@ -727,7 +727,7 @@ int main(int argc, char** argv) {
             } else {
                 std::cerr << " No hubo ventanas candidatas con título legible.";
             }
-            std::cerr << "\\n";
+            std::cerr << "\n";
 #endif
             detected_document_available = false;
             detected_document_path_valid = false;
