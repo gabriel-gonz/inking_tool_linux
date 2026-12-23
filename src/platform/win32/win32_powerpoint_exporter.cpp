@@ -349,8 +349,8 @@ std::string describe_native_window(std::uintptr_t value) {
     GetWindowThreadProcessId(hwnd, &process_id);
     wchar_t title[512]{};
     wchar_t class_name[256]{};
-    GetWindowTextW(hwnd, title, static_cast<int>(std::size(title)));
-    GetClassNameW(hwnd, class_name, static_cast<int>(std::size(class_name)));
+    GetWindowTextW(hwnd, title, static_cast<int>(sizeof(title) / sizeof(title[0])));
+    GetClassNameW(hwnd, class_name, static_cast<int>(sizeof(class_name) / sizeof(class_name[0])));
     out << " IsWindow=yes pid=" << process_id
         << " root=0x" << std::hex
         << reinterpret_cast<std::uintptr_t>(GetAncestor(hwnd, GA_ROOT))
