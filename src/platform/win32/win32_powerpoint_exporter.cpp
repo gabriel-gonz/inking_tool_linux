@@ -46,6 +46,44 @@ std::string hresult_message(const char* operation, HRESULT hr) {
     return out.str();
 }
 
+HRESULT get_active_powerpoint_object(const CLSID& application_clsid,
+                                     IUnknown** running_application,
+                                     std::string& diagnostics) {
+    if (!running_application) return E_POINTER;
+    *running_application = nullptr;
+
+    constexpr int max_attempts = 10;
+    constexpr DWORD retry_delay_ms = 200;
+    HRESULT hr = MK_E_UNAVAILABLE;
+    int attempts = 0;
+
+    for (int attempt = 1; attempt <= max_attempts; ++attempt) {
+        attempts = attempt;
+        hr = GetActiveObject(application_clsid, nullptr, running_application);
+        if (SUCCEEDED(hr) && *running_application) {
+            diagnostics = "GetActiveObject: conexión establecida en el intento " +
+                          std::to_string(attempts) + "/" +
+                          std::to_string(max_attempts) + ".";
+            return hr;
+        }
+
+        if (SUCCEEDED(hr) && !*running_application) {
+            hr = E_UNEXPECTED;
+            break;
+        }
+        if (hr != MK_E_UNAVAILABLE || attempt == max_attempts) break;
+
+        // PowerPoint puede tardar en registrar su instancia en el ROT
+        // después de crear la ventana principal. Reintentar solo ese caso.
+        Sleep(retry_delay_ms);
+    }
+
+    diagnostics = "GetActiveObject: " + std::to_string(attempts) + "/" +
+                  std::to_string(max_attempts) + " intentos; " +
+                  hresult_message("último resultado", hr);
+    return hr;
+}
+
 HRESULT get_dispid(IDispatch* object, const wchar_t* name, DISPID& id) {
     LPOLESTR mutable_name = const_cast<LPOLESTR>(name);
     return object->GetIDsOfNames(IID_NULL, &mutable_name, 1,
@@ -501,8 +539,10 @@ bool resolve_document_on_sta_thread(std::uintptr_t expected_window_id,
     CLSID application_clsid{};
     HRESULT hr = CLSIDFromProgID(L"PowerPoint.Application", &application_clsid);
     IUnknown* running_application = nullptr;
+    std::string connection_diagnostics;
     if (SUCCEEDED(hr)) {
-        hr = GetActiveObject(application_clsid, nullptr, &running_application);
+        hr = get_active_powerpoint_object(application_clsid, &running_application,
+                                          connection_diagnostics);
     }
 
     DispatchPtr application;
@@ -514,7 +554,7 @@ bool resolve_document_on_sta_thread(std::uintptr_t expected_window_id,
     }
 
     if (FAILED(hr) || !application.get()) {
-        error = hresult_message("No se pudo conectar con la instancia activa de PowerPoint", hr);
+        error = hresult_message("No se pudo conectar con la instancia activa de PowerPoint", hr) +\n                (connection_diagnostics.empty() ? std::string() : " " + connection_diagnostics);
     } else {
         std::string diagnostics;
         DispatchPtr windows;
@@ -680,7 +720,11 @@ bool query_selection_on_sta_thread(const std::filesystem::path& presentation_pat
     CLSID application_clsid{};
     HRESULT hr = CLSIDFromProgID(L"PowerPoint.Application", &application_clsid);
     IUnknown* running_application = nullptr;
-    if (SUCCEEDED(hr)) hr = GetActiveObject(application_clsid, nullptr, &running_application);
+    std::string connection_diagnostics;
+    if (SUCCEEDED(hr)) {
+        hr = get_active_powerpoint_object(application_clsid, &running_application,
+                                          connection_diagnostics);
+    }
     DispatchPtr application;
     if (SUCCEEDED(hr) && running_application) {
         hr = running_application->QueryInterface(
@@ -849,10 +893,12 @@ bool export_on_sta_thread(const std::filesystem::path& presentation_path,
         error = hresult_message("No se encontró la clase COM de PowerPoint", hr);
     } else {
         IUnknown* running_application = nullptr;
-        hr = GetActiveObject(application_clsid, nullptr, &running_application);
+        std::string connection_diagnostics;
+        hr = get_active_powerpoint_object(application_clsid, &running_application,
+                                          connection_diagnostics);
         if (FAILED(hr)) {
             error = "No se encontró una instancia activa de Microsoft PowerPoint. " +
-                    hresult_message("GetActiveObject falló", hr);
+                    hresult_message("GetActiveObject falló", hr) + " " + connection_diagnostics;
         } else {
             DispatchPtr application;
             hr = running_application->QueryInterface(
