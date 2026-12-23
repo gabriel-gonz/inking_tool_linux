@@ -97,41 +97,6 @@ HRESULT get_long_property(IDispatch* object, const wchar_t* name, long& result) 
     return hr;
 }
 
-HRESULT get_window_handle_property(IDispatch* object, const wchar_t* name,
-                                    std::uintptr_t& result) {
-    DISPID id = DISPID_UNKNOWN;
-    HRESULT hr = get_dispid(object, name, id);
-    if (FAILED(hr)) return hr;
-
-    DISPPARAMS params{};
-    VARIANT value;
-    VariantInit(&value);
-    hr = object->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_PROPERTYGET,
-                        &params, &value, nullptr, nullptr);
-    if (SUCCEEDED(hr)) {
-        switch (value.vt) {
-            case VT_I4:
-                result = static_cast<std::uintptr_t>(
-                    static_cast<std::uint32_t>(value.lVal));
-                break;
-            case VT_UI4:
-                result = static_cast<std::uintptr_t>(value.ulVal);
-                break;
-            case VT_I8:
-                result = static_cast<std::uintptr_t>(value.llVal);
-                break;
-            case VT_UI8:
-                result = static_cast<std::uintptr_t>(value.ullVal);
-                break;
-            default:
-                hr = DISP_E_TYPEMISMATCH;
-                break;
-        }
-    }
-    VariantClear(&value);
-    return hr;
-}
-
 HRESULT get_string_property(IDispatch* object, const wchar_t* name,
                             std::wstring& result) {
     DISPID id = DISPID_UNKNOWN;
@@ -316,26 +281,6 @@ HRESULT read_window_slide_id(IDispatch* window, long& slide_id) {
     return get_long_property(slide.get(), L"SlideID", slide_id);
 }
 
-// Office exposes Window.HWND as a 32-bit VBA Long even in 64-bit Office.
-// Compare the native handle value and the containing window hierarchy.
-bool same_powerpoint_window(std::uintptr_t expected_value,
-                            std::uintptr_t candidate_value) {
-    const auto expected = reinterpret_cast<HWND>(expected_value);
-    const auto candidate = reinterpret_cast<HWND>(candidate_value);
-    if (!expected || !candidate) return false;
-    if (expected == candidate) return true;
-
-    const auto expected_root = GetAncestor(expected, GA_ROOT);
-    const auto candidate_root = GetAncestor(candidate, GA_ROOT);
-    if (expected_root && expected_root == candidate_root) return true;
-
-    const auto expected_owner = GetAncestor(expected, GA_ROOTOWNER);
-    const auto candidate_owner = GetAncestor(candidate, GA_ROOTOWNER);
-    if (expected_owner && expected_owner == candidate_owner) return true;
-
-    return IsChild(expected, candidate) || IsChild(candidate, expected);
-}
-
 std::string describe_native_window(std::uintptr_t value) {
     std::ostringstream out;
     out << "hwnd=0x" << std::hex << value << std::dec;
@@ -368,6 +313,31 @@ std::string describe_native_window(std::uintptr_t value) {
     return out.str();
 }
 
+bool get_native_window_identity(std::uintptr_t value,
+                                std::wstring& title,
+                                std::wstring& class_name,
+                                DWORD& process_id) {
+    const HWND hwnd = reinterpret_cast<HWND>(value);
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    wchar_t title_buffer[512]{};
+    wchar_t class_buffer[256]{};
+    GetWindowTextW(hwnd, title_buffer,
+                   static_cast<int>(sizeof(title_buffer) / sizeof(title_buffer[0])));
+    GetClassNameW(hwnd, class_buffer,
+                  static_cast<int>(sizeof(class_buffer) / sizeof(class_buffer[0])));
+    GetWindowThreadProcessId(hwnd, &process_id);
+    title = title_buffer;
+    class_name = class_buffer;
+    return process_id != 0;
+}
+
+bool wide_equals(const std::wstring& left, const std::wstring& right) {
+    return !left.empty() && !right.empty() &&
+           CompareStringOrdinal(left.c_str(), static_cast<int>(left.size()),
+                                right.c_str(), static_cast<int>(right.size()),
+                                TRUE) == CSTR_EQUAL;
+}
+
 bool find_document_path_in_window_collection(
     IDispatch* collection, std::uintptr_t expected_window_id,
     std::filesystem::path& presentation_path, std::string& diagnostics,
@@ -380,55 +350,121 @@ bool find_document_path_in_window_collection(
         return false;
     }
 
-    diagnostics += std::string(collection_name) + ": Count=" +
-                   std::to_string(count) + "; expected " +
-                   describe_native_window(expected_window_id) + "\\n";
-    for (long index = 1; index <= count; ++index) {
-        DispatchPtr window;
-        hr = get_presentation_item(collection, index, window);
-        if (FAILED(hr)) {
-            diagnostics += std::string(collection_name) + "[" +
-                           std::to_string(index) + "]: Item falló; " +
-                           hresult_message("Item", hr) + "\\n";
-            continue;
-        }
-
-        std::uintptr_t window_id = 0;
-        hr = get_window_handle_property(window.get(), L"HWND", window_id);
-        if (FAILED(hr)) {
-            diagnostics += std::string(collection_name) + "[" +
-                           std::to_string(index) + "]: HWND no disponible; " +
-                           hresult_message("HWND", hr) + "\\n";
-            continue;
-        }
-        diagnostics += std::string(collection_name) + "[" +
-                       std::to_string(index) + "]: " +
-                       describe_native_window(window_id) + "\\n";
-        if (!same_powerpoint_window(expected_window_id, window_id)) continue;
-
-        DispatchPtr presentation;
-        hr = get_dispatch_property(window.get(), L"Presentation", presentation);
-        if (FAILED(hr)) {
-            diagnostics += std::string(collection_name) +
-                           ": la ventana coincide, pero no se pudo leer Presentation.\n";
-            continue;
-        }
-
-        std::wstring full_name;
-        hr = get_string_property(presentation.get(), L"FullName", full_name);
-        if (FAILED(hr) || full_name.empty()) {
-            diagnostics += std::string(collection_name) +
-                           ": la ventana coincide, pero FullName no está disponible.\n";
-            continue;
-        }
-
-        presentation_path = std::filesystem::path(full_name);
+    std::wstring native_title;
+    std::wstring native_class;
+    DWORD native_pid = 0;
+    if (!get_native_window_identity(expected_window_id, native_title,
+                                    native_class, native_pid)) {
         diagnostics += std::string(collection_name) +
-                       ": HWND coincidente; FullName obtenido.\n";
-        return true;
+                       ": el HWND detectado dejó de ser válido.\n";
+        return false;
     }
-    diagnostics += std::string(collection_name) + ": no hubo coincidencia de HWND.\n";
-    return false;
+
+    diagnostics += std::string(collection_name) + ": Count=" +
+                   std::to_string(count) + "; HWND detectado=" +
+                   describe_native_window(expected_window_id) + "\n";
+
+    const bool editing_windows =
+        std::string(collection_name) == "Application.Windows";
+    if (editing_windows) {
+        if (!wide_equals(native_class, L"PPTFrameClass")) {
+            diagnostics += "La clase nativa no corresponde a una ventana de edición PPTFrameClass.\n";
+            return false;
+        }
+
+        const std::wstring suffix = L" - PowerPoint";
+        std::wstring native_caption = native_title;
+        if (native_caption.size() >= suffix.size() &&
+            CompareStringOrdinal(native_caption.c_str() + native_caption.size() - suffix.size(),
+                                 static_cast<int>(suffix.size()),
+                                 suffix.c_str(), static_cast<int>(suffix.size()),
+                                 TRUE) == CSTR_EQUAL) {
+            native_caption.resize(native_caption.size() - suffix.size());
+        }
+
+        std::size_t matches = 0;
+        std::filesystem::path matched_path;
+        for (long index = 1; index <= count; ++index) {
+            DispatchPtr window;
+            hr = get_presentation_item(collection, index, window);
+            if (FAILED(hr)) {
+                diagnostics += std::string(collection_name) + "[" +
+                               std::to_string(index) + "]: " +
+                               hresult_message("Item", hr) + "\n";
+                continue;
+            }
+
+            std::wstring caption;
+            hr = get_string_property(window.get(), L"Caption", caption);
+            if (FAILED(hr)) {
+                diagnostics += std::string(collection_name) + "[" +
+                               std::to_string(index) + "]: " +
+                               hresult_message("Caption", hr) + "\n";
+                continue;
+            }
+            if (!wide_equals(caption, native_caption)) continue;
+
+            DispatchPtr presentation;
+            hr = get_dispatch_property(window.get(), L"Presentation", presentation);
+            if (FAILED(hr)) continue;
+            std::wstring full_name;
+            hr = get_string_property(presentation.get(), L"FullName", full_name);
+            if (FAILED(hr) || full_name.empty()) continue;
+
+            ++matches;
+            matched_path = std::filesystem::path(full_name);
+            diagnostics += std::string(collection_name) + "[" +
+                           std::to_string(index) +
+                           "]: Caption coincide y Presentation.FullName disponible.\n";
+        }
+
+        if (matches == 1) {
+            presentation_path = matched_path;
+            diagnostics += "Asociación de edición única confirmada por Caption y FullName.\n";
+            return true;
+        }
+        diagnostics += matches == 0
+            ? "No hubo coincidencia de Caption con la ventana nativa.\n"
+            : "Coincidencia ambigua: varias ventanas comparten el mismo Caption.\n";
+        return false;
+    }
+
+    // SlideShowWindow no expone HWND en el modelo COM de PowerPoint.
+    // Solo se acepta una asociación si la ventana nativa es screenClass y
+    // PowerPoint tiene exactamente una presentación en ejecución.
+    if (!wide_equals(native_class, L"screenClass")) {
+        diagnostics += "La clase nativa no corresponde a una ventana de presentación screenClass.\n";
+        return false;
+    }
+    if (count != 1) {
+        diagnostics += "La asociación de presentación requiere exactamente una SlideShowWindow; "
+                       "se rechaza una colección vacía o ambigua.\n";
+        return false;
+    }
+
+    DispatchPtr window;
+    hr = get_presentation_item(collection, 1, window);
+    if (FAILED(hr)) {
+        diagnostics += hresult_message("SlideShowWindows.Item(1)", hr) + "\n";
+        return false;
+    }
+    DispatchPtr presentation;
+    hr = get_dispatch_property(window.get(), L"Presentation", presentation);
+    if (FAILED(hr)) {
+        diagnostics += hresult_message("SlideShowWindow.Presentation", hr) + "\n";
+        return false;
+    }
+    std::wstring full_name;
+    hr = get_string_property(presentation.get(), L"FullName", full_name);
+    if (FAILED(hr) || full_name.empty()) {
+        diagnostics += hresult_message("SlideShowWindow.Presentation.FullName", hr) + "\n";
+        return false;
+    }
+
+    presentation_path = std::filesystem::path(full_name);
+    diagnostics += "Asociación de presentación confirmada: HWND screenClass y única "
+                   "SlideShowWindow con Presentation.FullName.\n";
+    return true;
 }
 
 bool resolve_document_on_sta_thread(std::uintptr_t expected_window_id,
@@ -541,12 +577,7 @@ HRESULT read_active_window_slide(IDispatch* application,
         return hr;
     }
 
-    std::uintptr_t active_hwnd = 0;
-    if (SUCCEEDED(get_window_handle_property(active_window.get(), L"HWND", active_hwnd))) {
-        diagnostics += "Application.ActiveWindow.HWND=" + hwnd_diagnostic(active_hwnd) + "\n";
-    } else {
-        diagnostics += "Application.ActiveWindow.HWND no está disponible; se validó el documento activo mediante Presentation.FullName.\n";
-    }
+    diagnostics += "Application.ActiveWindow validada mediante Presentation.FullName.\n";
     return S_OK;
 }
 
@@ -555,71 +586,63 @@ bool find_window_slide(IDispatch* collection, IDispatch* expected_presentation,
                        const char* collection_name, long& active_slide_id,
                        std::string& diagnostics) {
     long count = 0;
-    HRESULT count_hr = get_long_property(collection, L"Count", count);
-    if (FAILED(count_hr)) {
+    HRESULT hr = get_long_property(collection, L"Count", count);
+    if (FAILED(hr)) {
         diagnostics += std::string(collection_name) + ": no se pudo leer Count; " +
-                       hresult_message("Count", count_hr) + "\n";
+                       hresult_message("Count", hr) + "\n";
         return false;
     }
 
-    std::ostringstream detail;
-    detail << collection_name << ": Count=" << count
-           << "; HWND detectado=" << hwnd_diagnostic(expected_hwnd) << "\n";
-    for (long index = 1; index <= count; ++index) {
-        DispatchPtr window;
-        HRESULT item_hr = get_presentation_item(collection, index, window);
-        if (FAILED(item_hr)) {
-            detail << "  Item(" << index << ") falló: "
-                   << hresult_message("Item", item_hr) << "\n";
-            continue;
-        }
-
-        std::uintptr_t hwnd = 0;
-        HRESULT hwnd_hr = get_window_handle_property(window.get(), L"HWND", hwnd);
-        if (FAILED(hwnd_hr)) {
-            detail << "  Item(" << index << ") no expone HWND: "
-                   << hresult_message("Window.HWND", hwnd_hr) << "\n";
-            continue;
-        }
-
-        const bool matches = same_powerpoint_window(expected_hwnd, hwnd);
-        detail << "  Item(" << index << ") HWND=" << hwnd_diagnostic(hwnd)
-               << "; coincide=" << (matches ? "yes" : "no") << "\n";
-        if (!matches) continue;
-
-        if (verify_presentation) {
-            DispatchPtr window_presentation;
-            HRESULT presentation_hr = get_dispatch_property(
-                window.get(), L"Presentation", window_presentation);
-            if (FAILED(presentation_hr)) {
-                detail << "    No se pudo verificar Presentation: "
-                       << hresult_message("Window.Presentation", presentation_hr) << "\n";
-                continue;
-            }
-            std::wstring actual_path;
-            std::wstring expected_path;
-            if (FAILED(get_string_property(window_presentation.get(), L"FullName",
-                                           actual_path)) ||
-                FAILED(get_string_property(expected_presentation, L"FullName",
-                                           expected_path)) ||
-                !same_path(actual_path, expected_path)) {
-                detail << "    La ruta de Presentation no coincide con el documento detectado.\n";
-                continue;
-            }
-        }
-
-        HRESULT slide_hr = read_window_slide_id(window.get(), active_slide_id);
-        if (FAILED(slide_hr)) {
-            detail << "    No se pudo leer View.Slide.SlideID: "
-                   << hresult_message("View.Slide.SlideID", slide_hr) << "\n";
-            active_slide_id = 0;
-            continue;
-        }
-        diagnostics += detail.str();
-        return true;
+    std::wstring native_title;
+    std::wstring native_class;
+    DWORD native_pid = 0;
+    if (!get_native_window_identity(expected_hwnd, native_title,
+                                    native_class, native_pid) ||
+        !wide_equals(native_class, L"screenClass")) {
+        diagnostics += std::string(collection_name) +
+                       ": el HWND no corresponde a una ventana de presentación válida.\n";
+        return false;
     }
-    diagnostics += detail.str();
-    return false;
+    if (count != 1) {
+        diagnostics += std::string(collection_name) +
+                       ": se requiere exactamente una SlideShowWindow; Count=" +
+                       std::to_string(count) + ".\n";
+        return false;
+    }
+
+    DispatchPtr window;
+    hr = get_presentation_item(collection, 1, window);
+    if (FAILED(hr)) {
+        diagnostics += hresult_message("SlideShowWindows.Item(1)", hr) + "\n";
+        return false;
+    }
+
+    if (verify_presentation) {
+        DispatchPtr window_presentation;
+        hr = get_dispatch_property(window.get(), L"Presentation", window_presentation);
+        if (FAILED(hr)) {
+            diagnostics += hresult_message("SlideShowWindow.Presentation", hr) + "\n";
+            return false;
+        }
+        std::wstring actual_path;
+        std::wstring expected_path;
+        if (FAILED(get_string_property(window_presentation.get(), L"FullName", actual_path)) ||
+            FAILED(get_string_property(expected_presentation, L"FullName", expected_path)) ||
+            !same_path(normalized_path(actual_path), normalized_path(expected_path))) {
+            diagnostics += "La única SlideShowWindow no corresponde al documento detectado.\n";
+            return false;
+        }
+    }
+
+    hr = read_window_slide_id(window.get(), active_slide_id);
+    if (FAILED(hr)) {
+        diagnostics += hresult_message("SlideShowWindow.View.Slide.SlideID", hr) + "\n";
+        active_slide_id = 0;
+        return false;
+    }
+    diagnostics += std::string(collection_name) +
+                   ": asociación única confirmada por screenClass y Presentation.FullName.\n";
+    return true;
 }
 
 bool query_selection_on_sta_thread(const std::filesystem::path& presentation_path,
