@@ -1160,10 +1160,6 @@ bool save_ink_images_on_sta_thread(
         target_slides.push_back(std::move(slide));
     }
 
-    static std::mutex saved_sessions_mutex;
-    static std::set<std::wstring> initialized_slide_layers;
-    std::lock_guard<std::mutex> layer_lock(saved_sessions_mutex);
-
     for (std::size_t image_index = 0; image_index < images.size(); ++image_index) {
         const auto& image = images[image_index];
         DispatchPtr& slide = target_slides[image_index];
@@ -1175,9 +1171,6 @@ bool save_ink_images_on_sta_thread(
             return false;
         }
 
-        const std::wstring layer_key = wanted + L"#" + std::to_wstring(image.slide_id);
-        const bool first_save_this_process =
-            initialized_slide_layers.insert(layer_key).second;
         long shape_count = 0;
         hr = get_long_property(shapes.get(), L"Count", shape_count);
         if (FAILED(hr)) {
@@ -1192,14 +1185,13 @@ bool save_ink_images_on_sta_thread(
             if (FAILED(get_string_property(old_shape.get(), L"Name", old_name)) ||
                 old_name != L"MintInk_Current_" + std::to_wstring(image.slide_id)) continue;
 
-            if (first_save_this_process) {
-                const std::wstring history_name =
-                    L"MintInk_History_" + std::to_wstring(image.slide_id) +
-                    L"_" + std::to_wstring(GetTickCount64());
-                hr = set_string_property(old_shape.get(), L"Name", history_name);
-            } else {
-                hr = invoke_no_arguments(old_shape.get(), L"Delete");
-            }
+            // Each successful save is an incremental layer. Preserve the
+            // previous committed image and add the newly pending strokes as
+            // another layer; never delete an earlier saved annotation.
+            const std::wstring history_name =
+                L"MintInk_History_" + std::to_wstring(image.slide_id) +
+                L"_" + std::to_wstring(GetTickCount64());
+            hr = set_string_property(old_shape.get(), L"Name", history_name);
             if (FAILED(hr)) {
                 error = hresult_message("No se pudo actualizar la capa anterior de Mint Ink", hr);
                 CoUninitialize();
@@ -1297,9 +1289,10 @@ bool save_powerpoint_session_via_com(const PresentationSession& session,
         images.push_back(std::move(image));
     }
     if (images.empty()) {
-        error = "No hay trazos renderizables para guardar en PowerPoint.";
+        // A previous successful save may already have cleared the virtual
+        // board. Treat a repeated Save click with no pending ink as a no-op.
         std::filesystem::remove_all(temp_root, ec);
-        return false;
+        return true;
     }
 
     bool success = false;
