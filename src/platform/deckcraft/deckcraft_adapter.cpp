@@ -377,6 +377,41 @@ os.replace(tmp,target)
     return false;
 }
 
+namespace {
+// Diapositiva que DeckCraft está proyectando, según ui.inspect. Durante la
+// proyección, document.inspect conserva la selección del editor y no sirve.
+std::optional<int> projected_slide_index() {
+    gchar* argv[] = {
+        const_cast<gchar*>("deckcraft-cli"),
+        const_cast<gchar*>("app"),
+        const_cast<gchar*>("--port"),
+        const_cast<gchar*>("7979"),
+        const_cast<gchar*>("--method"),
+        const_cast<gchar*>("ui.inspect"),
+        const_cast<gchar*>("{}"),
+        nullptr
+    };
+    gchar* stdout_text = nullptr;
+    gint wait_status = 0;
+    if (!g_spawn_sync(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr,
+                      &stdout_text, nullptr, &wait_status, nullptr)) {
+        return std::nullopt;
+    }
+    const bool exited_ok = g_spawn_check_wait_status(wait_status, nullptr);
+    const std::string text = stdout_text ? stdout_text : "";
+    g_free(stdout_text);
+    if (!exited_ok) return std::nullopt;
+
+    const auto state = nlohmann::json::parse(text, nullptr, false);
+    if (!state.is_object()) return std::nullopt;
+    const auto showing = state.find("showing");
+    if (showing == state.end() || !showing->is_object()) return std::nullopt;
+    const auto slide = showing->find("slide");
+    if (slide == showing->end() || !slide->is_number_integer()) return std::nullopt;
+    return slide->get<int>();
+}
+}  // namespace
+
 bool DeckCraftAdapter::query_selection(
     const std::string& expected_path, DeckCraftSlideSelection& selection) {
     gchar* argv[] = {
@@ -436,7 +471,7 @@ bool DeckCraftAdapter::query_selection(
 
     const auto slide_it = selection_it->find("slide");
     if (slide_it == selection_it->end() || !slide_it->is_number_integer()) return false;
-    const int zero_based = slide_it->get<int>();
+    const int zero_based = projected_slide_index().value_or(slide_it->get<int>());
     const int count = static_cast<int>(slides_it->size());
     if (zero_based < 0 || zero_based >= count) return false;
 
