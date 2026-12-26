@@ -85,6 +85,7 @@ private:
     GtkWidget* btn_white_{nullptr};
     GtkWidget* btn_new_page_{nullptr};
     GtkWidget* btn_save_presentation_{nullptr};
+    GtkWidget* save_progress_window_{nullptr};
     GtkWidget* btn_start_presentation_{nullptr};
     GtkWidget* timer_box_{nullptr};
     GtkWidget* btn_timer_display_{nullptr};
