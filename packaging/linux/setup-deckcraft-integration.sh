@@ -58,15 +58,16 @@ mkdir -p "$APP_DIR" "$BIN_DIR" "$CONFIG_DIR"
 
 # Locate the installed DeckCraft desktop entry. Prefer its stable WM class.
 while IFS= read -r -d '' file; do
-    # Ignore our own per-user override on repeat installs; always rewrite from
-    # the vendor entry so the operation remains idempotent.
+    # Ignore our own per-user override on repeat installs.
     if grep -q 'MintInkDeckCraftControlLauncher=1' "$file"; then
         continue
     fi
-    if grep -q '^StartupWMClass=ai.storyteller.deckcraft
+
+    if grep -q '^StartupWMClass=ai.storyteller.deckcraft$' "$file"; then
         DESKTOP_FILE="$file"
         break
     fi
+
     if [[ -z "$DESKTOP_FILE" ]] &&
        grep -q '^Name=DeckCraft$' "$file" &&
        grep -Eq '^Exec=.*deckcraft("|[[:space:]]|$)' "$file"; then
@@ -76,7 +77,6 @@ done < <(
     find "$APP_DIR" /usr/local/share/applications /usr/share/applications \
         -maxdepth 1 -type f -name '*.desktop' -print0 2>/dev/null
 )
-
 [[ -n "$DESKTOP_FILE" ]] || die "No se encontró el archivo .desktop de DeckCraft. No se modificó ninguna asociación."
 DESKTOP_ID="$(basename "$DESKTOP_FILE")"
 TARGET_DESKTOP="$APP_DIR/$DESKTOP_ID"
@@ -200,145 +200,6 @@ printf 'Integración de DeckCraft configurada.\n'
 printf 'Lanzador de usuario: %s\n' "$TARGET_DESKTOP"
 printf 'Wrapper: %s\n' "$WRAPPER"
 printf 'Terminal: %s [archivo.pptx]\n' "$WRAPPER"
-printf 'Asociación PPTX: %s\n' "$DESKTOP_ID"
-printf '\nCierra cualquier instancia antigua de DeckCraft y vuelve a abrirla desde el menú o con doble clic en un PPTX.\n'
-printf 'Para retirar la integración: %s --remove\n' "$0"
- "$file"; then
-        DESKTOP_FILE="$file"
-        break
-    fi
-    if [[ -z "$DESKTOP_FILE" ]] &&
-       grep -q '^Name=DeckCraft$' "$file" &&
-       grep -Eq '^Exec=.*deckcraft([[:space:]]|$)' "$file"; then
-        DESKTOP_FILE="$file"
-    fi
-done < <(
-    find "$APP_DIR" /usr/local/share/applications /usr/share/applications \
-        -maxdepth 1 -type f -name '*.desktop' -print0 2>/dev/null
-)
-
-[[ -n "$DESKTOP_FILE" ]] || die "No se encontró el archivo .desktop de DeckCraft. No se modificó ninguna asociación."
-DESKTOP_ID="$(basename "$DESKTOP_FILE")"
-TARGET_DESKTOP="$APP_DIR/$DESKTOP_ID"
-
-# Preserve an existing per-user desktop entry so removal can restore it.
-BACKUP_FILE=""
-if [[ -f "$TARGET_DESKTOP" ]] &&
-   ! grep -q 'MintInkDeckCraftControlLauncher=1' "$TARGET_DESKTOP"; then
-    BACKUP_FILE="$CONFIG_DIR/$DESKTOP_ID.original"
-    cp "$TARGET_DESKTOP" "$BACKUP_FILE"
-fi
-
-# Save the previous PPTX handler only on the first installation.
-PREVIOUS_DEFAULT=""
-if [[ -f "$STATE_FILE" ]]; then
-    # shellcheck disable=SC1090
-    source "$STATE_FILE"
-    PREVIOUS_DEFAULT="${PREVIOUS_DEFAULT:-}"
-    BACKUP_FILE="${BACKUP_FILE:-$BACKUP_FILE}"
-else
-    PREVIOUS_DEFAULT="$(xdg-mime query default "$MIME_TYPE" 2>/dev/null || true)"
-fi
-
-cat > "$WRAPPER" <<'WRAPPER_EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-
-DECKCRAFT_BIN="$(command -v deckcraft || true)"
-[[ -n "$DECKCRAFT_BIN" ]] || { echo "No se encontró deckcraft." >&2; exit 127; }
-
-# If the control endpoint is already active, reuse the running DeckCraft
-# instance's normal single-instance file-open path.
-if command -v deckcraft-cli >/dev/null 2>&1 &&
-   deckcraft-cli app --port 7979 --method ui.inspect '{}' >/dev/null 2>&1; then
-    # Reuse the controlled single instance. DeckCraft handles file arguments
-    # through its normal single-instance/open-file path.
-    exec "$DECKCRAFT_BIN" "$@"
-fi
-
-# Never launch a second uncontrolled copy over an already-open presentation.
-# Check both the process name and its full command line: some package formats
-# expose a different comm name even though the executable is DeckCraft.
-deckcraft_running=false
-if command -v pgrep >/dev/null 2>&1; then
-    if pgrep -x deckcraft >/dev/null 2>&1 ||
-       pgrep -f '(^|/)deckcraft([[:space:]]|$)' >/dev/null 2>&1; then
-        deckcraft_running=true
-    fi
-fi
-if [[ "$deckcraft_running" == true ]]; then
-    message="DeckCraft ya está abierto, pero no responde en el puerto de control 7979.\n\nCierra DeckCraft por completo y vuelve a abrir la presentación desde el menú o haciendo doble clic en el PPTX."
-    if command -v zenity >/dev/null 2>&1; then
-        zenity --warning --title="Mint Ink Toolbar" --text="$message" 2>/dev/null || true
-    else
-        printf '%b\n' "$message" >&2
-    fi
-    exit 1
-fi
-
-exec "$DECKCRAFT_BIN" --control 7979 "$@"
-WRAPPER_EOF
-chmod 0755 "$WRAPPER"
-
-# Keep the original desktop-file ID: menu launches and MIME file opens then
-# resolve to this per-user override without changing the vendor's system file.
-tmp_desktop="$(mktemp)"
-awk -v wrapper="$WRAPPER" '
-    BEGIN { in_main=0; replaced=0; print "# MintInkDeckCraftControlLauncher=1" }
-    /^\[Desktop Entry\]$/ { in_main=1; print; next }
-    /^\[/ { in_main=0 }
-    in_main && /^Exec=/ && !replaced {
-        original=substr($0, 6)
-        # Desktop Exec may use "deckcraft", /usr/bin/deckcraft, or a
-        # quoted absolute path. Replace only the executable token and retain
-        # every vendor argument and field code (%F, %U, etc.).
-        if (substr(original, 1, 1) == "\"") {
-            closing=index(substr(original, 2), "\"")
-            if (closing == 0) {
-                print "Exec=" original
-                next
-            }
-            executable=substr(original, 2, closing - 1)
-            remainder=substr(original, closing + 2)
-        } else {
-            executable=original
-            sub(/[[:space:]].*$/, "", executable)
-            remainder=substr(original, length(executable) + 1)
-        }
-        basename=executable
-        sub(/^.*\//, "", basename)
-        if (basename != "deckcraft") {
-            print "Exec=" original
-            next
-        }
-        if (remainder == "") print "Exec=\"" wrapper "\""
-        else print "Exec=\"" wrapper "\"" remainder
-        replaced=1
-        next
-    }
-    { print }
-    END { if (!replaced) exit 3 }
-' "$DESKTOP_FILE" > "$tmp_desktop" || {
-    rm -f "$tmp_desktop"
-    die "El .desktop de DeckCraft no contiene una línea Exec válida."
-}
-install -m 0644 "$tmp_desktop" "$TARGET_DESKTOP"
-rm -f "$tmp_desktop"
-
-cat > "$STATE_FILE" <<STATE_EOF
-DESKTOP_ID='$DESKTOP_ID'
-PREVIOUS_DEFAULT='$PREVIOUS_DEFAULT'
-BACKUP_FILE='$BACKUP_FILE'
-STATE_EOF
-
-# Double-click on PPTX must use the same desktop-file ID, now overridden in
-# the user's application directory. Preserve the old handler for --remove.
-xdg-mime default "$DESKTOP_ID" "$MIME_TYPE"
-command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
-
-printf 'Integración de DeckCraft configurada.\n'
-printf 'Lanzador de usuario: %s\n' "$TARGET_DESKTOP"
-printf 'Wrapper: %s\n' "$WRAPPER"
 printf 'Asociación PPTX: %s\n' "$DESKTOP_ID"
 printf '\nCierra cualquier instancia antigua de DeckCraft y vuelve a abrirla desde el menú o con doble clic en un PPTX.\n'
 printf 'Para retirar la integración: %s --remove\n' "$0"
