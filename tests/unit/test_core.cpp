@@ -4,6 +4,10 @@
 #include "core/eraser.hpp"
 #include "core/path_sanitizer.hpp"
 #include "core/presentation_session.hpp"
+#include "core/presentation_host.hpp"
+#include "core/presentation_viewport.hpp"
+#include "core/document_fingerprint.hpp"
+#include "core/slide_identity_reconciler.hpp"
 #include "core/timer_engine.hpp"
 #include "core/types.hpp"
 #include "core/utf8_paths.hpp"
@@ -11,6 +15,8 @@
 #include "ui/toolbar_layout.hpp"
 
 #include <gtest/gtest.h>
+
+#include <chrono>
 #include <sys/stat.h>
 
 #include <filesystem>
@@ -37,6 +43,73 @@ private:
     std::filesystem::path path_;
     static inline int seq_ = 0;
 };
+
+TEST(PresentationHostTest, IdentifiesSupportedEditorsFromWindowMetadata) {
+    EXPECT_EQ(identify_presentation_host("DeckCraft - Slides", "ai.storyteller.deckcraft"),
+              FocusedApp::DECKCRAFT);
+    EXPECT_EQ(identify_presentation_host("Document - ONLYOFFICE", "desktopeditors"),
+              FocusedApp::ONLYOFFICE);
+    EXPECT_EQ(identify_presentation_host("Presentation1 - LibreOffice Impress", "soffice"),
+              FocusedApp::LIBREOFFICE_IMPRESS);
+    EXPECT_EQ(identify_presentation_host("Quarterly - PowerPoint", "PPTFrameClass"),
+              FocusedApp::POWERPOINT);
+    EXPECT_EQ(identify_presentation_host("Browser", "chrome"),
+              FocusedApp::OTHER);
+}
+
+TEST(PresentationHostTest, MatchingIsCaseInsensitiveAndRequiresKnownHostTokens) {
+    EXPECT_EQ(identify_presentation_host("deckCRAFT", ""),
+              FocusedApp::DECKCRAFT);
+    EXPECT_EQ(identify_presentation_host("Untitled", "LIBREOFFICE-IMPRESS"),
+              FocusedApp::LIBREOFFICE_IMPRESS);
+    EXPECT_FALSE(is_known_presentation_host("Document", "firefox"));
+}
+
+TEST(PresentationHostTest, FocusedAppClassificationAlsoRecognizesWordCraft) {
+    EXPECT_EQ(identify_focused_app("WordCraft - Documento", "ai.storyteller.wordcraft"),
+              FocusedApp::WORDCRAFT);
+    EXPECT_EQ(identify_focused_app("DeckCraft - Slides", "ai.storyteller.deckcraft"),
+              FocusedApp::DECKCRAFT);
+    EXPECT_EQ(identify_focused_app("Browser", "chrome"), FocusedApp::OTHER);
+}
+
+TEST(DocumentFingerprintTest, DetectsFirstObservationAndUnchangedFile) {
+    DocumentFingerprint fingerprint;
+    const auto modified = std::filesystem::file_time_type{} + std::chrono::seconds(1);
+
+    EXPECT_TRUE(fingerprint.observe("/tmp/deck.pptx", 1024, modified));
+    EXPECT_FALSE(fingerprint.observe("/tmp/deck.pptx", 1024, modified));
+}
+
+TEST(DocumentFingerprintTest, DetectsPathSizeAndModificationTimeChanges) {
+    DocumentFingerprint fingerprint;
+    const auto modified = std::filesystem::file_time_type{} + std::chrono::seconds(1);
+    const auto later = modified + std::chrono::seconds(1);
+
+    EXPECT_TRUE(fingerprint.observe("/tmp/first.pptx", 1024, modified));
+    EXPECT_TRUE(fingerprint.observe("/tmp/second.pptx", 1024, modified));
+    EXPECT_TRUE(fingerprint.observe("/tmp/second.pptx", 2048, modified));
+    EXPECT_TRUE(fingerprint.observe("/tmp/second.pptx", 2048, later));
+    EXPECT_FALSE(fingerprint.observe("/tmp/second.pptx", 2048, later));
+}
+
+TEST(PresentationViewportTest, ClipsWindowGeometryToMonitorCoordinates) {
+    const auto viewport = make_presentation_viewport(
+        250, 140, 900, 700, 100, 40, 1000, 800);
+    EXPECT_EQ(viewport.x, 150);
+    EXPECT_EQ(viewport.y, 100);
+    EXPECT_EQ(viewport.width, 850);
+    EXPECT_EQ(viewport.height, 700);
+}
+
+TEST(PresentationViewportTest, UsesFullMonitorWhenWindowSizeIsUnavailable) {
+    const auto viewport = make_presentation_viewport(
+        0, 0, 0, 0, 200, 100, 1200, 900);
+    EXPECT_EQ(viewport.x, 0);
+    EXPECT_EQ(viewport.y, 0);
+    EXPECT_EQ(viewport.width, 1200);
+    EXPECT_EQ(viewport.height, 900);
+}
 
 TEST(ConfigManagerTest, CreatesDefaultConfigWith0600Permissions) {
     TempDir tmp;
@@ -364,11 +437,31 @@ TEST(FocusedAppTest, OnlyPresentationAppsSupportPresentationMode) {
     EXPECT_EQ(presentation_navigation_steps(FocusedApp::DECKCRAFT, 4), 0);
 }
 
+TEST(DocumentFormatTest, DetectsPptxAndMacroEnabledPptmPaths) {
+    EXPECT_EQ(detect_format_from_path("C:/Presentaciones/demo.pptx"), DocumentFormat::PPTX);
+    EXPECT_EQ(detect_format_from_path("C:/Presentaciones/demo.pptm"), DocumentFormat::PPTM);
+    EXPECT_EQ(detect_format_from_path("C:/Presentaciones/demo.PPTM"), DocumentFormat::PPTM);
+    EXPECT_EQ(detect_format_from_path("C:/Presentaciones/demo.pdf"), DocumentFormat::PDF);
+}
+
 TEST(DocumentTitleParserTest, ExtractsPptxAndPdfFromCommonTitles) {
     const auto onlyoffice = extract_document_candidate_from_title("Clase_01.pptx - ONLYOFFICE");
     ASSERT_TRUE(onlyoffice.has_value());
     EXPECT_EQ(onlyoffice->filename, "Clase_01.pptx");
     EXPECT_EQ(onlyoffice->format, DocumentFormat::PPTX);
+
+    const auto powerpoint_macro = extract_document_candidate_from_title(
+        "pptBC53.pptm [Autoguardado] - PowerPoint");
+    ASSERT_TRUE(powerpoint_macro.has_value());
+    EXPECT_EQ(powerpoint_macro->filename, "pptBC53.pptm");
+    EXPECT_EQ(powerpoint_macro->format, DocumentFormat::PPTM);
+    EXPECT_EQ(document_stem_from_title("pptBC53.pptm [Autoguardado] - PowerPoint"), "pptBC53");
+
+    const auto powerpoint_copy = extract_document_candidate_from_title(
+        "pptBC53.pptm [Autoguardado] - copia - PowerPoint");
+    ASSERT_TRUE(powerpoint_copy.has_value());
+    EXPECT_EQ(powerpoint_copy->filename, "pptBC53.pptm [Autoguardado] - copia.pptm");
+    EXPECT_EQ(powerpoint_copy->format, DocumentFormat::PPTM);
 
     const auto okular = extract_document_candidate_from_title("Apuntes Finales.pdf \xE2\x80\x94 Okular");
     ASSERT_TRUE(okular.has_value());
@@ -384,8 +477,71 @@ TEST(DocumentTitleParserTest, ExtractsPptxAndPdfFromCommonTitles) {
 
     EXPECT_EQ(document_stem_from_title("Presentación1.pptx — ONLYOFFICE"), "Presentación1");
     EXPECT_EQ(document_stem_from_title("*mi.tema.pptx - PowerPoint"), "mi.tema");
+    EXPECT_EQ(document_stem_from_title("Quarterly - PowerPoint"), "Quarterly");
     EXPECT_EQ(document_stem_from_title("Apuntes Finales.pdf — Okular"), "Apuntes Finales");
     EXPECT_EQ(document_stem_from_title("Clase 1 — Presentación"), "Clase 1");
+}
+
+TEST(SlideIdentityReconcilerTest, RejectsEmptyDuplicateAndBlankIds) {
+    EXPECT_FALSE(SlideIdentityReconciler::is_valid_sequence({}));
+    EXPECT_FALSE(SlideIdentityReconciler::is_valid_sequence({"slide-A", ""}));
+    EXPECT_FALSE(SlideIdentityReconciler::is_valid_sequence({"slide-A", "slide-A"}));
+    EXPECT_TRUE(SlideIdentityReconciler::is_valid_sequence({"slide-A", "slide-B"}));
+}
+
+TEST(SlideIdentityReconcilerTest, BootstrapsLegacyPagesOnlyFromInitialSnapshot) {
+    PageAnnotations page1;
+    page1.page_number = 1;
+    page1.strokes.resize(1);
+    PageAnnotations page2;
+    page2.page_number = 2;
+    page2.strokes.resize(2);
+    const std::map<int, PageAnnotations> legacy{{1, page1}, {2, page2}};
+
+    const auto initial = SlideIdentityReconciler::reconcile(
+        legacy, {}, {"slide-A", "slide-B"});
+    ASSERT_EQ(initial.size(), 2U);
+    EXPECT_EQ(initial.at(1).slide_id, "slide-A");
+    EXPECT_EQ(initial.at(2).slide_id, "slide-B");
+    EXPECT_EQ(initial.at(1).strokes.size(), 1U);
+    EXPECT_EQ(initial.at(2).strokes.size(), 2U);
+
+    const auto reordered = SlideIdentityReconciler::reconcile(
+        initial, {"slide-A", "slide-B"}, {"slide-B", "slide-A"});
+    ASSERT_EQ(reordered.size(), 2U);
+    EXPECT_EQ(reordered.at(1).slide_id, "slide-B");
+    EXPECT_EQ(reordered.at(1).strokes.size(), 2U);
+    EXPECT_EQ(reordered.at(2).slide_id, "slide-A");
+    EXPECT_EQ(reordered.at(2).strokes.size(), 1U);
+}
+
+TEST(SlideIdentityReconcilerTest, DropsDeletedSlidesAndDoesNotTransferTheirInk) {
+    PageAnnotations page_a;
+    page_a.page_number = 1;
+    page_a.slide_id = "slide-A";
+    page_a.strokes.resize(1);
+    PageAnnotations page_b;
+    page_b.page_number = 2;
+    page_b.slide_id = "slide-B";
+    page_b.strokes.resize(2);
+    PageAnnotations page_c;
+    page_c.page_number = 3;
+    page_c.slide_id = "slide-C";
+    page_c.strokes.resize(3);
+    const std::map<int, PageAnnotations> pages{
+        {1, page_a}, {2, page_b}, {3, page_c}};
+
+    const auto after_delete = SlideIdentityReconciler::reconcile(
+        pages, {"slide-A", "slide-B", "slide-C"}, {"slide-A", "slide-C"});
+    ASSERT_EQ(after_delete.size(), 2U);
+    EXPECT_EQ(after_delete.at(1).strokes.size(), 1U);
+    EXPECT_EQ(after_delete.at(2).slide_id, "slide-C");
+    EXPECT_EQ(after_delete.at(2).strokes.size(), 3U);
+
+    const auto invalid = SlideIdentityReconciler::reconcile(
+        pages, {"slide-A", "slide-B", "slide-C"}, {"slide-A", "slide-A"});
+    EXPECT_EQ(invalid.size(), pages.size());
+    EXPECT_EQ(invalid.at(2).slide_id, "slide-B");
 }
 
 TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {
@@ -415,6 +571,43 @@ TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {
     session.switch_page(1, canvas, 1920, 1080, 100, 50, 1280, 720);
     EXPECT_EQ(session.current_page(), 1);
     EXPECT_EQ(canvas.strokes().size(), 1u);
+}
+
+TEST(PresentationSessionTest, ClearsOnlyCommittedInkAndKeepsActiveSlideIdentity) {
+    CanvasState canvas;
+    PresentationSession session;
+    DetectedDocument doc;
+    doc.file_path = "/tmp/committed_ink.pptx";
+    doc.display_name = "committed_ink.pptx";
+    doc.format = DocumentFormat::PPTX;
+
+    ASSERT_TRUE(session.set_document(doc, canvas, 1920, 1080, 0, 0, 1280, 720));
+    const std::vector<std::string> slide_ids{"slide-A", "slide-B"};
+    ASSERT_TRUE(session.switch_page_from_host(
+        1, slide_ids, canvas, 1920, 1080, 0, 0, 1280, 720));
+
+    canvas.set_tool(ToolType::PEN);
+    ASSERT_TRUE(canvas.begin_stroke(10.0, 10.0, 1.0, 10));
+    ASSERT_TRUE(canvas.append_stroke_point(20.0, 20.0, 1.0, 20));
+    ASSERT_TRUE(canvas.end_stroke());
+    session.sync_current_page(canvas, 1920, 1080, 0, 0, 1280, 720);
+    ASSERT_FALSE(session.pages().empty());
+
+    session.clear_saved_annotations(canvas);
+
+    EXPECT_TRUE(canvas.strokes().empty());
+    EXPECT_TRUE(session.pages().empty());
+    EXPECT_TRUE(session.has_document());
+    EXPECT_EQ(session.current_page(), 1);
+
+    // New ink after a confirmed save is stored normally under the same ID.
+    ASSERT_TRUE(canvas.begin_stroke(30.0, 30.0, 1.0, 30));
+    ASSERT_TRUE(canvas.append_stroke_point(40.0, 40.0, 1.0, 40));
+    ASSERT_TRUE(canvas.end_stroke());
+    session.sync_current_page(canvas, 1920, 1080, 0, 0, 1280, 720);
+    ASSERT_EQ(session.pages().size(), 1U);
+    EXPECT_EQ(session.pages().at(1).slide_id, "slide-A");
+    EXPECT_EQ(session.pages().at(1).strokes.size(), 1U);
 }
 
 TEST(PresentationSessionTest, FirstHostIdentitySyncDoesNotGuessOtherPagesByIndex) {

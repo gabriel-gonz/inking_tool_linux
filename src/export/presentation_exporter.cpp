@@ -78,6 +78,31 @@ def is_mint_ink_pic(pic):
 
 with zipfile.ZipFile(src_pptx, "r") as zin:
     names = set(zin.namelist())
+    # Preserve VBA payloads and their package declarations byte-for-byte /
+    # semantically while the slide XML and PNG relationships are updated.
+    vba_parts = {name: zin.read(name) for name in names if "vba" in name.lower()}
+    def collect_vba_relationships(archive, archive_names):
+        result = []
+        for rels_name in archive_names:
+            if not rels_name.endswith(".rels"):
+                continue
+            root = ET.fromstring(archive.read(rels_name))
+            for rel in list(root):
+                rel_type = rel.attrib.get("Type", "")
+                target = rel.attrib.get("Target", "")
+                if "vba" in rel_type.lower() or "vba" in target.lower():
+                    result.append((rels_name, rel.attrib.get("Id", ""),
+                                   rel_type, target, rel.attrib.get("TargetMode", "")))
+        return sorted(result)
+    vba_relationships = collect_vba_relationships(zin, names)
+    content_types_root = ET.fromstring(zin.read("[Content_Types].xml"))
+    vba_content_types = sorted(
+        (el.tag.rsplit("}", 1)[-1], el.attrib.get("Extension", ""),
+         el.attrib.get("PartName", ""), el.attrib.get("ContentType", ""))
+        for el in list(content_types_root)
+        if "vba" in el.attrib.get("ContentType", "").lower()
+        or "vba" in el.attrib.get("PartName", "").lower()
+    )
     pres_xml = ET.fromstring(zin.read("ppt/presentation.xml"))
     pres_rels_name = "ppt/_rels/presentation.xml.rels"
     pres_rels_root = ET.fromstring(zin.read(pres_rels_name))
@@ -486,6 +511,23 @@ with zipfile.ZipFile(dst_pptx, "r") as check:
         raise RuntimeError(f"El PPTX generado contiene un miembro ZIP dañado: {bad_member}")
 
     output_names = set(check.namelist())
+    output_vba_parts = {name: check.read(name) for name in output_names
+                        if "vba" in name.lower()}
+    if output_vba_parts != vba_parts:
+        raise RuntimeError("El guardado modificó o perdió partes VBA de la presentación.")
+    if collect_vba_relationships(check, output_names) != vba_relationships:
+        raise RuntimeError("El guardado modificó las relaciones del proyecto VBA.")
+    output_ct_root = ET.fromstring(check.read("[Content_Types].xml"))
+    output_vba_content_types = sorted(
+        (el.tag.rsplit("}", 1)[-1], el.attrib.get("Extension", ""),
+         el.attrib.get("PartName", ""), el.attrib.get("ContentType", ""))
+        for el in list(output_ct_root)
+        if "vba" in el.attrib.get("ContentType", "").lower()
+        or "vba" in el.attrib.get("PartName", "").lower()
+    )
+    if output_vba_content_types != vba_content_types:
+        raise RuntimeError("El guardado modificó las declaraciones de contenido VBA.")
+
     # Every Mint Ink picture must resolve through a real relationship to an
     # existing media part. Do not report a successful export with invisible ink.
     for slide_xml_name in [n for n in output_names
@@ -600,7 +642,7 @@ bool export_pptx(const PresentationSession& session,
     const int rc = std::system(cmd.c_str());
     cleanup();
     if (rc != 0) {
-        if (error_out) *error_out = "No se pudo incrustar las anotaciones en el archivo .pptx.";
+        if (error_out) *error_out = "No se pudo incrustar las anotaciones en el archivo de PowerPoint.";
         return false;
     }
     return true;
@@ -693,7 +735,8 @@ bool PresentationExporter::export_annotated(const PresentationSession& session,
     const std::filesystem::path tmp_target = parent / (target.filename().string() + ".mintink_tmp_" + nonce + target.extension().string());
 
     bool ok = false;
-    if (session.document().format == DocumentFormat::PPTX) {
+    if (session.document().format == DocumentFormat::PPTX ||
+        session.document().format == DocumentFormat::PPTM) {
         ok = export_pptx(session, tmp_target, error_out);
     } else if (session.document().format == DocumentFormat::PDF) {
         ok = export_pdf(session, tmp_target, error_out);
@@ -717,13 +760,17 @@ bool PresentationExporter::export_annotated(const PresentationSession& session,
         return false;
     }
 
+    std::string replacement_stage;
     if (!target_exists) {
+        replacement_stage = "instalar el archivo temporal en la ruta original";
         std::filesystem::rename(tmp_target, target, ec);
     } else {
         const std::filesystem::path backup = parent /
             (target.filename().string() + ".mintink_backup_" + nonce);
+        replacement_stage = "renombrar el original para crear el respaldo";
         std::filesystem::rename(target, backup, ec);
         if (!ec) {
+            replacement_stage = "instalar el archivo temporal en la ruta original";
             std::filesystem::rename(tmp_target, target, ec);
             if (ec) {
                 // Roll back the original if installing the new file fails.
@@ -731,7 +778,9 @@ bool PresentationExporter::export_annotated(const PresentationSession& session,
                 std::filesystem::rename(backup, target, rollback_ec);
                 if (rollback_ec && error_out) {
                     *error_out = "No se pudo instalar el PPTX y tampoco restaurar automáticamente el original. "
-                                 "El respaldo está en: " + backup.string();
+                                 "El respaldo está en: " + backup.string() +
+                                 ". Error de instalación: " + ec.message() +
+                                 "; error de restauración: " + rollback_ec.message();
                 }
             } else {
                 std::error_code backup_ec;
@@ -740,11 +789,15 @@ bool PresentationExporter::export_annotated(const PresentationSession& session,
         }
     }
     if (ec) {
+        const int error_value = ec.value();
+        const std::string error_message = ec.message();
         std::error_code cleanup_ec;
         std::filesystem::remove(tmp_target, cleanup_ec);
         if (error_out && error_out->empty()) {
-            *error_out = "No se pudo reemplazar el archivo original. Puede estar abierto o bloqueado; "
-                         "el original se conservó sin modificaciones.";
+            *error_out = "No se pudo " + replacement_stage +
+                         ". Código del sistema: " + std::to_string(error_value) +
+                         "; detalle: " + error_message +
+                         ". El original se conservó sin modificaciones.";
         }
         return false;
     }

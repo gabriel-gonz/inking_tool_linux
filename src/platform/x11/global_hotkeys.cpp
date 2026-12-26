@@ -1,4 +1,5 @@
 #include "platform/x11/global_hotkeys.hpp"
+#include "core/presentation_host.hpp"
 
 #include <X11/extensions/XTest.h>
 #include <X11/Xatom.h>
@@ -68,37 +69,6 @@ bool xtest_available(Display* dpy) {
     int maj = 0;
     int min = 0;
     return XTestQueryExtension(dpy, &ev, &err, &maj, &min);
-}
-
-std::string to_lower_ascii(std::string value) {
-    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    return value;
-}
-
-FocusedApp classify_identity(const std::string& identity) {
-    const std::string lower = to_lower_ascii(identity);
-    if (lower.find("deckcraft") != std::string::npos) {
-        return FocusedApp::DECKCRAFT;
-    }
-    if (lower.find("wordcraft") != std::string::npos) {
-        return FocusedApp::WORDCRAFT;
-    }
-    if (lower.find("powerpoint") != std::string::npos ||
-        lower.find("powerpnt") != std::string::npos) {
-        return FocusedApp::POWERPOINT;
-    }
-    if (lower.find("onlyoffice") != std::string::npos ||
-        lower.find("desktopeditors") != std::string::npos) {
-        return FocusedApp::ONLYOFFICE;
-    }
-    if (lower.find("libreoffice impress") != std::string::npos ||
-        lower.find("libreoffice-impress") != std::string::npos ||
-        lower.find("impress") != std::string::npos) {
-        return FocusedApp::LIBREOFFICE_IMPRESS;
-    }
-    return FocusedApp::OTHER;
 }
 
 Window active_window(Display* dpy) {
@@ -353,7 +323,7 @@ FocusedApp GlobalHotkeys::detect_focused_app(Display* dpy) {
     }
 
     identity += window_title(dpy, identity_window);
-    return classify_identity(identity);
+    return identify_focused_app(identity, {});
 }
 
 }  // namespace mint_ink

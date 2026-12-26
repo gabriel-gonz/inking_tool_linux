@@ -1,5 +1,7 @@
 #include "platform/document_detector.hpp"
 #include "core/document_title_parser.hpp"
+#include "core/presentation_host.hpp"
+#include "platform/win32/win32_powerpoint_exporter.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -13,6 +15,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <sstream>
 #include <vector>
 
 namespace mint_ink {
@@ -192,33 +195,20 @@ std::optional<std::string> resolve_recent_by_stem(const std::string& stem, Docum
 }
 
 bool is_deckcraft_identity(const std::string& title, const std::string& class_name) {
-    const std::string t = to_lower_ascii(title);
-    const std::string c = to_lower_ascii(class_name);
-    return t.find("deckcraft") != std::string::npos ||
-           c.find("deckcraft") != std::string::npos;
+    return identify_presentation_host(title, class_name) == FocusedApp::DECKCRAFT;
 }
 
 bool looks_like_known_document_editor(const std::string& title, const std::string& class_name) {
-    const std::string t = to_lower_ascii(title);
-    const std::string c = to_lower_ascii(class_name);
-    return t.find("onlyoffice") != std::string::npos ||
-           t.find("desktopeditors") != std::string::npos ||
-           c.find("onlyoffice") != std::string::npos ||
-           c.find("desktopeditors") != std::string::npos ||
-           t.find("libreoffice impress") != std::string::npos ||
-           c.find("libreoffice-impress") != std::string::npos ||
-           c.find("impress") != std::string::npos ||
-           t.find("powerpoint") != std::string::npos ||
-           t.find("powerpnt") != std::string::npos ||
-           c.find("powerpoint") != std::string::npos ||
-           c.find("powerpnt") != std::string::npos ||
-           is_deckcraft_identity(title, class_name);
+    return is_known_presentation_host(title, class_name);
 }
 
 }  // namespace
 
 std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
-    HWND own_canvas_win, HWND own_toolbar_win) {
+    HWND own_canvas_win, HWND own_toolbar_win, std::string* diagnostic_out) {
+    std::ostringstream diagnostic;
+    diagnostic << "Diagnóstico de ventanas Win32 candidatas:";
+
     for (HWND hwnd = GetTopWindow(nullptr); hwnd != nullptr; hwnd = GetWindow(hwnd, GW_HWNDNEXT)) {
         if (hwnd == own_canvas_win || hwnd == own_toolbar_win) continue;
         if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) continue;
@@ -244,13 +234,9 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         const std::string class_name = class_len > 0
             ? wide_to_utf8(std::wstring(class_w, static_cast<std::size_t>(class_len)))
             : std::string{};
-        const std::string lower_title = to_lower_ascii(title);
-        const std::string lower_class = to_lower_ascii(class_name);
-        const bool onlyoffice_window =
-            lower_title.find("onlyoffice") != std::string::npos ||
-            lower_title.find("desktopeditors") != std::string::npos ||
-            lower_class.find("onlyoffice") != std::string::npos ||
-            lower_class.find("desktopeditors") != std::string::npos;
+        const FocusedApp host = identify_presentation_host(title, class_name);
+        const bool resolves_document_stem =
+            host == FocusedApp::ONLYOFFICE || host == FocusedApp::POWERPOINT;
 
         std::error_code ec;
         std::optional<std::string> resolved;
@@ -268,9 +254,34 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
             if (!resolved) resolved = resolve_from_common_win_dirs(cand->filename);
         }
 
-        // Fallback para OnlyOffice cuando el título no trae extensión.
+        // PowerPoint puede omitir la extensión y el nombre del archivo en sus
+        // títulos de ventana. Resolverlo por COM usando el HWND exacto evita
+        // inferir PPTX/PPTM a partir del nombre visible.
+        std::string powerpoint_com_diagnostic;
+        if (host == FocusedApp::POWERPOINT) {
+            std::filesystem::path com_path;
+            if (resolve_open_powerpoint_document(
+                    reinterpret_cast<std::uintptr_t>(hwnd), com_path,
+                    &powerpoint_com_diagnostic)) {
+                const std::string com_path_utf8 = wide_to_utf8(com_path.wstring());
+                const DocumentFormat com_format = detect_format_from_path(com_path_utf8);
+                if ((com_format == DocumentFormat::PPTX ||
+                     com_format == DocumentFormat::PPTM) &&
+                    std::filesystem::is_regular_file(com_path, ec)) {
+                    resolved = com_path_utf8;
+                    fmt = com_format;
+                } else {
+                    powerpoint_com_diagnostic +=
+                        "FullName no corresponde a un archivo PPTX/PPTM accesible.\n";
+                }
+            }
+        }
+
+        // PowerPoint y ONLYOFFICE suelen omitir la extensión del archivo
+        // en el título. Reutilizar la resolución por nombre base evita exigir
+        // una integración específica de PowerPoint para identificar el PPTX.
         std::string title_stem;
-        if (!resolved && onlyoffice_window) {
+        if (!resolved && resolves_document_stem) {
             title_stem = cand ? std::filesystem::path(cand->filename).stem().string()
                               : document_stem_from_title(title);
             if (title_stem.empty()) title_stem = document_stem_from_title(title);
@@ -279,21 +290,61 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
                     resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PPTX);
                     if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PPTX);
                     if (resolved) fmt = DocumentFormat::PPTX;
-                } else if (fmt == DocumentFormat::PPTX) {
-                    resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PPTX);
-                    if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PPTX);
-                } else if (fmt == DocumentFormat::PDF) {
+                } else if (fmt == DocumentFormat::PPTX || fmt == DocumentFormat::PPTM) {
+                    resolved = resolve_recent_by_stem(title_stem, fmt);
+                    if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, fmt);
+                } else if (fmt == DocumentFormat::PDF && host == FocusedApp::ONLYOFFICE) {
                     resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PDF);
                     if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PDF);
                 }
 
-                if (!resolved && fmt == DocumentFormat::UNKNOWN) {
+                // ONLYOFFICE también puede presentar PDFs sin extensión; no
+                // inferir PDF para PowerPoint a partir de un nombre ambiguo.
+                if (!resolved && fmt == DocumentFormat::UNKNOWN &&
+                    host == FocusedApp::ONLYOFFICE) {
                     resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PDF);
                     if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PDF);
                     if (resolved) fmt = DocumentFormat::PDF;
                 }
             }
         }
+        // Diagnóstico acotado a ventanas relacionadas con presentaciones o
+        // títulos que contienen una extensión reconocible. No altera la selección.
+        const std::string title_lower = to_lower_ascii(title);
+        const bool diagnostic_candidate =
+            host != FocusedApp::OTHER || cand.has_value() ||
+            title_lower.find("powerpoint") != std::string::npos ||
+            title_lower.find("ppt") != std::string::npos ||
+            title_lower.find("onlyoffice") != std::string::npos ||
+            title_lower.find("deckcraft") != std::string::npos ||
+            title_lower.find("impress") != std::string::npos;
+        if (diagnostic_candidate) {
+            DWORD process_id = 0;
+            GetWindowThreadProcessId(hwnd, &process_id);
+            diagnostic << "\n[ventana]"
+                       << " hwnd=0x" << std::hex
+                       << reinterpret_cast<std::uintptr_t>(hwnd) << std::dec
+                       << " pid=" << process_id
+                       << " title=\"" << title << "\""
+                       << " class=\"" << class_name << "\""
+                       << " host=" << static_cast<int>(host)
+                       << " candidate=\"" << (cand ? cand->filename : std::string{}) << "\""
+                       << " format=" << static_cast<int>(fmt)
+                       << " resolved=\"" << (resolved ? *resolved : std::string{}) << "\"";
+            if (!powerpoint_com_diagnostic.empty()) {
+                diagnostic << " com=\"" << powerpoint_com_diagnostic << "\"";
+            }
+            if (fmt == DocumentFormat::UNKNOWN) {
+                diagnostic << " decision=descartada_formato_desconocido";
+            } else if (!resolved && !looks_like_known_document_editor(title, class_name)) {
+                diagnostic << " decision=descartada_editor_no_reconocido";
+            } else if (!resolved) {
+                diagnostic << " decision=editor_reconocido_sin_ruta";
+            } else {
+                diagnostic << " decision=documento_resuelto";
+            }
+        }
+
         if (fmt == DocumentFormat::UNKNOWN) continue;
 
         if (!resolved) {
@@ -308,6 +359,8 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
             doc.win_w = ww;
             doc.win_h = wh;
             doc.window_title = title;
+            doc.window_class = class_name;
+            doc.native_window_id = reinterpret_cast<std::uintptr_t>(hwnd);
             return doc;
         }
 
@@ -320,9 +373,14 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         doc.win_w = ww;
         doc.win_h = wh;
         doc.window_title = title;
+        doc.window_class = class_name;
+        doc.native_window_id = reinterpret_cast<std::uintptr_t>(hwnd);
         return doc;
     }
 
+    if (diagnostic_out) {
+        *diagnostic_out = diagnostic.str();
+    }
     return std::nullopt;
 }
 
