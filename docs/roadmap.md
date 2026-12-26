@@ -25,7 +25,6 @@ Este roadmap describe el estado observado, no fechas ni compromisos de entrega.
 
 ## Regresiones abiertas
 
-<badge-placeholder />
 
 - **Issue #8 — ONLYOFFICE:** trazos no acompañan a la diapositiva en edición ni en presentación.
 - **Issue #8 — DeckCraft:** trazos no acompañan a la diapositiva en edición.
