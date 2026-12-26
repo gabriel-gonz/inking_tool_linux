@@ -1093,7 +1093,7 @@ int main(int argc, char** argv) {
         const auto mon = platform_session.current_monitor();
         const auto& doc = presentation.document();
         const auto viewport = make_document_viewport(doc, mon);
-        apply_host_slide_selection(native_selection, mon, viewport);
+        apply_deckcraft_selection(native_selection, mon, viewport);
         sync_presentation_status(true, true, doc.display_name);
         return true;
 #endif
