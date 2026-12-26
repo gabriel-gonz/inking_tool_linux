@@ -784,6 +784,11 @@ int main(int argc, char** argv) {
 
         const bool is_new_doc = presentation.set_document(
             *detected, canvas, mon.width, mon.height, rx, ry, rw, rh);
+#ifndef _WIN32
+        // Plugin events belong to a specific open document. Do not let an
+        // event from a previous deck permanently disable visual fallback.
+        if (is_new_doc) onlyoffice_plugin_event_received = false;
+#endif
 
         // Keep the visual page indexer synchronized for hosts that rely on
         // thumbnail matching when the same document is rewritten or reopened.
@@ -901,17 +906,27 @@ int main(int argc, char** argv) {
             // Once the official plugin has reported a slide, its native event
             // becomes authoritative. Visual matching remains a fallback only
             // until the first plugin event is received.
+            const bool onlyoffice_slideshow_active =
+                presentation_mode_active &&
+                presentation_mode_app == mint_ink::FocusedApp::ONLYOFFICE;
             const bool is_onlyoffice_window =
                 mint_ink::identify_presentation_host(detected->window_title, {}) ==
-                mint_ink::FocusedApp::ONLYOFFICE;
-            if (is_onlyoffice_window && onlyoffice_plugin_event_received) {
+                    mint_ink::FocusedApp::ONLYOFFICE ||
+                onlyoffice_slideshow_active;
+            // The plugin is authoritative while editing, but its editor event
+            // is not guaranteed to track the separate slideshow window.
+            // Keep visual matching active during presentation mode.
+            if (is_onlyoffice_window && onlyoffice_plugin_event_received &&
+                !onlyoffice_slideshow_active) {
                 sync_presentation_status(true, is_pptx_document(), current_document_name());
                 return;
             }
 #endif
             const bool is_onlyoffice =
                 mint_ink::identify_presentation_host(detected->window_title, {}) ==
-                mint_ink::FocusedApp::ONLYOFFICE;
+                    mint_ink::FocusedApp::ONLYOFFICE ||
+                (presentation_mode_active &&
+                 presentation_mode_app == mint_ink::FocusedApp::ONLYOFFICE);
 
             // La geometría adaptativa se usa solo para ONLYOFFICE.
             // Las demás aplicaciones conservan la comparación de ventana anterior.
