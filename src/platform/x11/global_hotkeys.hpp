@@ -38,6 +38,11 @@ public:
 
     bool handle_key_event(const XKeyEvent& key_ev) const;
 
+    // Retiene Escape para preguntar antes de que la proyección lo reciba. Hay
+    // que liberarlo antes de reenviar la tecla.
+    void set_escape_guard(bool active);
+    [[nodiscard]] bool is_guarded_escape(const XKeyEvent& key_ev) const;
+
     static bool send_key_xtest(Display* dpy, KeySym keysym);
 
     /**
@@ -63,6 +68,7 @@ private:
     Display* dpy_{nullptr};
     ActionCallback callback_;
     std::vector<BoundHotkey> global_bindings_;
+    KeyCode escape_guard_code_{0};  // 0 = sin retener
 
     void try_grab(HotkeyAction action, const std::string& combo);
 };

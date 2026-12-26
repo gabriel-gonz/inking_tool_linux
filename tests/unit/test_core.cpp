@@ -4,6 +4,7 @@
 #include "core/eraser.hpp"
 #include "core/path_sanitizer.hpp"
 #include "core/plugin_origin.hpp"
+#include "core/presence_tracker.hpp"
 #include "core/presentation_session.hpp"
 #include "core/presentation_host.hpp"
 #include "core/presentation_viewport.hpp"
@@ -543,6 +544,109 @@ TEST(SlideIdentityReconcilerTest, DropsDeletedSlidesAndDoesNotTransferTheirInk) 
         pages, {"slide-A", "slide-B", "slide-C"}, {"slide-A", "slide-A"});
     EXPECT_EQ(invalid.size(), pages.size());
     EXPECT_EQ(invalid.at(2).slide_id, "slide-B");
+}
+
+TEST(PresenceTrackerTest, ReportsOnlyConfirmedChanges) {
+    PresenceTracker tracker(2);
+    EXPECT_EQ(tracker.update(false), PresenceChange::NONE);  // estado inicial
+    EXPECT_EQ(tracker.update(false), PresenceChange::NONE);
+    EXPECT_EQ(tracker.update(true), PresenceChange::NONE);
+    EXPECT_EQ(tracker.update(true), PresenceChange::APPEARED);
+
+    EXPECT_EQ(tracker.update(false), PresenceChange::NONE);
+    EXPECT_TRUE(tracker.disappearing());
+    EXPECT_EQ(tracker.update(true), PresenceChange::NONE);  // parpadeo
+    EXPECT_FALSE(tracker.disappearing());
+
+    EXPECT_EQ(tracker.update(false), PresenceChange::NONE);
+    EXPECT_EQ(tracker.update(false), PresenceChange::DISAPPEARED);
+    EXPECT_EQ(tracker.update(false), PresenceChange::NONE);
+}
+
+TEST(PresenceTrackerTest, DoesNotReportWhatWasAlreadyThereAtStart) {
+    PresenceTracker tracker(1);
+    EXPECT_EQ(tracker.update(true), PresenceChange::NONE);
+    EXPECT_EQ(tracker.update(false), PresenceChange::DISAPPEARED);
+}
+
+TEST(PresenceTrackerTest, BuildsOfficeLockPathNextToDocument) {
+    EXPECT_EQ(office_lock_path("/tmp/demo.pptx"),
+              std::filesystem::path("/tmp/.~lock.demo.pptx#"));
+}
+
+TEST(PresentationSessionTest, TracksInkPendingToBeSaved) {
+    CanvasState canvas;
+    PresentationSession session;
+    canvas.set_tool(ToolType::PEN);
+    auto draw = [&](double x) {
+        ASSERT_TRUE(canvas.begin_stroke(x, x, 1.0, 10));
+        ASSERT_TRUE(canvas.append_stroke_point(x + 50.0, x + 50.0, 1.0, 20));
+        ASSERT_TRUE(canvas.end_stroke());
+    };
+    EXPECT_FALSE(session.has_unsaved_annotations(canvas));
+
+    DetectedDocument doc;
+    doc.file_path = "/tmp/pending.pptx";
+    doc.format = DocumentFormat::PPTX;
+    ASSERT_TRUE(session.set_document(doc, canvas, 800, 600, 0, 0, 800, 600));
+    EXPECT_FALSE(session.has_unsaved_annotations(canvas));
+
+    draw(10.0);
+    EXPECT_TRUE(session.has_unsaved_annotations(canvas));
+    session.mark_annotations_saved(canvas);
+    EXPECT_FALSE(session.has_unsaved_annotations(canvas));
+
+    // Cambiar de página no convierte en pendiente la tinta ya guardada.
+    session.switch_page(2, canvas, 800, 600, 0, 0, 800, 600);
+    EXPECT_FALSE(session.has_unsaved_annotations(canvas));
+    draw(100.0);
+    session.switch_page(1, canvas, 800, 600, 0, 0, 800, 600);
+    EXPECT_TRUE(session.has_unsaved_annotations(canvas));
+
+    session.mark_annotations_saved(canvas);
+    ASSERT_TRUE(canvas.clear_canvas());
+    EXPECT_FALSE(session.has_unsaved_annotations(canvas));
+}
+
+TEST(PresentationSessionTest, KeepsUnsavedInkOfOtherDocumentsUntilReturning) {
+    CanvasState canvas;
+    PresentationSession session;
+    canvas.set_tool(ToolType::PEN);
+    auto draw = [&](double x) {
+        ASSERT_TRUE(canvas.begin_stroke(x, x, 1.0, 10));
+        ASSERT_TRUE(canvas.append_stroke_point(x + 50.0, x + 50.0, 1.0, 20));
+        ASSERT_TRUE(canvas.end_stroke());
+    };
+    DetectedDocument first;
+    first.file_path = "/tmp/first.pptx";
+    first.format = DocumentFormat::PPTX;
+    DetectedDocument second = first;
+    second.file_path = "/tmp/second.pptx";
+
+    ASSERT_TRUE(session.set_document(first, canvas, 800, 600, 10, 20, 640, 360));
+    draw(10.0);
+    ASSERT_TRUE(session.set_document(second, canvas, 800, 600, 0, 0, 800, 600));
+    EXPECT_TRUE(canvas.strokes().empty());  // la tinta no pasa a otro documento
+    ASSERT_EQ(session.pending_documents(), std::vector<std::string>{first.file_path});
+    const auto parked = session.pending_session(first.file_path);
+    ASSERT_NE(parked, nullptr);
+    // Se conserva la geometría del documento al que pertenece.
+    EXPECT_EQ(parked->pages().at(1).ref_x, 10);
+    EXPECT_EQ(parked->pages().at(1).ref_w, 640);
+    session.clear_document();
+    EXPECT_EQ(session.pending_documents().size(), 1u);
+
+    ASSERT_TRUE(session.set_document(first, canvas, 800, 600, 10, 20, 640, 360));
+    EXPECT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_TRUE(session.has_unsaved_annotations(canvas));
+    EXPECT_TRUE(session.pending_documents().empty());
+
+    // Sin nada pendiente no se aparta ni se arrastra tinta.
+    session.mark_annotations_saved(canvas);
+    ASSERT_TRUE(session.set_document(second, canvas, 800, 600, 0, 0, 800, 600));
+    EXPECT_TRUE(session.pending_documents().empty());
+    EXPECT_TRUE(canvas.strokes().empty());
+    EXPECT_FALSE(session.has_unsaved_annotations(canvas));
 }
 
 TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {

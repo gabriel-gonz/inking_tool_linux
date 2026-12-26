@@ -180,8 +180,47 @@ void GlobalHotkeys::try_grab(HotkeyAction action, const std::string& combo) {
     }
 }
 
+void GlobalHotkeys::set_escape_guard(bool active) {
+    if (!dpy_ || active == (escape_guard_code_ != 0)) {
+        return;
+    }
+    const Window root = DefaultRootWindow(dpy_);
+    const unsigned int lock_masks[4] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask};
+    const KeyCode code = active ? XKeysymToKeycode(dpy_, XK_Escape) : escape_guard_code_;
+    if (code == 0) {
+        return;
+    }
+
+    if (active) {
+        g_grab_error_occurred = false;
+        int (*prev_handler)(Display*, XErrorEvent*) = XSetErrorHandler(grab_error_handler);
+        for (unsigned int lm : lock_masks) {
+            XGrabKey(dpy_, code, lm, root, False, GrabModeAsync, GrabModeAsync);
+        }
+        XSync(dpy_, False);
+        XSetErrorHandler(prev_handler);
+        if (!g_grab_error_occurred) {
+            escape_guard_code_ = code;
+            return;
+        }
+    }
+    for (unsigned int lm : lock_masks) {
+        XUngrabKey(dpy_, code, lm, root);
+    }
+    XSync(dpy_, False);
+    escape_guard_code_ = 0;
+}
+
+bool GlobalHotkeys::is_guarded_escape(const XKeyEvent& key_ev) const {
+    return escape_guard_code_ != 0 && key_ev.keycode == escape_guard_code_ &&
+           (key_ev.state & (ControlMask | Mod1Mask | ShiftMask | Mod4Mask)) == 0;
+}
+
 void GlobalHotkeys::ungrab_all() {
-    if (!dpy_) {
+    set_escape_guard(false);
+    // Sin atajos registrados no se toca la conexión: al salir, el destructor se
+    // ejecuta cuando la sesión X11 ya la ha cerrado.
+    if (!dpy_ || global_bindings_.empty()) {
         global_bindings_.clear();
         return;
     }

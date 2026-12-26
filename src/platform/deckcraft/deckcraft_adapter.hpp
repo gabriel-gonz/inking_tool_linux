@@ -30,6 +30,11 @@ class DeckCraftAdapter {
 public:
     [[nodiscard]] static std::optional<std::string> detect_active_pptx();
 
+    // std::nullopt si DeckCraft no responde.
+    [[nodiscard]] static std::optional<bool> is_document_open(const std::string& path);
+
+    [[nodiscard]] static bool is_presenting();
+
     [[nodiscard]] static bool query_selection(
         const std::string& expected_path,
         DeckCraftSlideSelection& selection);

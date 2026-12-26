@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -29,7 +31,7 @@ struct DetectedDocument {
     int win_h{0};
     std::string window_title;
     std::string window_class;
-    // Native window identity for host APIs (HWND on Windows); zero elsewhere.
+    // Native window identity: HWND on Windows, top-level client Window on X11.
     std::uintptr_t native_window_id{0};
 
     [[nodiscard]] bool valid() const noexcept {
@@ -103,6 +105,12 @@ public:
 
     void set_total_pages(int total_pages);
 
+    // Seguimiento de trazos pendientes de guardar. Solo cuentan los trazos
+    // nuevos: el exportador conserva las capas ya escritas en el archivo, así
+    // que borrar tinta guardada no es un cambio que se pueda persistir.
+    void mark_annotations_saved(const CanvasState& canvas);
+    [[nodiscard]] bool has_unsaved_annotations(const CanvasState& canvas) const;
+
     // Reconciles session indices with a freshly reloaded document sequence.
     // Pages beyond the new end are discarded and the visible canvas is updated.
     void reconcile_total_pages(int total_pages, CanvasState& canvas);
@@ -116,7 +124,25 @@ public:
 
     [[nodiscard]] std::filesystem::path annotated_output_path() const;
 
+    // Al cambiar de documento, los trazos sin guardar del anterior se apartan y
+    // se recuperan al volver a él.
+    [[nodiscard]] std::vector<std::string> pending_documents() const;
+    [[nodiscard]] std::shared_ptr<const PresentationSession> pending_session(
+        const std::string& path) const;
+    void discard_pending(const std::string& path);
+
 private:
+    struct Viewport {
+        int canvas_w{1};
+        int canvas_h{1};
+        int ref_x{0};
+        int ref_y{0};
+        int ref_w{0};
+        int ref_h{0};
+    };
+
+    void park_current(const CanvasState& canvas);
+
     // Applies the selected page identity and restores its saved ink to the canvas.
     void activate_page(int page, CanvasState& canvas);
 
@@ -126,6 +152,14 @@ private:
     std::map<int, PageAnnotations> pages_;
     std::vector<std::string> host_slide_ids_;
     std::string current_slide_id_;
+    std::set<std::string> saved_stroke_ids_;
+    // Geometría más reciente del documento activo.
+    Viewport view_{};
+    std::map<std::string, std::shared_ptr<const PresentationSession>> pending_;
+
+    // Trazos de todas las páginas; la actual se toma del lienzo.
+    [[nodiscard]] std::vector<std::string> annotation_stroke_ids(
+        const CanvasState& canvas) const;
 };
 
 [[nodiscard]] DocumentFormat detect_format_from_path(const std::string& path);

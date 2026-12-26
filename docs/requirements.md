@@ -32,6 +32,7 @@ Proporcionar una barra de anotación flotante sobre el escritorio, con trazos po
 | RF-13 | Insertar nueva diapositiva o página con atajos según aplicación activa. | Implementado |
 | RF-14 | Exportar anotaciones PDF/PPTX/PPTM. | Implementado; verificar en editores reales |
 | RF-15 | Exponer control externo D-Bus en Linux e IPC Win32. | Implementado |
+| RF-16 | Avisar de trazos sin guardar al iniciar o salir de la presentación, al cerrarla y al cerrar Mint Ink. | Implementado; ver límites en `usage.md` y cobertura en `testing.md` |
 
 ## Requisitos no funcionales
 

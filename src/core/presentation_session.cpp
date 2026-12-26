@@ -22,6 +22,7 @@ bool PresentationSession::set_document(const DetectedDocument& doc, CanvasState&
                                        int canvas_w, int canvas_h,
                                        int ref_x, int ref_y, int ref_w, int ref_h) {
     if (!doc.valid()) return false;
+    const Viewport view{canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h};
 
     if (document_.file_path == doc.file_path) {
         // Same document: update window geometry in case it moved/resized.
@@ -32,28 +33,71 @@ bool PresentationSession::set_document(const DetectedDocument& doc, CanvasState&
         document_.window_title = doc.window_title;
         document_.window_class = doc.window_class;
         document_.native_window_id = doc.native_window_id;
+        view_ = view;
         return false;
     }
 
-    if (document_.valid()) {
-        sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
+    const bool switching = document_.valid();
+    if (switching) park_current(canvas);
+    // Lo dibujado antes de detectar el primer documento pertenece a este; al
+    // cambiar de documento, la tinta visible es del anterior.
+    auto drawn = switching ? std::vector<VectorStroke>{} : canvas.strokes();
+
+    const auto parked = pending_session(doc.file_path);
+    if (parked) {
+        pending_.erase(doc.file_path);
+        auto others = std::move(pending_);
+        *this = *parked;
+        pending_ = std::move(others);
+        auto strokes = pages_[current_page_].strokes;
+        strokes.insert(strokes.end(), drawn.begin(), drawn.end());
+        canvas.replace_strokes(std::move(strokes));
+    } else {
+        pages_.clear();
+        host_slide_ids_.clear();
+        current_slide_id_.clear();
+        saved_stroke_ids_.clear();
+        current_page_ = 1;
+        total_pages_ = 0;
+        canvas.replace_strokes(std::move(drawn));
     }
 
     document_ = doc;
     if (document_.display_name.empty()) {
         document_.display_name = std::filesystem::path(document_.file_path).filename().string();
     }
-    pages_.clear();
-    host_slide_ids_.clear();
-    current_slide_id_.clear();
-    current_page_ = 1;
-    total_pages_ = 0;
+    view_ = view;
 
     // Preserve any strokes drawn right before detection attached to page 1.
-    if (!canvas.strokes().empty()) {
+    if (!parked && !canvas.strokes().empty()) {
         sync_current_page(canvas, canvas_w, canvas_h, ref_x, ref_y, ref_w, ref_h);
     }
     return true;
+}
+
+void PresentationSession::park_current(const CanvasState& canvas) {
+    sync_current_page(canvas, view_.canvas_w, view_.canvas_h,
+                      view_.ref_x, view_.ref_y, view_.ref_w, view_.ref_h);
+    if (!has_unsaved_annotations(canvas)) return;
+    auto copy = std::make_shared<PresentationSession>(*this);
+    copy->pending_.clear();
+    pending_[document_.file_path] = std::move(copy);
+}
+
+std::vector<std::string> PresentationSession::pending_documents() const {
+    std::vector<std::string> paths;
+    for (const auto& [path, session] : pending_) paths.push_back(path);
+    return paths;
+}
+
+std::shared_ptr<const PresentationSession> PresentationSession::pending_session(
+    const std::string& path) const {
+    const auto it = pending_.find(path);
+    return it == pending_.end() ? nullptr : it->second;
+}
+
+void PresentationSession::discard_pending(const std::string& path) {
+    pending_.erase(path);
 }
 
 void PresentationSession::clear_document() {
@@ -63,6 +107,33 @@ void PresentationSession::clear_document() {
     pages_.clear();
     host_slide_ids_.clear();
     current_slide_id_.clear();
+    saved_stroke_ids_.clear();
+}
+
+std::vector<std::string> PresentationSession::annotation_stroke_ids(
+    const CanvasState& canvas) const {
+    std::vector<std::string> ids;
+    if (!document_.valid()) return ids;
+    for (const auto& [number, annotations] : pages_) {
+        if (number == current_page_) continue;
+        for (const auto& stroke : annotations.strokes) ids.push_back(stroke.id);
+    }
+    for (const auto& stroke : canvas.strokes()) ids.push_back(stroke.id);
+    if (canvas.active_stroke().has_value() && !canvas.active_stroke()->points.empty()) {
+        ids.push_back(canvas.active_stroke()->id);
+    }
+    return ids;
+}
+
+void PresentationSession::mark_annotations_saved(const CanvasState& canvas) {
+    for (auto& id : annotation_stroke_ids(canvas)) saved_stroke_ids_.insert(std::move(id));
+}
+
+bool PresentationSession::has_unsaved_annotations(const CanvasState& canvas) const {
+    const auto ids = annotation_stroke_ids(canvas);
+    return std::any_of(ids.begin(), ids.end(), [&](const std::string& id) {
+        return saved_stroke_ids_.count(id) == 0;
+    });
 }
 
 void PresentationSession::activate_page(int page, CanvasState& canvas) {

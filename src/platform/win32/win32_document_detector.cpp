@@ -204,6 +204,24 @@ bool looks_like_known_document_editor(const std::string& title, const std::strin
 
 }  // namespace
 
+bool DocumentDetector::is_window_open(std::uintptr_t native_window_id) {
+    if (native_window_id == 0) return true;
+    return IsWindow(reinterpret_cast<HWND>(native_window_id)) != FALSE;
+}
+
+bool DocumentDetector::is_slideshow_visible() {
+    // Solo PowerPoint: su proyección usa una ventana de clase propia.
+    const HWND show = FindWindowW(L"screenClass", nullptr);
+    return show != nullptr && IsWindowVisible(show);
+}
+
+bool DocumentDetector::is_slideshow_focused() {
+    wchar_t window_class[32]{};
+    const HWND foreground = GetForegroundWindow();
+    return foreground != nullptr && GetClassNameW(foreground, window_class, 32) > 0 &&
+           std::wstring(window_class) == L"screenClass";
+}
+
 std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
     HWND own_canvas_win, HWND own_toolbar_win, std::string* diagnostic_out) {
     std::ostringstream diagnostic;

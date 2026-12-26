@@ -20,56 +20,56 @@ std::string to_lower_ascii(std::string value) {
         [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     return value;
 }
+
+std::optional<nlohmann::json> run_app_method(const char* method) {
+    gchar* argv[] = {
+        const_cast<gchar*>("deckcraft-cli"),
+        const_cast<gchar*>("app"),
+        const_cast<gchar*>("--port"),
+        const_cast<gchar*>("7979"),
+        const_cast<gchar*>("--method"),
+        const_cast<gchar*>(method),
+        const_cast<gchar*>("{}"),
+        nullptr
+    };
+    gchar* stdout_text = nullptr;
+    gchar* stderr_text = nullptr;
+    gint wait_status = 0;
+    GError* error = nullptr;
+    const gboolean spawned = g_spawn_sync(
+        nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr,
+        &stdout_text, &stderr_text, &wait_status, &error);
+    if (!spawned) {
+        if (error) g_error_free(error);
+        g_free(stdout_text);
+        g_free(stderr_text);
+        return std::nullopt;
+    }
+
+    GError* status_error = nullptr;
+    const gboolean exited_ok = g_spawn_check_wait_status(wait_status, &status_error);
+    if (!exited_ok) {
+        if (status_error) g_error_free(status_error);
+        g_free(stdout_text);
+        g_free(stderr_text);
+        return std::nullopt;
+    }
+    g_free(stderr_text);
+
+    std::optional<nlohmann::json> result;
+    try {
+        if (stdout_text && *stdout_text) {
+            result = nlohmann::json::parse(stdout_text);
+        }
+    } catch (const nlohmann::json::exception&) {
+        result = std::nullopt;
+    }
+    g_free(stdout_text);
+    return result;
+}
 }  // namespace
 
 std::optional<std::string> DeckCraftAdapter::detect_active_pptx() {
-    auto run_app_method = [](const char* method) -> std::optional<nlohmann::json> {
-        gchar* argv[] = {
-            const_cast<gchar*>("deckcraft-cli"),
-            const_cast<gchar*>("app"),
-            const_cast<gchar*>("--port"),
-            const_cast<gchar*>("7979"),
-            const_cast<gchar*>("--method"),
-            const_cast<gchar*>(method),
-            const_cast<gchar*>("{}"),
-            nullptr
-        };
-        gchar* stdout_text = nullptr;
-        gchar* stderr_text = nullptr;
-        gint wait_status = 0;
-        GError* error = nullptr;
-        const gboolean spawned = g_spawn_sync(
-            nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr,
-            &stdout_text, &stderr_text, &wait_status, &error);
-        if (!spawned) {
-            if (error) g_error_free(error);
-            g_free(stdout_text);
-            g_free(stderr_text);
-            return std::nullopt;
-        }
-
-        GError* status_error = nullptr;
-        const gboolean exited_ok = g_spawn_check_wait_status(wait_status, &status_error);
-        if (!exited_ok) {
-            if (status_error) g_error_free(status_error);
-            g_free(stdout_text);
-            g_free(stderr_text);
-            return std::nullopt;
-        }
-        g_free(stderr_text);
-
-        std::optional<nlohmann::json> result;
-        try {
-            if (stdout_text && *stdout_text) {
-                result = nlohmann::json::parse(stdout_text);
-            }
-        } catch (const nlohmann::json::exception&) {
-            result = std::nullopt;
-        }
-        g_free(stdout_text);
-        return result;
-    };
-
     const auto ui = run_app_method("ui.inspect");
     const auto document = run_app_method("document.inspect");
     if (!ui || !document || !ui->is_object() || !document->is_object()) {
@@ -116,6 +116,26 @@ std::optional<std::string> DeckCraftAdapter::detect_active_pptx() {
     const auto canonical = std::filesystem::weakly_canonical(active, ec);
     return ec ? std::optional<std::string>(active.string())
               : std::optional<std::string>(canonical.string());
+}
+
+std::optional<bool> DeckCraftAdapter::is_document_open(const std::string& path) {
+    const auto ui = run_app_method("ui.inspect");
+    if (!ui || !ui->is_object()) return std::nullopt;
+    const auto docs = ui->find("documents");
+    if (docs == ui->end() || !docs->is_array()) return std::nullopt;
+
+    std::error_code ec;
+    const auto expected = std::filesystem::weakly_canonical(path, ec);
+    for (const auto& item : *docs) {
+        if (!item.is_object()) continue;
+        const auto item_path = item.find("path");
+        if (item_path == item.end() || !item_path->is_string()) continue;
+        std::error_code item_ec;
+        const auto listed = std::filesystem::weakly_canonical(
+            item_path->get<std::string>(), item_ec);
+        if (!ec && !item_ec && listed == expected) return true;
+    }
+    return false;
 }
 
 bool DeckCraftAdapter::save_active_pptx(
@@ -411,6 +431,10 @@ std::optional<int> projected_slide_index() {
     return slide->get<int>();
 }
 }  // namespace
+
+bool DeckCraftAdapter::is_presenting() {
+    return projected_slide_index().has_value();
+}
 
 bool DeckCraftAdapter::query_selection(
     const std::string& expected_path, DeckCraftSlideSelection& selection) {

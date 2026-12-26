@@ -27,9 +27,33 @@ La barra flotante ofrece herramientas de anotación (lápiz, resaltador, borrado
 
 ## Modo presentación
 
-El botón de presentación se muestra cuando se detecta un documento PPTX. Clic izquierdo inicia desde el principio; clic derecho intenta iniciar desde la diapositiva actual; un segundo clic sale con Esc. En ONLYOFFICE se usa Ctrl+F5 y se inicia desde la primera diapositiva, porque el editor no ofrece el mismo atajo para iniciar desde la actual.
+El botón de presentación se muestra cuando se detecta un documento PPTX. Clic izquierdo inicia desde el principio; clic derecho intenta iniciar desde la diapositiva actual; durante la proyección, un clic sale con Esc. En ONLYOFFICE se usa Ctrl+F5 y se inicia desde la primera diapositiva, porque el editor no ofrece el mismo atajo para iniciar desde la actual.
 
 La aplicación solo envía estas teclas si la ventana enfocada pertenece a PowerPoint, ONLYOFFICE, Impress o DeckCraft.
+
+## Aviso de trazos sin guardar
+
+Solo aparece si hay trazos nuevos sin guardar en la presentación.
+
+| Situación | Cuándo aparece | Opciones |
+|---|---|---|
+| Iniciar la presentación desde la barra | Antes de iniciar | Guardar / Continuar sin guardar / Cancelar |
+| Iniciarla con el teclado o con el botón del editor | Ya sobre la proyección, visible para el público | Guardar / Continuar sin guardar |
+| Salir con Esc o con la barra | Antes de salir | Guardar / Salir sin guardar / Cancelar |
+| Salir con un botón o menú del editor, o al acabar las diapositivas | Después de salir | Guardar / Ahora no |
+| Cerrar la presentación | Después de cerrarse; se guarda directamente en el archivo | Guardar / Descartar |
+| Cerrar Mint Ink | Antes de cerrar, una vez por presentación pendiente | Guardar / Salir sin guardar / Cancelar |
+
+Al salir con «Guardar», primero se abandona la proyección y después se guarda en el editor. Mientras la proyección tiene el foco y hay trazos pendientes, Mint Ink retiene la tecla Esc para poder preguntar.
+
+Al cambiar a otra presentación, los trazos sin guardar se conservan en memoria, se notifica y vuelven al regresar a ella.
+
+Limitaciones:
+
+- El inicio y la salida se detectan porque la proyección ocupa la pantalla completa. Un editor puesto en pantalla completa puede tomarse como una presentación.
+- En Windows, solo se reconoce la proyección de PowerPoint.
+- Borrar tinta ya guardada no cuenta como pendiente: el exportador conserva las capas anteriores.
+- Apagar o cerrar la sesión con Mint Ink abierta no muestra aviso, y los trazos sin guardar se pierden.
 
 ## Nueva diapositiva / nueva página
 
