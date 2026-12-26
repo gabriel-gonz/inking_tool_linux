@@ -98,7 +98,7 @@ bool parse_slide_request(const std::string& request, int& slide_index,
     if (token_text != kToken || index_text.empty() || ids_text.empty()) return false;
     char* end_ptr = nullptr;
     const long value = std::strtol(index_text.c_str(), &end_ptr, 10);
-    if (!end_ptr || *end_ptr != '\\0' || value < 0 || value > 10000) return false;
+    if (!end_ptr || *end_ptr != '\0' || value < 0 || value > 10000) return false;
     slide_ids.clear();
     std::size_t ids_start = 0;
     while (ids_start <= ids_text.size()) {
@@ -177,15 +177,15 @@ gboolean OnlyOfficePluginBridge::on_incoming(
             input, buffer + total, kMaxRequestBytes - total, nullptr, &error);
         if (count <= 0) break;
         total += static_cast<gsize>(count);
-        buffer[total] = '\\0';
-        if (std::string(buffer, total).find("\\r\\n\\r\\n") != std::string::npos) break;
+        buffer[total] = '\0';
+        if (std::string(buffer, total).find("\r\n\r\n") != std::string::npos) break;
     }
     if (error) {
         g_error_free(error);
         respond(connection, "400 Bad Request", "read-error");
         return TRUE;
     }
-    if (total == 0 || std::string(buffer, total).find("\\r\\n\\r\\n") == std::string::npos) {
+    if (total == 0 || std::string(buffer, total).find("\r\n\r\n") == std::string::npos) {
         respond(connection, "400 Bad Request", "incomplete-request");
         return TRUE;
     }
