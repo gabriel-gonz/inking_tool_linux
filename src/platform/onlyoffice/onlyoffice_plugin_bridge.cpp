@@ -1,5 +1,7 @@
 #include "platform/onlyoffice/onlyoffice_plugin_bridge.hpp"
 
+#include "core/plugin_origin.hpp"
+
 #ifndef _WIN32
 
 #include <algorithm>
@@ -14,7 +16,6 @@ namespace {
 constexpr guint16 kPort = 17643;
 constexpr const char* kToken = "mint-ink-onlyoffice-slide-sync-v1";
 constexpr gssize kMaxRequestBytes = 65536;
-constexpr const char* kAllowedOrigin = "null";
 
 std::string header_value(const std::string& request, const std::string& name) {
     const auto first_end = request.find("\r\n");
@@ -39,18 +40,18 @@ std::string header_value(const std::string& request, const std::string& name) {
 }
 
 bool trusted_browser_request(const std::string& request) {
-    // The ONLYOFFICE plugin iframe uses an opaque ("null") origin. A wildcard
-    // CORS policy would let arbitrary websites attempt to drive this localhost
-    // service. Host validation also rejects DNS-rebinding hostnames.
+    // Lista cerrada de orígenes: un CORS con comodín permitiría que cualquier
+    // sitio web manejara este servicio local. Validar Host además rechaza
+    // nombres usados para DNS rebinding.
     return header_value(request, "host") == "127.0.0.1:17643" &&
-           header_value(request, "origin") == kAllowedOrigin;
+           is_trusted_plugin_origin(header_value(request, "origin"));
 }
 
 void respond(GSocketConnection* connection, const char* status,
-             const char* body = "", bool allow_plugin_origin = false) {
+             const char* body = "", const std::string& allowed_origin = {}) {
     std::string response = std::string("HTTP/1.1 ") + status + "\r\n";
-    if (allow_plugin_origin) {
-        response += "Access-Control-Allow-Origin: null\r\n";
+    if (!allowed_origin.empty()) {
+        response += "Access-Control-Allow-Origin: " + allowed_origin + "\r\n";
         response += "Vary: Origin\r\n";
         response += "Access-Control-Allow-Methods: GET, OPTIONS\r\n";
         response += "Access-Control-Allow-Headers: Content-Type\r\n";
@@ -71,7 +72,8 @@ void respond(GSocketConnection* connection, const char* status,
 }
 
 bool parse_slide_request(const std::string& request, int& slide_index,
-                         std::vector<std::string>& slide_ids) {
+                         std::vector<std::string>& slide_ids, bool& from_slideshow,
+                         bool& is_heartbeat) {
     const auto line_end = request.find("\r\n");
     if (line_end == std::string::npos) return false;
     const std::string line = request.substr(0, line_end);
@@ -80,7 +82,7 @@ bool parse_slide_request(const std::string& request, int& slide_index,
     const auto query_end = line.find(' ', query_start);
     if (query_start == std::string::npos || query_end == std::string::npos) return false;
     const std::string query = line.substr(query_start + 1, query_end - query_start - 1);
-    std::string index_text, token_text, ids_text;
+    std::string index_text, token_text, ids_text, show_text, heartbeat_text;
     std::size_t start = 0;
     while (start <= query.size()) {
         const auto end = query.find('&', start);
@@ -91,6 +93,8 @@ bool parse_slide_request(const std::string& request, int& slide_index,
             if (key == "index") index_text = value;
             if (key == "token") token_text = value;
             if (key == "ids") ids_text = value;
+            if (key == "show") show_text = value;
+            if (key == "hb") heartbeat_text = value;
         }
         if (end == std::string::npos) break;
         start = end + 1;
@@ -113,6 +117,8 @@ bool parse_slide_request(const std::string& request, int& slide_index,
     if (slide_ids.empty() || static_cast<std::size_t>(value) >= slide_ids.size()) return false;
     if (std::set<std::string>(slide_ids.begin(), slide_ids.end()).size() != slide_ids.size()) return false;
     slide_index = static_cast<int>(value);
+    from_slideshow = show_text == "1";
+    is_heartbeat = heartbeat_text == "1";
     return true;
 }
 }  // namespace
@@ -196,20 +202,24 @@ gboolean OnlyOfficePluginBridge::on_incoming(
         return TRUE;
     }
 
+    // Ya validado contra la lista cerrada: se puede devolver tal cual.
+    const std::string origin = header_value(request, "origin");
     if (request.rfind("OPTIONS ", 0) == 0) {
-        respond(connection, "204 No Content", "", true);
+        respond(connection, "204 No Content", "", origin);
         return TRUE;
     }
 
     int slide_index = -1;
     std::vector<std::string> slide_ids;
-    if (!parse_slide_request(request, slide_index, slide_ids)) {
-        respond(connection, "403 Forbidden", "invalid-request", true);
+    bool from_slideshow = false;
+    bool is_heartbeat = false;
+    if (!parse_slide_request(request, slide_index, slide_ids, from_slideshow, is_heartbeat)) {
+        respond(connection, "403 Forbidden", "invalid-request", origin);
         return TRUE;
     }
 
-    if (self->handler_) self->handler_(slide_index, slide_ids);
-    respond(connection, "200 OK", "slide-accepted", true);
+    if (self->handler_) self->handler_(slide_index, slide_ids, from_slideshow, is_heartbeat);
+    respond(connection, "200 OK", "slide-accepted", origin);
     return TRUE;
 }
 

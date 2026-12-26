@@ -51,6 +51,12 @@ public:
         const uint8_t* data, int src_w, int src_h, int stride_bytes,
         double min_ncc = 0.72) const;
 
+    // Proyección a pantalla completa: la diapositiva llena el monitor, centrada
+    // y con franjas si la proporción no coincide. Prueba 16:9, 16:10 y 4:3.
+    [[nodiscard]] std::optional<int> match_page_fullscreen(
+        const uint8_t* data, int src_w, int src_h, int stride_bytes,
+        double min_ncc = 0.65) const;
+
     [[nodiscard]] static double compute_ncc(const GrayThumbnail& a, const GrayThumbnail& b);
 
 private:

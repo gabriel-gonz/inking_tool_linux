@@ -222,6 +222,8 @@ int main(int argc, char** argv) {
     gint64 visual_match_suspended_until_ms = 0;
 #ifndef _WIN32
     bool onlyoffice_plugin_event_received = false;
+    // El complemento informa la proyección; no hace falta comparar capturas.
+    bool onlyoffice_show_event_received = false;
 #endif
 
     auto visual_match_suspended = [&]() {
@@ -787,7 +789,10 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
         // Plugin events belong to a specific open document. Do not let an
         // event from a previous deck permanently disable visual fallback.
-        if (is_new_doc) onlyoffice_plugin_event_received = false;
+        if (is_new_doc) {
+            onlyoffice_plugin_event_received = false;
+            onlyoffice_show_event_received = false;
+        }
 #endif
 
         // Keep the visual page indexer synchronized for hosts that rely on
@@ -913,11 +918,11 @@ int main(int argc, char** argv) {
                 mint_ink::identify_presentation_host(detected->window_title, {}) ==
                     mint_ink::FocusedApp::ONLYOFFICE ||
                 onlyoffice_slideshow_active;
-            // The plugin is authoritative while editing, but its editor event
-            // is not guaranteed to track the separate slideshow window.
-            // Keep visual matching active during presentation mode.
+            // The plugin is authoritative while editing. In presentation mode,
+            // visual matching stays active until it reports a slideshow event
+            // (older installed versions of the plugin never do).
             if (is_onlyoffice_window && onlyoffice_plugin_event_received &&
-                !onlyoffice_slideshow_active) {
+                (!onlyoffice_slideshow_active || onlyoffice_show_event_received)) {
                 sync_presentation_status(true, is_pptx_document(), current_document_name());
                 return;
             }
@@ -930,8 +935,15 @@ int main(int argc, char** argv) {
 
             // La geometría adaptativa se usa solo para ONLYOFFICE.
             // Las demás aplicaciones conservan la comparación de ventana anterior.
-            const mint_ink::MonitorRect capture_rect{
-                mon.name, mon.x + rx, mon.y + ry, rw, rh, mon.primary};
+            // En proyección la diapositiva ocupa el monitor entero.
+            bool fullscreen_projection = false;
+#ifndef _WIN32
+            fullscreen_projection = onlyoffice_slideshow_active;
+#endif
+            const mint_ink::MonitorRect capture_rect = fullscreen_projection
+                ? mon
+                : mint_ink::MonitorRect{
+                      mon.name, mon.x + rx, mon.y + ry, rw, rh, mon.primary};
             cairo_surface_t* capture = platform_session.capture_root_rect(capture_rect);
             if (capture) {
                 cairo_surface_flush(capture);
@@ -940,7 +952,10 @@ int main(int argc, char** argv) {
                 const int capture_h = cairo_image_surface_get_height(capture);
                 const int stride = cairo_image_surface_get_stride(capture);
                 std::optional<int> matched;
-                if (is_onlyoffice) {
+                if (fullscreen_projection) {
+                    matched = page_matcher.match_page_fullscreen(
+                        pixels, capture_w, capture_h, stride);
+                } else if (is_onlyoffice) {
                     matched = page_matcher.match_page_in_capture(
                         pixels, capture_w, capture_h, stride);
                 } else {
@@ -1808,8 +1823,15 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
     mint_ink::OnlyOfficeAdapter onlyoffice_adapter;
     if (onlyoffice_adapter.start([&](int slide_index_zero_based,
-                                                        const std::vector<std::string>& slide_ids) {
-            auto* task = new std::function<void()>([&, slide_index_zero_based, slide_ids]() {
+                                                        const std::vector<std::string>& slide_ids,
+                                                        bool from_slideshow, bool is_heartbeat) {
+            auto* task = new std::function<void()>([&, slide_index_zero_based, slide_ids, from_slideshow, is_heartbeat]() {
+                // El latido solo sirve para recuperar un estado que falta.
+                if (is_heartbeat &&
+                    (onlyoffice_plugin_event_received || !presentation.has_document())) {
+                    return;
+                }
+                if (from_slideshow) onlyoffice_show_event_received = true;
                 const int target_page = slide_index_zero_based + 1;
                 std::cerr << "Mint Ink: evento del plugin ONLYOFFICE recibido; índice="
                           << slide_index_zero_based << ", diapositiva=" << target_page

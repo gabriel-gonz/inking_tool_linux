@@ -39,7 +39,7 @@ El issue [#8](https://github.com/gabriel-gonz/inking_tool_linux/issues/8) inform
 
 ### Seguridad del puente
 
-Escucha solo en loopback IPv4, puerto 17643. Comprueba Host `127.0.0.1:17643` y Origin `null`, tiene límite de 64 KiB y timeout de socket. El token de protocolo estático en el plugin es público, no secreto; Origin opaco y CORS son defensa en profundidad, no autenticación robusta. Nonce de sesión/anti-replay sigue diferido.
+Escucha solo en loopback IPv4, puerto 17643. Comprueba Host `127.0.0.1:17643` y Origin `file://` (el que envía Desktop Editors) o `null`, tiene límite de 64 KiB y timeout de socket. El token de protocolo estático en el plugin es público, no secreto; la validación de origen y CORS son defensa en profundidad, no autenticación robusta. Nonce de sesión/anti-replay sigue diferido.
 
 ## DeckCraft (Linux)
 
@@ -70,3 +70,10 @@ No cerrar #8 solo porque CI pase. Reproducir en editores reales:
 - DeckCraft: edición, selección de miniatura, inserción/reordenamiento si aplica.
 - Comprobar que el trazo vuelve con su diapositiva, no queda en la siguiente ni desaparece.
 - Registrar versión del editor, sistema, modo, secuencia y logs del plugin/CLI.
+
+## Seguimiento durante la presentación
+
+- **ONLYOFFICE:** el complemento escucha `onSlideShowSlideChanged` y `onSlideShowEnd` y marca esos avisos con `show=1`. El reconocimiento visual solo actúa si la versión instalada del complemento no los envía.
+- **DeckCraft:** durante la proyección, `document.inspect` conserva la selección del editor; la diapositiva proyectada se lee de `ui.inspect` (`showing.slide`).
+- **Identidad en ONLYOFFICE:** se usa el ID interno de la diapositiva, que no cambia al editarla. Antes se usaba su primer objeto o una huella del contenido, y editarla hacía perder los trazos.
+- **Latido:** el complemento repite cada segundo su último estado (`hb=1`). La barra solo lo usa si aún no recibió ningún aviso para ese documento, por ejemplo al abrirse después que ONLYOFFICE.

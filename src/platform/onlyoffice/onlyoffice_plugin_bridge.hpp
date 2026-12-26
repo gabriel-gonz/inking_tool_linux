@@ -14,7 +14,9 @@ namespace mint_ink {
  */
 class OnlyOfficePluginBridge {
 public:
-    using SlideChangedHandler = std::function<void(int, const std::vector<std::string>&)>;
+    using SlideChangedHandler = std::function<void(
+        int, const std::vector<std::string>&, bool from_slideshow,
+        bool is_heartbeat)>;
 
     OnlyOfficePluginBridge() = default;
     ~OnlyOfficePluginBridge();

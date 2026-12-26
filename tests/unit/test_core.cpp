@@ -3,6 +3,7 @@
 #include "core/document_title_parser.hpp"
 #include "core/eraser.hpp"
 #include "core/path_sanitizer.hpp"
+#include "core/plugin_origin.hpp"
 #include "core/presentation_session.hpp"
 #include "core/presentation_host.hpp"
 #include "core/presentation_viewport.hpp"
@@ -872,3 +873,38 @@ TEST(VisualPageMatcherTest, MatchesClosestPageThumbnail) {
 }  // namespace
 }  // namespace mint_ink
 
+
+TEST(PluginOriginTest, AcceptsDesktopEditorsOriginsAndRejectsWebPages) {
+    // ONLYOFFICE Desktop Editors envía «file://» desde el complemento instalado.
+    EXPECT_TRUE(mint_ink::is_trusted_plugin_origin("file://"));
+    EXPECT_TRUE(mint_ink::is_trusted_plugin_origin("null"));
+    EXPECT_FALSE(mint_ink::is_trusted_plugin_origin(""));
+    EXPECT_FALSE(mint_ink::is_trusted_plugin_origin("https://example.com"));
+    EXPECT_FALSE(mint_ink::is_trusted_plugin_origin("http://127.0.0.1:17643"));
+}
+
+TEST(VisualPageMatcherTest, FullscreenProjectionIgnoresLetterboxBars) {
+    // Diapositiva 16:9 de 320x180 proyectada en un monitor 320x200.
+    auto slide = [](int w, int h, int screen_h, bool left_block) {
+        std::vector<uint8_t> px(static_cast<std::size_t>(w) * screen_h * 4, 0);
+        const int top = (screen_h - h) / 2;
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const bool dark = left_block ? x < w / 4 : (x > w / 2 && y > h / 3);
+                const std::size_t o = (static_cast<std::size_t>(y + top) * w + x) * 4;
+                px[o] = px[o + 1] = px[o + 2] = dark ? 40 : 255;
+            }
+        }
+        return px;
+    };
+    const auto one = slide(320, 180, 180, true);
+    const auto two = slide(320, 180, 180, false);
+    mint_ink::VisualPageMatcher matcher;
+    matcher.set_thumbnails({mint_ink::VisualPageMatcher::downsample_bgra(one.data(), 320, 180, 1280),
+                            mint_ink::VisualPageMatcher::downsample_bgra(two.data(), 320, 180, 1280)});
+
+    const auto first = slide(320, 180, 200, true);
+    const auto second = slide(320, 180, 200, false);
+    EXPECT_EQ(matcher.match_page_fullscreen(first.data(), 320, 200, 1280), std::optional<int>(1));
+    EXPECT_EQ(matcher.match_page_fullscreen(second.data(), 320, 200, 1280), std::optional<int>(2));
+}

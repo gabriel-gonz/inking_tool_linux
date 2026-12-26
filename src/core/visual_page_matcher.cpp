@@ -103,6 +103,38 @@ std::optional<int> VisualPageMatcher::match_page(const GrayThumbnail& capture, d
 }
 
 
+std::optional<int> VisualPageMatcher::match_page_fullscreen(
+    const uint8_t* data, int src_w, int src_h, int stride_bytes,
+    double min_ncc) const {
+    if (!data || src_w <= 0 || src_h <= 0 || stride_bytes < src_w * 4) {
+        return std::nullopt;
+    }
+
+    double best_score = min_ncc;
+    int best_page = -1;
+    constexpr double aspects[] = {16.0 / 9.0, 16.0 / 10.0, 4.0 / 3.0};
+    for (double aspect : aspects) {
+        int crop_w = src_w;
+        int crop_h = static_cast<int>(src_w / aspect + 0.5);
+        if (crop_h > src_h) {
+            crop_h = src_h;
+            crop_w = static_cast<int>(src_h * aspect + 0.5);
+        }
+        const uint8_t* origin = data +
+            static_cast<std::size_t>((src_h - crop_h) / 2) * stride_bytes +
+            static_cast<std::size_t>((src_w - crop_w) / 2) * 4;
+        const auto candidate = downsample_bgra(origin, crop_w, crop_h, stride_bytes);
+        for (std::size_t i = 0; i < thumbnails_.size(); ++i) {
+            const double score = compute_ncc(candidate, thumbnails_[i]);
+            if (score > best_score) {
+                best_score = score;
+                best_page = static_cast<int>(i) + 1;
+            }
+        }
+    }
+    return best_page > 0 ? std::optional<int>(best_page) : std::nullopt;
+}
+
 std::optional<int> VisualPageMatcher::match_page_in_capture(
     const uint8_t* data, int src_w, int src_h, int stride_bytes,
     double min_ncc) const {

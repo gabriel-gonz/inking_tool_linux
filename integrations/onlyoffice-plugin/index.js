@@ -6,6 +6,8 @@
   let eventMode = "not-registered";
   let requestInProgress = false;
   let pendingIndex = null;
+  let inSlideShow = false;
+  let lastUrl = null;
   function showStatus(message) { detailElement.textContent = message; }
   function collectSlideState(requestedIndex) {
     if (requestInProgress) { pendingIndex = requestedIndex; return; }
@@ -27,12 +29,30 @@
         }
         return (hash >>> 0).toString(16).padStart(8, "0");
       }
+      // El ID interno de la diapositiva no cambia al editarla, pero la API no lo
+      // expone y su propiedad está minificada: se localiza por su forma
+      // («1456» o «1_23»), presente y única en todas las diapositivas.
+      function findSlideIdKey() {
+        const first = slides[0] && slides[0].Slide;
+        if (!first) return null;
+        for (const key of Object.keys(first)) {
+          const seen = new Set();
+          for (const slide of slides) {
+            const value = slide.Slide && slide.Slide[key];
+            if (typeof value !== "string" || !/^\d+(_\d+)?$/.test(value)) break;
+            seen.add(value);
+          }
+          if (seen.size === slides.length) return key;
+        }
+        return null;
+      }
+      const slideIdKey = findSlideIdKey();
       const ids = [];
       const occurrences = Object.create(null);
       for (let i = 0; i < slides.length; i += 1) {
         const slide = slides[i];
-        let identity = "";
-        try {
+        let identity = slideIdKey ? "slide-" + slide.Slide[slideIdKey] : "";
+        if (!identity) try {
           if (typeof slide.GetInternalId === "function") {
             const value = slide.GetInternalId();
             if (value !== null && value !== undefined && String(value)) identity = "slide-" + String(value);
@@ -82,7 +102,9 @@
       slideElement.textContent = "Diapositiva " + (index + 1);
       const url = "http://127.0.0.1:17643/slide?index=" + index +
         "&ids=" + state.slideIds.map((id) => encodeURIComponent(id)).join(",") +
-        "&token=mint-ink-onlyoffice-slide-sync-v1";
+        "&token=mint-ink-onlyoffice-slide-sync-v1" +
+        (inSlideShow ? "&show=1" : "");
+      lastUrl = url;
       console.info("[Mint Ink] Secuencia ONLYOFFICE:", {
         slideIndex: index, slideCount: state.slideIds.length,
         slideIds: state.slideIds, eventCount, eventMode
@@ -111,7 +133,25 @@
       }
     });
   }
+  // Mint Ink puede abrirse después que el documento o reiniciarse. Repetir el
+  // último estado (hb=1) le permite recuperarlo; si ya está al día, lo ignora.
+  function sendHeartbeat() {
+    if (!lastUrl || requestInProgress || document.hidden) return;
+    fetch(lastUrl + "&hb=1", { method: "GET", mode: "cors", cache: "no-store" }).catch(() => {});
+  }
+  // La proyección tiene sus propios eventos; el índice del editor no se mueve.
+  function onSlideShowSlideChanged(data) {
+    const index = data && data.slideIndex;
+    if (!Number.isInteger(index) || index < 0) return;
+    inSlideShow = true;
+    collectSlideState(index);
+  }
+  function onSlideShowEnd() {
+    inSlideShow = false;
+    collectSlideState(null);
+  }
   function onCurrentSlideChanged(index) {
+    if (inSlideShow) return;
     if (typeof index !== "number" || !Number.isInteger(index) || index < 0) {
       showStatus("ONLYOFFICE envió un índice no válido: " + String(index)); return;
     }
@@ -131,12 +171,19 @@
       eventMode = "event_onChangeCurrentSlide";
       this.event_onChangeCurrentSlide = onCurrentSlideChanged;
     }
+    if (typeof this.attachEditorEvent === "function") {
+      this.attachEditorEvent("onSlideShowSlideChanged", onSlideShowSlideChanged);
+      this.attachEditorEvent("onSlideShowEnd", onSlideShowEnd);
+    }
     collectSlideState(null);
+    setInterval(sendHeartbeat, 1000);
   };
   window.Asc.plugin.button = function () {};
   window.Asc.plugin.onDestroy = function () {
     if (typeof this.detachEditorEvent === "function" && eventMode === "attachEditorEvent") {
       this.detachEditorEvent("onChangeCurrentSlide");
+      this.detachEditorEvent("onSlideShowSlideChanged");
+      this.detachEditorEvent("onSlideShowEnd");
     }
   };
 })();
