@@ -50,7 +50,7 @@ Si aparece un error de conexión, comprueba que Mint Ink está ejecutándose y q
 
 ## Seguridad y privacidad
 
-El puente escucha exclusivamente en `127.0.0.1`, valida Host y Origin y restringe CORS al origen opaco `null` utilizado por el contexto local del complemento. El identificador de protocolo incluido en el complemento es estático y no es una credencial secreta. El puente recibe únicamente metadatos de diapositivas, no contenido de documentos ni trazos.
+El puente escucha exclusivamente en `127.0.0.1`, valida Host y Origin y evita CORS comodín. El complemento utiliza un origen opaco (`null`); por ello esta comprobación no constituye autenticación fuerte y no debe considerarse protección completa frente a páginas web maliciosas que creen contextos sandboxed. El identificador de protocolo incluido en el complemento es estático y público, no una credencial secreta. El puente recibe únicamente metadatos de diapositivas, no contenido de documentos ni trazos. La autenticación con nonce de sesión sigue siendo una mejora pendiente antes de tratar este servicio como una frontera de seguridad.
 
 ## Limitaciones
 
