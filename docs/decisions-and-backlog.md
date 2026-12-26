@@ -1,0 +1,53 @@
+# Decisiones, hallazgos y backlog
+
+## ADR-001 — Core neutral con adaptadores de host
+
+**Estado:** Aceptada.
+
+La lógica de anotaciones, sesión e identidad se mantiene en `src/core`; los adaptadores encapsulan APIs específicas. Es una separación de tipo Adapter. No se afirma que exista una Factory o Strategy formal para todo el sistema.
+
+**Consecuencia:** una corrección de reconciliación debe vivir en core y no duplicarse en cada editor.
+
+## ADR-002 — Identidad estable sobre índice mutable
+
+**Estado:** Aceptada.
+
+Cuando el editor proporciona IDs válidos, la sesión reconcilia las anotaciones al cambiar el orden de diapositivas. Secuencias inválidas no deben usarse para reasignar trazos.
+
+**Consecuencia:** los tests del core no sustituyen pruebas de entrega real de IDs por los editores.
+
+## ADR-003 — Exportación raster en OOXML
+
+**Estado:** Aceptada para el alcance actual.
+
+PPTX/PPTM recibe imágenes PNG que representan los trazos. La edición vectorial individual queda fuera del alcance actual.
+
+## ADR-004 — Confirmación de guardado específica por editor
+
+**Estado:** Aceptada.
+
+DeckCraft puede comprobar `dirty=false` para el mismo documento. ONLYOFFICE no expone una API local soportada para dirty/ack; el adaptador comprueba estabilidad del archivo y recuento de diapositivas, lo cual es una garantía más débil. PowerPoint usa COM.
+
+## Hallazgos de la revisión actual
+
+1. **Versión corregida:** CMake, CPack y scripts de empaquetado declaran/consumen 1.3.0. La documentación previa que decía 1.2.0 estaba desactualizada.
+2. **ONLYOFFICE plugin:** README ya describe plugin, puerto 17643, identidades, instalación y límites de seguridad/guardado.
+3. **Puente ONLYOFFICE:** loopback IPv4, Host/Origin, tamaño máximo de petición y timeout; token estático no es autenticación robusta.
+4. **DeckCraft:** las llamadas usan explícitamente `--port 7979`; el adaptador valida documento activo, guarda, espera dirty=false y restaura overlays desde backup.
+5. **Regresión funcional:** el issue [#8](https://github.com/gabriel-gonz/inking_tool_linux/issues/8) sigue abierto. ONLYOFFICE falla al sincronizar trazos en edición y presentación; DeckCraft falla en edición. El PR #7 no resolvió las pruebas reales.
+6. **CI:** ejecución #13 del commit de release en progreso al auditar; Linux success, Windows in_progress. Consultar Actions para el resultado final.
+7. **Licencia:** no se encontró archivo LICENSE en el árbol auditado; confirmar antes de redistribuir.
+
+## Backlog vigente
+
+1. **Resolver issue #8:** reproducir y corregir sincronización real ONLYOFFICE y DeckCraft, con pruebas de regresión en las aplicaciones instaladas. No alterar el comportamiento validado de PowerPoint.
+2. **ONLYOFFICE security hardening:** evaluar nonce de sesión y protección anti-replay; token actual es estático y público, Origin null no autentica.
+3. **ONLYOFFICE save acknowledgement:** investigar mecanismo más fiable de confirmación; estabilidad + slide count no prueban que todas las ediciones se hayan guardado.
+4. **PowerPoint COM release timing:** medir liberación individual de `target_slides`, `page_setup`, `slides`, `presentation`, `presentations` y `application`. Mantener espera de confirmación y limpiar anotaciones solo después del éxito.
+5. **OOXML regression suite:** ampliar fixtures para relaciones/namespaces/macros y round-trip en editores.
+6. **Trazos vectoriales editables:** evaluar como segunda etapa, no implementado.
+7. **Impress parity:** solo investigar si se prioriza sincronización/guardado nativo comparable; hoy se reconoce como host y soporta acciones generales.
+
+## Funcionalidad que no debe volver al backlog sin regresión
+
+La lógica compartida de identidad estable en el core está implementada y tiene tests unitarios. PowerPoint mantiene su validación previa. ONLYOFFICE y DeckCraft sí tienen una regresión concreta abierta y deben permanecer en seguimiento hasta resolver #8.
