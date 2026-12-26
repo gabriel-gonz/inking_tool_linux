@@ -174,6 +174,10 @@ bash /usr/share/mint-ink-toolbar/setup-deckcraft-integration.sh --remove
 
 La retirada restaura el manejador PPTX anterior cuando se había registrado y recupera el lanzador de usuario previo si existía. Si no había una asociación predeterminada previa, puede ser necesario elegirla de nuevo desde las propiedades de un archivo PPTX.
 
+## Integración con ONLYOFFICE
+
+En Linux Mint, Mint Ink incluye un complemento que comunica la diapositiva activa y sus identidades al puente local de la aplicación. Consulta [la guía del complemento](integrations/onlyoffice-plugin/README.md) para instalarlo manualmente, verificar la conexión y conocer sus límites. La API de ONLYOFFICE no expone una confirmación fiable de guardado ni el estado dirty; la validación del archivo en disco comprueba estabilidad y cantidad de diapositivas, pero no demuestra por sí sola que todos los cambios pendientes del editor se hayan guardado.
+
 ## Modo presentación
 
 El botón de presentación (icono de pantalla con triángulo) aparece en la barra únicamente cuando se detecta un documento `.pptx`; con un `.pdf` o sin documento permanece oculto.
