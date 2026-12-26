@@ -1036,18 +1036,20 @@ void FloatingToolbar::set_save_in_progress(bool saving) {
             "#mint-save-progress-title { color: #ffffff; font-size: 17px; font-weight: bold; }"
             "#mint-save-progress-subtitle { color: #d5deea; font-size: 12px; }"
             "#mint-save-progress-spinner { color: #69a9ff; }";
-        GtkCssProvider* provider = gtk_css_provider_new();
-        GError* css_error = nullptr;
-        if (gtk_css_provider_load_from_data(provider, progress_css, -1, &css_error)) {
-            GdkScreen* screen = gtk_widget_get_screen(save_progress_window_);
-            if (screen) {
+        static GdkScreen* styled_screen = nullptr;
+        GdkScreen* screen = gtk_widget_get_screen(save_progress_window_);
+        if (screen && screen != styled_screen) {
+            GtkCssProvider* provider = gtk_css_provider_new();
+            GError* css_error = nullptr;
+            if (gtk_css_provider_load_from_data(provider, progress_css, -1, &css_error)) {
                 gtk_style_context_add_provider_for_screen(
                     screen, GTK_STYLE_PROVIDER(provider),
                     GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+                styled_screen = screen;
             }
+            if (css_error) g_error_free(css_error);
+            g_object_unref(provider);
         }
-        if (css_error) g_error_free(css_error);
-        g_object_unref(provider);
 
         gtk_widget_show_all(save_progress_window_);
         avoid_activation(save_progress_window_);
