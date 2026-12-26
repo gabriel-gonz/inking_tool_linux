@@ -404,7 +404,7 @@ void FloatingToolbar::init(const AppConfig& cfg, ToolbarCallbacks callbacks) {
             g_object_unref(self->css_provider_);
             self->css_provider_ = nullptr;
         }
-        if (self->callbacks_.on_quit) self->callbacks_.on_quit();
+        if (self->callbacks_.on_destroyed) self->callbacks_.on_destroyed();
     }), this);
 
     rebuild_ui();

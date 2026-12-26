@@ -48,7 +48,8 @@ struct ToolbarCallbacks {
     std::function<void(Orientation)> on_orientation_changed;
     std::function<void(bool collapsed)> on_collapsed_changed;
     std::function<void(int x, int y, int center_x, int center_y)> on_moved;
-    std::function<void()> on_quit;
+    std::function<void()> on_quit;       // botón de cerrar; puede cancelarse
+    std::function<void()> on_destroyed;  // la ventana ya no existe
 };
 
 /**

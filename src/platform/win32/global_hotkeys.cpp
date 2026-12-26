@@ -166,7 +166,24 @@ void GlobalHotkeys::try_register(HotkeyAction action, const std::string& combo) 
     }
 }
 
+void GlobalHotkeys::set_escape_guard(bool active) {
+    if (!hwnd_ || !IsWindow(hwnd_) || active == escape_guarded_) {
+        return;
+    }
+    if (active) {
+        escape_guarded_ = RegisterHotKey(hwnd_, kEscapeGuardId, 0, VK_ESCAPE) != FALSE;
+    } else {
+        UnregisterHotKey(hwnd_, kEscapeGuardId);
+        escape_guarded_ = false;
+    }
+}
+
+bool GlobalHotkeys::is_guarded_escape(WPARAM wparam) const {
+    return escape_guarded_ && static_cast<int>(wparam) == kEscapeGuardId;
+}
+
 void GlobalHotkeys::ungrab_all() {
+    set_escape_guard(false);
     if (hwnd_ && IsWindow(hwnd_)) {
         for (const auto& [id, _] : bindings_) {
             UnregisterHotKey(hwnd_, id);

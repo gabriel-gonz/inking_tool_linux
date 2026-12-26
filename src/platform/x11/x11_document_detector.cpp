@@ -485,12 +485,107 @@ std::optional<std::string> resolve_document_path(uint32_t pid,
     return std::nullopt;
 }
 
+// Lee una propiedad de ventana formada por identificadores (Window o Atom).
+// std::nullopt si la propiedad no existe, distinto de una lista vacía.
+std::optional<std::vector<unsigned long>> read_long_list(Display* dpy, Window win,
+                                                         const char* property, Atom type) {
+    std::optional<std::vector<unsigned long>> values;
+    const Atom atom = XInternAtom(dpy, property, False);
+    Atom actual_type = None;
+    int actual_format = 0;
+    unsigned long nitems = 0;
+    unsigned long bytes_after = 0;
+    unsigned char* prop = nullptr;
+    if (XGetWindowProperty(dpy, win, atom, 0, 1024, False, type, &actual_type,
+                           &actual_format, &nitems, &bytes_after, &prop) == Success &&
+        prop != nullptr) {
+        if (actual_format == 32) {
+            const auto* items = reinterpret_cast<const unsigned long*>(prop);
+            values.emplace(items, items + nitems);
+        }
+        XFree(prop);
+    }
+    return values;
+}
+
+// Sube desde `win` hasta la ventana que el gestor tiene en su lista de clientes.
+Window client_window_for(Display* dpy, Window win) {
+    const auto clients = read_long_list(
+        dpy, DefaultRootWindow(dpy), "_NET_CLIENT_LIST", XA_WINDOW)
+        .value_or(std::vector<unsigned long>{});
+    for (int depth = 0; depth < 8 && win != None; ++depth) {
+        if (std::find(clients.begin(), clients.end(), win) != clients.end()) return win;
+        Window root = None;
+        Window parent = None;
+        Window* children = nullptr;
+        unsigned int count = 0;
+        if (!XQueryTree(dpy, win, &root, &parent, &children, &count)) break;
+        if (children) XFree(children);
+        if (parent == root) break;
+        win = parent;
+    }
+    return None;
+}
+
+int ignore_x_error(Display*, XErrorEvent*) { return 0; }
+
+// Ventana a pantalla completa de un editor de presentaciones. La proyección de
+// Impress se titula «Presenting: …» y su clase es «libreoffice», sin «impress».
+bool is_slideshow_window(Display* dpy, Window win) {
+    const Atom fullscreen = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
+    const auto states = read_long_list(dpy, win, "_NET_WM_STATE", XA_ATOM)
+                            .value_or(std::vector<unsigned long>{});
+    if (std::find(states.begin(), states.end(), fullscreen) == states.end()) return false;
+    const std::string wm_class = get_window_class(dpy, win);
+    const std::string class_lower = to_lower_ascii(wm_class);
+    return is_known_presentation_host(get_utf8_window_title(dpy, win), wm_class) ||
+           class_lower.find("libreoffice") != std::string::npos ||
+           class_lower.find("soffice") != std::string::npos;
+}
+
 // Consulta la instancia DeckCraft ya abierta mediante su cliente oficial.
 // Se exige que document.inspect (documento activo) coincida con uno de los
 // documentos reportados por ui.inspect; nunca se elige un archivo reciente.
 
 }  // namespace
 
+bool DocumentDetector::is_window_open(Display* dpy, std::uintptr_t native_window_id) {
+    if (!dpy || native_window_id == 0) return true;
+    const auto clients = read_long_list(
+        dpy, DefaultRootWindow(dpy), "_NET_CLIENT_LIST", XA_WINDOW);
+    if (!clients) return true;
+    return std::find(clients->begin(), clients->end(), native_window_id) != clients->end();
+}
+
+bool DocumentDetector::is_slideshow_visible(Display* dpy) {
+    if (!dpy) return false;
+    // Una ventana puede destruirse mientras se inspecciona.
+    auto* previous_handler = XSetErrorHandler(ignore_x_error);
+    bool visible = false;
+    for (const Window win : read_long_list(
+             dpy, DefaultRootWindow(dpy), "_NET_CLIENT_LIST", XA_WINDOW)
+             .value_or(std::vector<unsigned long>{})) {
+        if (is_slideshow_window(dpy, win)) {
+            visible = true;
+            break;
+        }
+    }
+    XSync(dpy, False);
+    XSetErrorHandler(previous_handler);
+    return visible;
+}
+
+bool DocumentDetector::is_slideshow_focused(Display* dpy) {
+    if (!dpy) return false;
+    auto* previous_handler = XSetErrorHandler(ignore_x_error);
+    const auto active = read_long_list(
+        dpy, DefaultRootWindow(dpy), "_NET_ACTIVE_WINDOW", XA_WINDOW);
+    const bool focused =
+        active && !active->empty() && is_slideshow_window(dpy, active->front());
+    XSync(dpy, False);
+    XSetErrorHandler(previous_handler);
+    return focused;
+}
 
 std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
     Display* dpy, Window own_canvas_win, Window own_toolbar_win) {
@@ -670,6 +765,7 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         }
 
         DetectedDocument doc;
+        doc.native_window_id = client_window_for(dpy, win);
         doc.file_path = *resolved;
         doc.display_name = std::filesystem::path(*resolved).filename().string();
         doc.format = fmt;

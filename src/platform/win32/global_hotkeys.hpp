@@ -38,6 +38,11 @@ public:
 
     bool handle_hotkey_message(WPARAM wparam) const;
 
+    // Retiene Escape para preguntar antes de que la proyección lo reciba. Hay
+    // que liberarlo antes de reenviar la tecla.
+    void set_escape_guard(bool active);
+    [[nodiscard]] bool is_guarded_escape(WPARAM wparam) const;
+
     static bool send_virtual_key(WORD virtual_key);
 
     /**
@@ -56,6 +61,8 @@ public:
 private:
     HWND hwnd_{nullptr};
     int next_id_{100};
+    static constexpr int kEscapeGuardId = 1;
+    bool escape_guarded_{false};
     ActionCallback callback_;
     std::unordered_map<int, HotkeyAction> bindings_;
 

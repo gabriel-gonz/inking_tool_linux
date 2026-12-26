@@ -54,6 +54,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
         src/ui/popup_window.cpp
         src/ui/timer_display.cpp
         src/ui/clipboard.cpp
+        src/ui/save_prompt.cpp
     )
 
     target_link_libraries(mint-ink-toolbar PRIVATE
