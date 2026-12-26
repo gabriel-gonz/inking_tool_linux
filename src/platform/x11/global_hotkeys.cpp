@@ -181,7 +181,9 @@ void GlobalHotkeys::try_grab(HotkeyAction action, const std::string& combo) {
 }
 
 void GlobalHotkeys::ungrab_all() {
-    if (!dpy_) {
+    // Sin atajos registrados no se toca la conexión: al salir, el destructor se
+    // ejecuta cuando la sesión X11 ya la ha cerrado.
+    if (!dpy_ || global_bindings_.empty()) {
         global_bindings_.clear();
         return;
     }
