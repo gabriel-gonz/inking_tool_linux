@@ -42,6 +42,12 @@ public:
     }
 
     IDispatch* get() const { return value_; }
+    void reset() {
+        if (value_) {
+            value_->Release();
+            value_ = nullptr;
+        }
+    }
     IDispatch** put() {
         if (value_) {
             value_->Release();
@@ -1258,7 +1264,25 @@ bool save_ink_images_on_sta_thread(
     } else {
         success = true;
     }
+
+    const auto release_started_at = std::chrono::steady_clock::now();
+    target_slides.clear();
+    page_setup.reset();
+    slides.reset();
+    presentation.reset();
+    presentations.reset();
+    application.reset();
+    const auto release_finished_at = std::chrono::steady_clock::now();
+    std::cerr << "Mint Ink: [SAVE-TIME] liberar objetos COM="
+              << elapsed_ms(release_started_at, release_finished_at) << " ms.\\n";
+
+    const auto uninitialize_started_at = std::chrono::steady_clock::now();
     CoUninitialize();
+    const auto uninitialize_finished_at = std::chrono::steady_clock::now();
+    std::cerr << "Mint Ink: [SAVE-TIME] CoUninitialize="
+              << elapsed_ms(uninitialize_started_at, uninitialize_finished_at) << " ms; "
+              << "total hilo STA="
+              << elapsed_ms(com_started, uninitialize_finished_at) << " ms.\\n";
     return success;
 }
 
@@ -1332,12 +1356,24 @@ bool save_powerpoint_session_via_com(const PresentationSession& session,
     }
 
     bool success = false;
+    std::chrono::steady_clock::time_point worker_started{};
+    std::chrono::steady_clock::time_point worker_finished{};
     try {
         std::thread worker([&]() {
+            worker_started = std::chrono::steady_clock::now();
             success = save_ink_images_on_sta_thread(
                 std::filesystem::path(session.document().file_path), images, error);
+            worker_finished = std::chrono::steady_clock::now();
         });
+        const auto join_started = std::chrono::steady_clock::now();
         worker.join();
+        const auto join_finished = std::chrono::steady_clock::now();
+        const auto worker_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            worker_finished - worker_started).count();
+        const auto join_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            join_finished - join_started).count();
+        std::cerr << "Mint Ink: [SAVE-TIME] hilo STA activo=" << worker_ms
+                  << " ms; espera de join=" << join_ms << " ms.\\n";
     } catch (const std::exception& exception) {
         error = std::string("No se pudo iniciar el guardado COM de PowerPoint: ") +
                 exception.what();
