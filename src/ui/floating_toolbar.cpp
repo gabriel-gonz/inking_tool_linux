@@ -982,6 +982,85 @@ void FloatingToolbar::sync_presentation_status(bool detected,
     gtk_widget_set_tooltip_text(btn_save_presentation_, tip.c_str());
 }
 
+void FloatingToolbar::set_save_in_progress(bool saving) {
+    if (btn_save_presentation_) {
+        gtk_button_set_label(GTK_BUTTON(btn_save_presentation_), saving ? "…" : "💾");
+        gtk_widget_set_tooltip_text(
+            btn_save_presentation_,
+            saving ? "Guardando anotaciones en PowerPoint…"
+                   : "Guardar trazos en el documento (.pdf/.pptx) detectado. Clic derecho: ajustar página");
+        gtk_widget_queue_draw(btn_save_presentation_);
+    }
+
+    if (saving) {
+        if (save_progress_window_) return;
+
+        save_progress_window_ = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+        gtk_widget_set_name(save_progress_window_, "mint-save-progress");
+        gtk_window_set_screen(GTK_WINDOW(save_progress_window_),
+                              window_ ? gtk_widget_get_screen(window_) : gdk_screen_get_default());
+        gtk_window_set_title(GTK_WINDOW(save_progress_window_), "Mint Ink - Guardando");
+        gtk_window_set_decorated(GTK_WINDOW(save_progress_window_), FALSE);
+        gtk_window_set_resizable(GTK_WINDOW(save_progress_window_), FALSE);
+        gtk_window_set_position(GTK_WINDOW(save_progress_window_), GTK_WIN_POS_CENTER_ALWAYS);
+        gtk_window_set_keep_above(GTK_WINDOW(save_progress_window_), TRUE);
+        gtk_window_set_skip_taskbar_hint(GTK_WINDOW(save_progress_window_), TRUE);
+        gtk_window_set_skip_pager_hint(GTK_WINDOW(save_progress_window_), TRUE);
+        gtk_window_set_accept_focus(GTK_WINDOW(save_progress_window_), FALSE);
+        gtk_window_set_focus_on_map(GTK_WINDOW(save_progress_window_), FALSE);
+        gtk_window_set_type_hint(GTK_WINDOW(save_progress_window_),
+                                 GDK_WINDOW_TYPE_HINT_NOTIFICATION);
+
+        GtkWidget* content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+        gtk_container_set_border_width(GTK_CONTAINER(content), 22);
+        GtkWidget* spinner = gtk_spinner_new();
+        gtk_widget_set_name(spinner, "mint-save-progress-spinner");
+        gtk_widget_set_size_request(spinner, 30, 30);
+        gtk_spinner_start(GTK_SPINNER(spinner));
+
+        GtkWidget* text_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
+        GtkWidget* title = gtk_label_new("Guardando anotaciones en PowerPoint…");
+        gtk_widget_set_name(title, "mint-save-progress-title");
+        gtk_widget_set_halign(title, GTK_ALIGN_START);
+        GtkWidget* subtitle = gtk_label_new("Mantén abierta la presentación. Esto puede tardar unos segundos.");
+        gtk_widget_set_name(subtitle, "mint-save-progress-subtitle");
+        gtk_widget_set_halign(subtitle, GTK_ALIGN_START);
+        gtk_box_pack_start(GTK_BOX(text_box), title, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(text_box), subtitle, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(content), spinner, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(content), text_box, FALSE, FALSE, 0);
+        gtk_container_add(GTK_CONTAINER(save_progress_window_), content);
+
+        static const char* progress_css =
+            "#mint-save-progress { background-color: #182230; border: 1px solid #5b9bea; border-radius: 14px; }"
+            "#mint-save-progress-title { color: #ffffff; font-size: 17px; font-weight: bold; }"
+            "#mint-save-progress-subtitle { color: #d5deea; font-size: 12px; }"
+            "#mint-save-progress-spinner { color: #69a9ff; }";
+        static GdkScreen* styled_screen = nullptr;
+        GdkScreen* screen = gtk_widget_get_screen(save_progress_window_);
+        if (screen && screen != styled_screen) {
+            GtkCssProvider* provider = gtk_css_provider_new();
+            GError* css_error = nullptr;
+            if (gtk_css_provider_load_from_data(provider, progress_css, -1, &css_error)) {
+                gtk_style_context_add_provider_for_screen(
+                    screen, GTK_STYLE_PROVIDER(provider),
+                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+                styled_screen = screen;
+            }
+            if (css_error) g_error_free(css_error);
+            g_object_unref(provider);
+        }
+
+        gtk_widget_show_all(save_progress_window_);
+        avoid_activation(save_progress_window_);
+        GdkWindow* progress_gdk_window = gtk_widget_get_window(save_progress_window_);
+        if (progress_gdk_window) gdk_window_raise(progress_gdk_window);
+    } else if (save_progress_window_) {
+        gtk_widget_destroy(save_progress_window_);
+        save_progress_window_ = nullptr;
+    }
+}
+
 void FloatingToolbar::sync_presentation_mode(bool active) {
     presentation_mode_active_ = active;
     if (!btn_start_presentation_) return;

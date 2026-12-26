@@ -2,6 +2,9 @@
 #include "core/config_manager.hpp"
 #include "core/path_sanitizer.hpp"
 #include "core/presentation_session.hpp"
+#include "core/presentation_host.hpp"
+#include "core/document_fingerprint.hpp"
+#include "core/presentation_viewport.hpp"
 #include "core/timer_engine.hpp"
 #include "core/utf8_paths.hpp"
 #include "core/visual_page_matcher.hpp"
@@ -9,6 +12,12 @@
 #include "export/thumbnail_loader.hpp"
 #include "graphics/cairo_renderer.hpp"
 #include "platform/document_detector.hpp"
+#ifndef _WIN32
+#include "platform/deckcraft/deckcraft_adapter.hpp"
+#endif
+#ifndef _WIN32
+#include "platform/onlyoffice/onlyoffice_adapter.hpp"
+#endif
 #include "platform/user_dirs.hpp"
 #include "ui/clipboard.hpp"
 #include "ui/floating_toolbar.hpp"
@@ -18,6 +27,7 @@
 
 #ifdef _WIN32
 #include "platform/win32/win32_types.hpp"
+#include "platform/win32/win32_powerpoint_exporter.hpp"
 #include "ipc/win32_ipc_controller.hpp"
 #include "platform/win32/global_hotkeys.hpp"
 #include "platform/win32/win32_input.hpp"
@@ -40,10 +50,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cctype>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -196,12 +208,21 @@ int main(int argc, char** argv) {
     mint_ink::PresentationSession presentation;
     mint_ink::VisualPageMatcher page_matcher;
     bool detected_document_available = false;
+    bool detected_document_path_valid = false;
+    bool detected_document_is_deckcraft = false;
+#ifdef _WIN32
+    bool powerpoint_selection_confirmed = false;
+#endif
+    std::string detected_document_path;
     mint_ink::DocumentFormat detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
     std::string detected_document_name;
     bool presentation_mode_active = false;
     mint_ink::FocusedApp presentation_mode_app = mint_ink::FocusedApp::OTHER;
     bool new_slide_in_progress = false;
     gint64 visual_match_suspended_until_ms = 0;
+#ifndef _WIN32
+    bool onlyoffice_plugin_event_received = false;
+#endif
 
     auto visual_match_suspended = [&]() {
         return mint_ink::TimerEngine::monotonic_now_ms() < visual_match_suspended_until_ms;
@@ -257,6 +278,18 @@ int main(int argc, char** argv) {
                         mint_ink::TimerEngine::monotonic_now_ms());
     };
 
+    auto refresh_compositor_state_and_redraw = [&]() {
+        const bool was_active = platform_session.compositor_active();
+        platform_session.refresh_compositor_state();
+        const bool now_active = platform_session.compositor_active();
+        if (was_active && !now_active) {
+            renderer.set_static_snapshot(platform_session.capture_root_rect(platform_session.current_monitor()));
+        } else if (!was_active && now_active) {
+            renderer.clear_static_snapshot();
+        }
+        redraw_canvas();
+    };
+
     auto laser_bounds = [&](bool& valid, mint_ink::BoundingBox& box) {
         valid = false;
         for (const auto& pt : canvas.laser_points()) {
@@ -276,6 +309,10 @@ int main(int argc, char** argv) {
             box.max_x += 24.0;
             box.max_y += 24.0;
         }
+    };
+
+    auto sync_toolbar_tool_state = [&]() {
+        toolbar.sync_tool_state(canvas.active_tool(), canvas.backdrop_mode(), canvas.selected_color());
     };
 
     auto sync_overlay_interactivity = [&]() {
@@ -299,8 +336,36 @@ int main(int argc, char** argv) {
         // puede interceptar los clics de sus propios botones al cambiar de herramienta.
         toolbar.raise_window();
         platform_session.raise_external_window(toolbar.native_window_id());
-        toolbar.sync_tool_state(canvas.active_tool(), canvas.backdrop_mode(), canvas.selected_color());
+        sync_toolbar_tool_state();
         redraw_canvas();
+    };
+
+    auto set_tool_and_sync_overlay = [&](mint_ink::ToolType tool) {
+        canvas.set_tool(tool);
+        sync_overlay_interactivity();
+    };
+
+    auto set_backdrop_and_sync_overlay = [&](mint_ink::BackdropMode backdrop) {
+        canvas.set_backdrop(backdrop);
+        sync_overlay_interactivity();
+    };
+
+    auto clear_canvas_and_redraw = [&]() {
+        const bool changed = canvas.clear_canvas();
+        redraw_canvas();
+        return changed;
+    };
+
+    auto undo_and_redraw = [&]() {
+        const bool changed = canvas.undo();
+        redraw_canvas();
+        return changed;
+    };
+
+    auto redo_and_redraw = [&]() {
+        const bool changed = canvas.redo();
+        redraw_canvas();
+        return changed;
     };
 
     auto ensure_laser_loop = [&]() {
@@ -343,6 +408,27 @@ int main(int argc, char** argv) {
                        platform_session.current_monitor(), anchor);
     };
 
+    auto save_config_and_sync_overlay_ui = [&]() {
+        (void)config_mgr.save(cfg);
+        sync_overlay_interactivity();
+        sync_timer_ui();
+    };
+
+    auto persist_timer_configuration_and_sync_ui = [&](mint_ink::TimerMode mode,
+                                                       uint32_t seconds) {
+        cfg.timer.default_mode = mode;
+        if (mode == mint_ink::TimerMode::COUNTDOWN) {
+            cfg.timer.default_countdown_sec = seconds;
+        }
+        (void)config_mgr.save(cfg);
+        sync_timer_ui();
+    };
+
+    auto reset_timer_and_sync_ui = [&]() {
+        timer.reset();
+        sync_timer_ui();
+    };
+
     auto ensure_timer_loop = [&]() {
         if (timer_ui_source_id == 0 && timer.is_running()) {
             timer_ui_source_id = g_timeout_add(100, +[](gpointer data) -> gboolean {
@@ -364,6 +450,12 @@ int main(int argc, char** argv) {
                 return G_SOURCE_CONTINUE;
             }));
         }
+    };
+
+    auto toggle_timer_and_sync_ui = [&]() {
+        timer.toggle_start_pause();
+        sync_timer_ui();
+        ensure_timer_loop();
     };
 
     auto relocate_overlay_to_toolbar_monitor = [&]() {
@@ -391,6 +483,12 @@ int main(int argc, char** argv) {
         }
     };
 
+    auto handle_display_configuration_changed = [&]() {
+        toolbar.handle_screen_changed();
+        relocate_overlay_to_toolbar_monitor();
+        sync_overlay_interactivity();
+    };
+
     auto do_export_snapshot = [&](const std::string& requested_path,
                                   std::string& err_name,
                                   std::string& err_msg) -> std::string {
@@ -415,8 +513,7 @@ int main(int argc, char** argv) {
             return {};
         }
 
-        std::error_code ec;
-        std::filesystem::create_directories(sanitized.resolved_path.parent_path(), ec);
+        std::error_code ec;        std::filesystem::create_directories(sanitized.resolved_path.parent_path(), ec);
 
         toolbar.hide_for_snapshot(true);
         timer_hud.hide();
@@ -461,29 +558,23 @@ int main(int argc, char** argv) {
 
     mint_ink::DBusHandlers ipc_handlers{};
     ipc_handlers.set_tool = [&](mint_ink::ToolType t) {
-        canvas.set_tool(t);
-        sync_overlay_interactivity();
+        set_tool_and_sync_overlay(t);
         return true;
     };
     ipc_handlers.set_backdrop = [&](mint_ink::BackdropMode b) {
-        canvas.set_backdrop(b);
-        sync_overlay_interactivity();
+        set_backdrop_and_sync_overlay(b);
         return true;
     };
     ipc_handlers.set_color = [&](const std::string& hex) {
         if (!canvas.set_color(hex)) return false;
-        toolbar.sync_tool_state(canvas.active_tool(), canvas.backdrop_mode(), canvas.selected_color());
+        sync_toolbar_tool_state();
         return true;
     };
     ipc_handlers.clear_canvas = [&]() {
-        const bool changed = canvas.clear_canvas();
-        redraw_canvas();
-        return changed;
+        return clear_canvas_and_redraw();
     };
     ipc_handlers.undo = [&]() {
-        const bool ok = canvas.undo();
-        redraw_canvas();
-        return ok;
+        return undo_and_redraw();
     };
     ipc_handlers.export_snapshot = do_export_snapshot;
     ipc_handlers.timer_start = [&]() {
@@ -498,17 +589,13 @@ int main(int argc, char** argv) {
         return true;
     };
     ipc_handlers.timer_reset = [&]() {
-        timer.reset();
-        sync_timer_ui();
+        reset_timer_and_sync_ui();
         return true;
     };
     ipc_handlers.timer_configure = [&](mint_ink::TimerMode m, uint32_t sec) {
         if (!timer.configure(m, sec)) return false;
-        cfg.timer.default_mode = m;
-        if (m == mint_ink::TimerMode::COUNTDOWN) cfg.timer.default_countdown_sec = sec;
-        (void)config_mgr.save(cfg);
+        persist_timer_configuration_and_sync_ui(m, sec);
         toolbar.set_timer_config_values(m, sec);
-        sync_timer_ui();
         return true;
     };
     ipc_handlers.get_timer_state = [&](std::string& mode, std::string& status, int64_t& display_ms, bool& running) {
@@ -523,9 +610,8 @@ int main(int argc, char** argv) {
     };
     ipc_handlers.on_screen_locked = [&]() {
         canvas.cancel_active_stroke();
-        canvas.set_tool(mint_ink::ToolType::PASSTHROUGH);
+        set_tool_and_sync_overlay(mint_ink::ToolType::PASSTHROUGH);
         hotkeys.ungrab_all();
-        sync_overlay_interactivity();
     };
 
     if (!ipc.init_and_acquire_single_instance(ipc_handlers)) {
@@ -540,28 +626,23 @@ int main(int argc, char** argv) {
 
     mint_ink::ToolbarCallbacks ui_cbs{};
     ui_cbs.on_tool_selected = [&](mint_ink::ToolType t) {
-        canvas.set_tool(t);
-        sync_overlay_interactivity();
+        set_tool_and_sync_overlay(t);
     };
     ui_cbs.on_backdrop_toggled = [&](mint_ink::BackdropMode b) {
-        canvas.set_backdrop(b);
-        sync_overlay_interactivity();
+        set_backdrop_and_sync_overlay(b);
     };
     ui_cbs.on_color_selected = [&](const std::string& hex) {
         canvas.set_color(hex);
-        toolbar.sync_tool_state(canvas.active_tool(), canvas.backdrop_mode(), canvas.selected_color());
+        sync_toolbar_tool_state();
     };
     ui_cbs.on_undo = [&]() {
-        canvas.undo();
-        redraw_canvas();
+        (void)undo_and_redraw();
     };
     ui_cbs.on_redo = [&]() {
-        canvas.redo();
-        redraw_canvas();
+        (void)redo_and_redraw();
     };
     ui_cbs.on_clear = [&]() {
-        canvas.clear_canvas();
-        redraw_canvas();
+        (void)clear_canvas_and_redraw();
     };
     auto is_pptx_document = [&]() {
         if (detected_document_available) {
@@ -576,6 +657,52 @@ int main(int argc, char** argv) {
         }
         return presentation.document().display_name;
     };
+
+    auto sync_presentation_status = [&](bool has_document, bool is_pptx,
+                                        const std::string& document_name) {
+        toolbar.sync_presentation_status(
+            has_document, is_pptx, document_name,
+            presentation.current_page(), presentation.total_pages());
+    };
+
+    auto make_document_viewport = [](const auto& document, const auto& monitor) {
+        return mint_ink::make_presentation_viewport(
+            document.win_x, document.win_y, document.win_w, document.win_h,
+            monitor.x, monitor.y, monitor.width, monitor.height);
+    };
+
+    auto sync_current_presentation_page = [&]() {
+        if (!presentation.has_document()) return;
+        const auto monitor = platform_session.current_monitor();
+        const auto& document = presentation.document();
+        const auto viewport = make_document_viewport(document, monitor);
+        presentation.sync_current_page(
+            canvas, monitor.width, monitor.height,
+            viewport.x, viewport.y, viewport.width, viewport.height);
+    };
+
+    auto apply_host_slide_selection = [&](int page_number,
+                                          const std::vector<std::string>& slide_ids,
+                                          const auto& monitor,
+                                          const auto& viewport) {
+        const int previous_page = presentation.current_page();
+        const bool presentation_changed = presentation.switch_page_from_host(
+            page_number, slide_ids, canvas,
+            monitor.width, monitor.height,
+            viewport.x, viewport.y, viewport.width, viewport.height);
+        if (presentation_changed || page_number != previous_page) {
+            redraw_canvas();
+        }
+    };
+
+#ifndef _WIN32
+    auto apply_deckcraft_selection = [&](const mint_ink::DeckCraftSlideSelection& selection,
+                                         const auto& monitor,
+                                         const auto& viewport) {
+        apply_host_slide_selection(
+            selection.page_number, selection.slide_ids, monitor, viewport);
+    };
+#endif
     auto reset_presentation_mode = [&]() {
         if (!presentation_mode_active || new_slide_in_progress) return;
         presentation_mode_active = false;
@@ -584,88 +711,292 @@ int main(int argc, char** argv) {
     };
     auto detect_and_sync_presentation = [&](bool run_visual_match) {
 #ifdef _WIN32
+        std::string detection_diagnostic;
         auto detected = mint_ink::DocumentDetector::detect_visible_document(
-            platform_session.canvas_window(), toolbar.native_window_id());
+            platform_session.canvas_window(), toolbar.native_window_id(),
+            &detection_diagnostic);
 #else
         auto detected = mint_ink::DocumentDetector::detect_visible_document(
             platform_session.display(), platform_session.canvas_window(), toolbar.native_window_id());
 #endif
         if (!detected.has_value()) {
+#ifdef _WIN32
+            std::cerr << "Mint Ink: [DETECT] no se encontró un documento visible confirmado.";
+            if (!detection_diagnostic.empty()) {
+                std::cerr << detection_diagnostic;
+            } else {
+                std::cerr << " No hubo ventanas candidatas con título legible.";
+            }
+            std::cerr << "\n";
+#endif
             detected_document_available = false;
+            detected_document_path_valid = false;
+            detected_document_is_deckcraft = false;
+#ifdef _WIN32
+            powerpoint_selection_confirmed = false;
+#endif
+            detected_document_path.clear();
             detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
             detected_document_name.clear();
             if (!presentation.has_document()) {
                 reset_presentation_mode();
             }
-            toolbar.sync_presentation_status(
-                presentation.has_document(),
-                is_pptx_document(),
-                current_document_name(),
-                presentation.current_page(),
-                presentation.total_pages());
+            sync_presentation_status(
+                presentation.has_document(), is_pptx_document(), current_document_name());
             return;
         }
 
         detected_document_available = true;
+        detected_document_path_valid = detected->valid();
+#ifndef _WIN32
+        detected_document_is_deckcraft =
+            mint_ink::identify_presentation_host(detected->window_title, {}) ==
+                mint_ink::FocusedApp::DECKCRAFT ||
+            mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display()) ==
+                mint_ink::FocusedApp::DECKCRAFT ||
+            presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT;
+#else
+        detected_document_is_deckcraft = false;
+#endif
+        detected_document_path = detected->file_path;
         detected_document_format = detected->format;
         detected_document_name = detected->display_name;
+#ifdef _WIN32
+        const bool is_powerpoint =
+            mint_ink::identify_presentation_host(detected->window_title, detected->window_class) ==
+            mint_ink::FocusedApp::POWERPOINT;
+#else
+        const bool is_powerpoint = false;
+#endif
+        if (!detected_document_path_valid) {
+            std::cerr << "Mint Ink Toolbar: Deck/editor detectado pero no se pudo confirmar "
+                         "la ruta del PPTX/PDF activo; se bloqueará el guardado para evitar "
+                         "exportar en una presentación anterior. Título: "
+                      << detected->window_title << "\\n";
+        }
 
         const auto mon = platform_session.current_monitor();
-        const int rx = std::max(0, detected->win_x - mon.x);
-        const int ry = std::max(0, detected->win_y - mon.y);
-        const int rw = detected->win_w > 0 ? std::min(detected->win_w, mon.width - rx) : mon.width;
-        const int rh = detected->win_h > 0 ? std::min(detected->win_h, mon.height - ry) : mon.height;
+        const auto viewport = make_document_viewport(*detected, mon);
+        const int rx = viewport.x;
+        const int ry = viewport.y;
+        const int rw = viewport.width;
+        const int rh = viewport.height;
 
         const bool is_new_doc = presentation.set_document(
             *detected, canvas, mon.width, mon.height, rx, ry, rw, rh);
-        if (is_new_doc) {
-            reset_presentation_mode();
-            std::vector<mint_ink::GrayThumbnail> thumbs;
-            if (mint_ink::ThumbnailLoader::load_thumbnails(*detected, thumbs)) {
-                page_matcher.set_thumbnails(std::move(thumbs));
-                presentation.set_total_pages(page_matcher.page_count());
-            } else {
-                page_matcher.clear();
+
+        // Keep the visual page indexer synchronized for hosts that rely on
+        // thumbnail matching when the same document is rewritten or reopened.
+        static mint_ink::DocumentFingerprint indexed_document_fingerprint;
+        bool document_content_changed = false;
+        if (detected->valid()) {
+            std::error_code fingerprint_ec;
+            const auto file_size = std::filesystem::file_size(
+                detected->file_path, fingerprint_ec);
+            const auto file_mtime = fingerprint_ec
+                ? std::filesystem::file_time_type{}
+                : std::filesystem::last_write_time(detected->file_path, fingerprint_ec);
+            if (!fingerprint_ec) {
+                document_content_changed = indexed_document_fingerprint.observe(
+                    detected->file_path, file_size, file_mtime);
             }
         }
 
-        if (run_visual_match && !visual_match_suspended() &&
-            page_matcher.page_count() > 0 && rw > 20 && rh > 20) {
-            mint_ink::MonitorRect cap_rect{mon.name, mon.x + rx, mon.y + ry, rw, rh, mon.primary};
-            cairo_surface_t* cap = platform_session.capture_root_rect(cap_rect);
-            if (cap) {
-                cairo_surface_flush(cap);
-                const auto thumb = mint_ink::VisualPageMatcher::downsample_bgra(
-                    cairo_image_surface_get_data(cap),
-                    cairo_image_surface_get_width(cap),
-                    cairo_image_surface_get_height(cap),
-                    cairo_image_surface_get_stride(cap));
-                cairo_surface_destroy(cap);
-                if (auto matched = page_matcher.match_page(thumb)) {
-                    if (*matched != presentation.current_page()) {
-                        presentation.switch_page(*matched, canvas, mon.width, mon.height, rx, ry, rw, rh);
+        if (is_new_doc) reset_presentation_mode();
+        if (is_new_doc || document_content_changed) {
+            if (is_powerpoint) {
+                // PowerPoint entrega la secuencia e identidad mediante COM.
+                // No necesitamos generar miniaturas ni comparar capturas.
+                page_matcher.clear();
+            } else {
+                std::vector<mint_ink::GrayThumbnail> thumbs;
+                std::string thumbnail_error;
+                if (mint_ink::ThumbnailLoader::load_thumbnails(
+                        *detected, thumbs, &thumbnail_error) && !thumbs.empty()) {
+                    page_matcher.set_thumbnails(std::move(thumbs));
+                    if (is_new_doc) {
+                        presentation.set_total_pages(page_matcher.page_count());
+                    } else {
+                        presentation.reconcile_total_pages(page_matcher.page_count(), canvas);
                         redraw_canvas();
                     }
+                    std::cerr << "Mint Ink: secuencia de diapositivas actualizada: "
+                              << page_matcher.page_count() << " páginas en "
+                              << detected->display_name << "\\n";
+                } else if (is_new_doc) {
+                    page_matcher.clear();
+                    std::cerr << "Mint Ink: no se pudieron cargar miniaturas: "
+                              << thumbnail_error << "\\n";
+                } else {
+                    page_matcher.clear();
+                    std::cerr << "Mint Ink: no se pudo refrescar la secuencia del documento modificado: "
+                              << thumbnail_error << "\\n";
                 }
             }
         }
 
-        toolbar.sync_presentation_status(
-            true, is_pptx_document(), current_document_name(),
-            presentation.current_page(), presentation.total_pages());
+#ifdef _WIN32
+        powerpoint_selection_confirmed = false;
+        if (is_powerpoint && detected_document_path_valid &&
+            (presentation.document().format == mint_ink::DocumentFormat::PPTX ||
+             presentation.document().format == mint_ink::DocumentFormat::PPTM)) {
+            static std::string last_powerpoint_selection_signature;
+            static std::string last_powerpoint_selection_error;
+            mint_ink::PowerPointSlideSelection native_selection;
+            std::string selection_error;
+            if (mint_ink::query_open_powerpoint_slide_selection(
+                    mint_ink::path_from_utf8(presentation.document().file_path),
+                    presentation.document().native_window_id,
+                    native_selection, &selection_error)) {
+                std::string signature =
+                    std::to_string(native_selection.window_id) + ":" +
+                    std::to_string(native_selection.page_number);
+                for (const auto& id : native_selection.slide_ids) {
+                    signature += ":" + id;
+                }
+                if (signature != last_powerpoint_selection_signature) {
+                    std::cerr << "Mint Ink: PowerPoint COM confirmó diapositiva "
+                              << native_selection.page_number << " de "
+                              << native_selection.slide_ids.size() << "; SlideID="
+                              << native_selection.slide_ids[static_cast<std::size_t>(
+                                     native_selection.page_number - 1)] << "\\n";
+                    last_powerpoint_selection_signature = std::move(signature);
+                }
+                last_powerpoint_selection_error.clear();
+                apply_host_slide_selection(
+                    native_selection.page_number, native_selection.slide_ids, mon, viewport);
+                powerpoint_selection_confirmed = true;
+            } else {
+                if (selection_error != last_powerpoint_selection_error) {
+                    std::cerr << "Mint Ink: PowerPoint no confirmó la diapositiva activa; "
+                              << "no se usará el match visual: " << selection_error << "\\n";
+                    last_powerpoint_selection_error = selection_error;
+                }
+            }
+        }
+#endif
+
+#ifndef _WIN32
+        // DeckCraft proporciona la selección exacta mediante su API nativa.
+        // No usar comparación visual en esta aplicación: una miniatura ausente
+        // o una transición de renderizado puede devolver una diapositiva errónea.
+        const bool is_deckcraft =
+            mint_ink::identify_presentation_host(detected->window_title, {}) ==
+                mint_ink::FocusedApp::DECKCRAFT ||
+            presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT ||
+            mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display()) ==
+                mint_ink::FocusedApp::DECKCRAFT;
+        if (is_deckcraft && detected_document_path_valid &&
+            presentation.document().format == mint_ink::DocumentFormat::PPTX) {
+            mint_ink::DeckCraftSlideSelection native_selection;
+            if (mint_ink::DeckCraftAdapter::query_selection(
+                    presentation.document().file_path, native_selection)) {
+                apply_deckcraft_selection(native_selection, mon, viewport);
+            }
+        } else
+#endif
+        if (!is_powerpoint && run_visual_match && !visual_match_suspended() &&
+            page_matcher.page_count() > 0 && rw > 20 && rh > 20) {
+#ifndef _WIN32
+            // Once the official plugin has reported a slide, its native event
+            // becomes authoritative. Visual matching remains a fallback only
+            // until the first plugin event is received.
+            const bool is_onlyoffice_window =
+                mint_ink::identify_presentation_host(detected->window_title, {}) ==
+                mint_ink::FocusedApp::ONLYOFFICE;
+            if (is_onlyoffice_window && onlyoffice_plugin_event_received) {
+                sync_presentation_status(true, is_pptx_document(), current_document_name());
+                return;
+            }
+#endif
+            const bool is_onlyoffice =
+                mint_ink::identify_presentation_host(detected->window_title, {}) ==
+                mint_ink::FocusedApp::ONLYOFFICE;
+
+            // La geometría adaptativa se usa solo para ONLYOFFICE.
+            // Las demás aplicaciones conservan la comparación de ventana anterior.
+            const mint_ink::MonitorRect capture_rect{
+                mon.name, mon.x + rx, mon.y + ry, rw, rh, mon.primary};
+            cairo_surface_t* capture = platform_session.capture_root_rect(capture_rect);
+            if (capture) {
+                cairo_surface_flush(capture);
+                const auto* pixels = cairo_image_surface_get_data(capture);
+                const int capture_w = cairo_image_surface_get_width(capture);
+                const int capture_h = cairo_image_surface_get_height(capture);
+                const int stride = cairo_image_surface_get_stride(capture);
+                std::optional<int> matched;
+                if (is_onlyoffice) {
+                    matched = page_matcher.match_page_in_capture(
+                        pixels, capture_w, capture_h, stride);
+                } else {
+                    const auto thumb = mint_ink::VisualPageMatcher::downsample_bgra(
+                        pixels, capture_w, capture_h, stride);
+                    matched = page_matcher.match_page(thumb);
+                }
+                cairo_surface_destroy(capture);
+
+                if (matched && *matched != presentation.current_page()) {
+                    std::cerr << "Mint Ink: cambio visual de diapositiva "
+                              << presentation.current_page() << " -> " << *matched << "\n";
+                    presentation.switch_page(
+                        *matched, canvas, mon.width, mon.height, rx, ry, rw, rh);
+                    redraw_canvas();
+                }
+            }
+        }
+
+        sync_presentation_status(true, is_pptx_document(), current_document_name());
     };
 
     auto schedule_presentation_resync = [&]() {
-        g_timeout_add(450, +[](gpointer data) -> gboolean {
-            auto* fn = static_cast<std::function<void()>*>(data);
-            (*fn)();
-            delete fn;
-            return G_SOURCE_REMOVE;
-        }, new std::function<void()>([&]() {
-            if (!canvas.active_stroke().has_value()) {
-                detect_and_sync_presentation(true);
+        // Reintentar mientras exista un trazo activo: no descartar el cambio
+        // de diapositiva por una coincidencia temporal con pointer-down/move.
+        struct ResyncTask {
+            mint_ink::CanvasState* canvas{nullptr};
+            std::function<void()> callback;
+            int attempts{0};
+        };
+        auto* task = new ResyncTask{&canvas, [&]() {
+            detect_and_sync_presentation(true);
+        }, 0};
+        g_timeout_add(180, +[](gpointer data) -> gboolean {
+            auto* pending = static_cast<ResyncTask*>(data);
+            if (pending->canvas && pending->canvas->active_stroke().has_value() &&
+                pending->attempts++ < 12) {
+                return G_SOURCE_CONTINUE;
             }
-        }));
+            pending->callback();
+            delete pending;
+            return G_SOURCE_REMOVE;
+        }, task);
+    };
+
+    auto switch_presentation_page_directly = [&](int page) {
+        if (!presentation.has_document()) return;
+        const auto mon = platform_session.current_monitor();
+        const auto& doc = presentation.document();
+        const auto viewport = make_document_viewport(doc, mon);
+        presentation.switch_page(
+            page, canvas, mon.width, mon.height,
+            viewport.x, viewport.y, viewport.width, viewport.height);
+        sync_presentation_status(true, is_pptx_document(), doc.display_name);
+        redraw_canvas();
+    };
+
+    auto navigate_presentation_page = [&](int delta) {
+        if (!presentation.has_document()) return;
+#ifdef _WIN32
+        if (mint_ink::identify_presentation_host(
+                presentation.document().window_title, presentation.document().window_class) == mint_ink::FocusedApp::POWERPOINT) {
+            schedule_presentation_resync();
+            return;
+        }
+#endif
+        if (page_matcher.page_count() == 0) {
+            switch_presentation_page_directly(presentation.current_page() + delta);
+        } else {
+            schedule_presentation_resync();
+        }
     };
 
     ui_cbs.on_prev_slide = [&]() {
@@ -675,24 +1006,7 @@ int main(int argc, char** argv) {
 #else
         mint_ink::GlobalHotkeys::send_key_xtest(platform_session.display(), XK_Prior);
 #endif
-        if (presentation.has_document()) {
-            const auto mon = platform_session.current_monitor();
-            if (page_matcher.page_count() == 0) {
-                const auto& doc = presentation.document();
-                const int rx = std::max(0, doc.win_x - mon.x);
-                const int ry = std::max(0, doc.win_y - mon.y);
-                const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-                const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
-                presentation.switch_page(presentation.current_page() - 1, canvas,
-                                         mon.width, mon.height, rx, ry, rw, rh);
-                toolbar.sync_presentation_status(true, is_pptx_document(), doc.display_name,
-                                                 presentation.current_page(),
-                                                 presentation.total_pages());
-                redraw_canvas();
-            } else {
-                schedule_presentation_resync();
-            }
-        }
+        navigate_presentation_page(-1);
     };
     ui_cbs.on_next_slide = [&]() {
         if (new_slide_in_progress) return;
@@ -701,30 +1015,87 @@ int main(int argc, char** argv) {
 #else
         mint_ink::GlobalHotkeys::send_key_xtest(platform_session.display(), XK_Next);
 #endif
-        if (presentation.has_document()) {
-            const auto mon = platform_session.current_monitor();
-            if (page_matcher.page_count() == 0) {
-                const auto& doc = presentation.document();
-                const int rx = std::max(0, doc.win_x - mon.x);
-                const int ry = std::max(0, doc.win_y - mon.y);
-                const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-                const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
-                presentation.switch_page(presentation.current_page() + 1, canvas,
-                                         mon.width, mon.height, rx, ry, rw, rh);
-                toolbar.sync_presentation_status(true, is_pptx_document(), doc.display_name,
-                                                 presentation.current_page(),
-                                                 presentation.total_pages());
-                redraw_canvas();
-            } else {
-                schedule_presentation_resync();
-            }
-        }
+        navigate_presentation_page(1);
     };
     auto focused_app = [&]() -> mint_ink::FocusedApp {
 #ifdef _WIN32
         return mint_ink::GlobalHotkeys::detect_focused_app();
 #else
         return mint_ink::GlobalHotkeys::detect_focused_app(platform_session.display());
+#endif
+    };
+
+    // Confirma la selección nativa del host justo antes de iniciar tinta.
+    // Así el canvas anterior se guarda en su página y el nuevo trazo no se
+    // etiqueta con un índice desactualizado.
+    auto sync_host_selection_before_ink = [&]() -> bool {
+#ifdef _WIN32
+        if (!presentation.has_document()) return true;
+        const bool is_powerpoint_session =
+            mint_ink::identify_presentation_host(
+                presentation.document().window_title, presentation.document().window_class) ==
+            mint_ink::FocusedApp::POWERPOINT;
+        if (!is_powerpoint_session) return true;
+        if (!detected_document_path_valid ||
+            presentation.document().file_path != detected_document_path ||
+            presentation.document().native_window_id == 0) {
+            std::cerr << "Mint Ink: no se pudo vincular la ventana PowerPoint con el documento; "
+                         "se canceló el inicio del trazo.\\n";
+            return false;
+        }
+
+        mint_ink::PowerPointSlideSelection native_selection;
+        std::string selection_error;
+        if (!mint_ink::query_open_powerpoint_slide_selection(
+                mint_ink::path_from_utf8(presentation.document().file_path),
+                presentation.document().native_window_id,
+                native_selection, &selection_error)) {
+            powerpoint_selection_confirmed = false;
+            std::cerr << "Mint Ink: PowerPoint no confirmó la diapositiva activa; "
+                      << "se canceló el inicio del trazo: " << selection_error << "\\n";
+            return false;
+        }
+        powerpoint_selection_confirmed = true;
+        const auto mon = platform_session.current_monitor();
+        const auto& doc = presentation.document();
+        const auto viewport = make_document_viewport(doc, mon);
+        apply_host_slide_selection(
+            native_selection.page_number, native_selection.slide_ids, mon, viewport);
+        sync_presentation_status(true, is_pptx_document(), doc.display_name);
+        return true;
+#else
+        if (!presentation.has_document()) return true;
+        const bool is_deckcraft_session =
+            detected_document_is_deckcraft ||
+            mint_ink::identify_presentation_host(
+                presentation.document().window_title, {}) == mint_ink::FocusedApp::DECKCRAFT ||
+            presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT ||
+            focused_app() == mint_ink::FocusedApp::DECKCRAFT;
+        if (!is_deckcraft_session ||
+            presentation.document().format != mint_ink::DocumentFormat::PPTX ||
+            !detected_document_path_valid ||
+            presentation.document().file_path != detected_document_path) {
+            return true;
+        }
+
+        mint_ink::DeckCraftSlideSelection native_selection;
+        if (!mint_ink::DeckCraftAdapter::query_selection(
+                presentation.document().file_path, native_selection)) {
+            std::cerr << "Mint Ink Toolbar: no se pudo confirmar la diapositiva activa de DeckCraft; "
+                         "se canceló el inicio del trazo para evitar asignarlo a otra página.\\n";
+            show_desktop_notification(
+                "No se pudo identificar la diapositiva",
+                "DeckCraft no confirmó la selección actual. Vuelve a intentarlo cuando la diapositiva esté activa.",
+                "dialog-warning");
+            return false;
+        }
+
+        const auto mon = platform_session.current_monitor();
+        const auto& doc = presentation.document();
+        const auto viewport = make_document_viewport(doc, mon);
+        apply_host_slide_selection(native_selection, mon, viewport);
+        sync_presentation_status(true, true, doc.display_name);
+        return true;
 #endif
     };
     auto send_shortcut = [&](const char* windows_combo, const char* x11_combo) {
@@ -744,8 +1115,7 @@ int main(int argc, char** argv) {
     };
     auto send_deckcraft_new_page_shortcut = [&]() {
         send_shortcut("Control+Shift+N", "Control+Shift+n");
-    };
-    auto send_next_slide_key = [&]() {
+    };    auto send_next_slide_key = [&]() {
 #ifdef _WIN32
         mint_ink::GlobalHotkeys::send_virtual_key(VK_NEXT);
 #else
@@ -837,10 +1207,11 @@ int main(int argc, char** argv) {
         int rh = mon.height;
         if (has_annotatable_doc) {
             const auto& doc = presentation.document();
-            rx = std::max(0, doc.win_x - mon.x);
-            ry = std::max(0, doc.win_y - mon.y);
-            rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-            rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
+            const auto viewport = make_document_viewport(doc, mon);
+            rx = viewport.x;
+            ry = viewport.y;
+            rw = viewport.width;
+            rh = viewport.height;
         }
         // Las miniaturas siguen siendo las del archivo anterior: durante la
         // transición no deben sobreescribir el índice que acabamos de fijar.
@@ -856,9 +1227,7 @@ int main(int argc, char** argv) {
             if (has_annotatable_doc) {
                 target_page = presentation.insert_page_after_current(
                     canvas, mon.width, mon.height, rx, ry, rw, rh);
-                toolbar.sync_presentation_status(
-                    true, is_pptx_document(), current_document_name(),
-                    presentation.current_page(), presentation.total_pages());
+                sync_presentation_status(true, is_pptx_document(), current_document_name());
                 redraw_canvas();
             }
             const int steps = mint_ink::presentation_navigation_steps(app, target_page);
@@ -912,64 +1281,226 @@ int main(int argc, char** argv) {
         }
     };
     ui_cbs.on_save_presentation = [&]() {
+        std::cerr << "Mint Ink: [SAVE] clic recibido; iniciando sincronización del documento.\\n";
         detect_and_sync_presentation(true);
-        if (!presentation.has_document()) {
+
+        const bool has_session_document = presentation.has_document();
+#ifdef _WIN32
+        if (has_session_document &&
+            mint_ink::identify_presentation_host(
+                presentation.document().window_title, presentation.document().window_class) == mint_ink::FocusedApp::POWERPOINT &&
+            !powerpoint_selection_confirmed) {
+            std::cerr << "Mint Ink: [SAVE] cancelado: PowerPoint no confirmó la diapositiva activa.\\n";
+            show_desktop_notification(
+                "No se pudo identificar la diapositiva",
+                "PowerPoint no confirmó la diapositiva activa. No se guardaron las anotaciones para evitar asignarlas a otra diapositiva.",
+                "dialog-warning");
+            return;
+        }
+#endif
+        std::cerr << "Mint Ink: [SAVE] detección finalizada"
+                  << "; detected_document_available=" << detected_document_available
+                  << "; detected_document_path_valid=" << detected_document_path_valid
+                  << "; session_has_document=" << has_session_document
+                  << "; detected_path=\"" << detected_document_path << "\"";
+        if (has_session_document) {
+            std::cerr << "; session_path=\"" << presentation.document().file_path << "\""
+                      << "; format=" << static_cast<int>(presentation.document().format)
+                      << "; current_page=" << presentation.current_page()
+                      << "; total_pages=" << presentation.total_pages()
+                      << "; annotated_pages=" << presentation.pages().size()
+                      << "; has_annotations=" << presentation.has_any_annotations();
+        }
+        std::cerr << "\\n";
+
+        // Nunca exportar usando una sesión anterior si la ventana visible no
+        // pudo vincularse inequívocamente a su archivo local.
+        if (!detected_document_available || !detected_document_path_valid ||
+            !has_session_document ||
+            presentation.document().file_path != detected_document_path) {
+            std::cerr << "Mint Ink: [SAVE] cancelado: no se confirmó la ruta del documento activo.\\n";
+            show_desktop_notification(
+                "No se pudo confirmar el archivo",
+                "DeckCraft/el editor está visible, pero Mint Ink no pudo confirmar "
+                "la ruta del PPTX activo. No se guardó para evitar modificar otro archivo.",
+                "dialog-warning");
+            return;
+        }
+        if (!has_session_document) {
+            std::cerr << "Mint Ink: [SAVE] cancelado: no hay documento en PresentationSession.\\n";
             show_desktop_notification("Sin documento", "No se detectó ningún PDF o PPTX en pantalla.", "dialog-warning");
             return;
         }
-        const auto mon = platform_session.current_monitor();
-        const auto& doc = presentation.document();
-        const int rx = std::max(0, doc.win_x - mon.x);
-        const int ry = std::max(0, doc.win_y - mon.y);
-        const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-        const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
-        presentation.sync_current_page(canvas, mon.width, mon.height, rx, ry, rw, rh);
+#ifndef _WIN32
+        const bool deckcraft_save_target =
+            detected_document_is_deckcraft ||
+            focused_app() == mint_ink::FocusedApp::DECKCRAFT ||
+            (presentation_mode_active &&
+             presentation_mode_app == mint_ink::FocusedApp::DECKCRAFT);
+        if (deckcraft_save_target &&
+            presentation.document().format == mint_ink::DocumentFormat::PPTX) {
+            mint_ink::DeckCraftSlideSelection native_selection;
+            if (!mint_ink::DeckCraftAdapter::query_selection(
+                    presentation.document().file_path, native_selection)) {
+                show_desktop_notification(
+                    "No se pudo identificar la diapositiva",
+                    "DeckCraft no confirmó la selección actual. No se guardaron los trazos para evitar asignarlos a otra diapositiva.",
+                    "dialog-warning");
+                return;
+            }
+            const auto mon = platform_session.current_monitor();
+            const auto& doc = presentation.document();
+            const auto viewport = make_document_viewport(doc, mon);
+            apply_host_slide_selection(
+                native_selection.page_number, native_selection.slide_ids, mon, viewport);
+            sync_current_presentation_page();
+        }
+        // DeckCraft mantiene el documento en memoria. Antes de inyectar los
+        // PNG de Mint Ink, persistimos esa versión para que el exportador lea
+        // todas las diapositivas y no una copia anterior del PPTX en disco.
+        if (deckcraft_save_target &&
+            presentation.document().format == mint_ink::DocumentFormat::PPTX) {
+            std::string deckcraft_error;
+            if (!mint_ink::DeckCraftAdapter::save_active_pptx(
+                    presentation.document().file_path, &deckcraft_error)) {
+                show_desktop_notification(
+                    "No se pudo guardar en DeckCraft",
+                    deckcraft_error.c_str(),
+                    "dialog-error");
+                return;
+            }
+        }
+
+        const bool onlyoffice_title_match =
+            mint_ink::identify_presentation_host(
+                presentation.document().window_title, {}) == mint_ink::FocusedApp::ONLYOFFICE;
+        const bool onlyoffice_save_target =
+            focused_app() == mint_ink::FocusedApp::ONLYOFFICE ||
+            onlyoffice_title_match ||
+            (presentation_mode_active &&
+             presentation_mode_app == mint_ink::FocusedApp::ONLYOFFICE);
+        if (onlyoffice_save_target &&
+            presentation.document().format == mint_ink::DocumentFormat::PPTX &&
+            page_matcher.page_count() == 0) {
+            show_desktop_notification(
+                "No se pudo identificar la diapositiva",
+                "Mint Ink no pudo generar las miniaturas con el motor de ONLYOFFICE. "
+                "No se guardaron los trazos para evitar asignarlos a una diapositiva incorrecta.",
+                "dialog-error");
+            return;
+        }
+        if (onlyoffice_save_target &&
+            presentation.document().format == mint_ink::DocumentFormat::PPTX) {
+            std::string onlyoffice_path = presentation.document().file_path;
+            const auto save_result = mint_ink::OnlyOfficeAdapter::request_save_and_wait(
+                onlyoffice_path,
+                [&]() { send_shortcut("Control+S", "Control+s"); },
+                presentation.total_pages());
+            if (!save_result.success) {
+                show_desktop_notification(
+                    "No se confirmó el guardado de ONLYOFFICE",
+                    save_result.message.c_str(),
+                    "dialog-error");
+                return;
+            }
+            if (!save_result.file_changed) {
+                show_desktop_notification(
+                    "ONLYOFFICE: archivo sin cambios detectables",
+                    save_result.message.c_str(),
+                    "dialog-information");
+            }
+        }
+#endif
+        sync_current_presentation_page();
+
+#ifdef _WIN32
+        const bool powerpoint_save_target =
+            mint_ink::identify_presentation_host(
+                presentation.document().window_title,
+                presentation.document().window_class) == mint_ink::FocusedApp::POWERPOINT;
+        if (powerpoint_save_target &&
+            (presentation.document().format == mint_ink::DocumentFormat::PPTX ||
+             presentation.document().format == mint_ink::DocumentFormat::PPTM)) {
+            std::string powerpoint_error;
+            std::cerr << "Mint Ink: [SAVE] usando guardado COM de PowerPoint; "
+                         "el documento permanecerá abierto.\\n";
+            toolbar.set_save_in_progress(true);
+            // Paint the progress state before entering the synchronous COM call.
+            while (gtk_events_pending()) {
+                gtk_main_iteration();
+            }
+            const bool powerpoint_save_ok =
+                mint_ink::save_open_powerpoint_annotations(
+                    presentation, &powerpoint_error);
+            toolbar.set_save_in_progress(false);
+            while (gtk_events_pending()) {
+                gtk_main_iteration();
+            }
+            if (powerpoint_save_ok) {
+                // PowerPoint confirmed persistence. Clear the virtual board and
+                // the session snapshot so the same ink is not shown twice and
+                // the next save contains only newly drawn strokes.
+                presentation.clear_saved_annotations(canvas);
+                redraw_canvas();
+                std::cerr << "Mint Ink: [SAVE] guardado COM confirmado por PowerPoint; "
+                             "pizarra virtual limpiada.\\n";
+                show_desktop_notification(
+                    "Presentación guardada",
+                    "Las anotaciones se guardaron en PowerPoint y se limpiaron de la pizarra virtual.",
+                    "document-save");
+            } else {
+                std::cerr << "Mint Ink: [SAVE] guardado COM fallido; error=\""
+                          << powerpoint_error << "\".\\n";
+                show_desktop_notification(
+                    "Error al guardar en PowerPoint",
+                    powerpoint_error.c_str(),
+                    "dialog-error");
+            }
+            return;
+        }
+#endif
+
+        std::cerr << "Mint Ink: [SAVE] preparando exportación"
+                  << "; path=\"" << presentation.document().file_path << "\""
+                  << "; format=" << static_cast<int>(presentation.document().format)
+                  << "; current_page=" << presentation.current_page()
+                  << "; total_pages=" << presentation.total_pages()
+                  << "; annotated_pages=" << presentation.pages().size()
+                  << "; has_annotations=" << presentation.has_any_annotations()
+                  << ".\\n";
 
         std::filesystem::path saved_path;
         std::string err;
-        if (mint_ink::PresentationExporter::export_annotated(presentation, &saved_path, &err)) {
+        std::cerr << "Mint Ink: [SAVE] invocando PresentationExporter::export_annotated().\\n";
+        const bool export_ok =
+            mint_ink::PresentationExporter::export_annotated(presentation, &saved_path, &err);
+        if (export_ok) {
+            std::cerr << "Mint Ink: [SAVE] exportación correcta; saved_path=\""
+                      << saved_path.string() << "\".\\n";
             show_desktop_notification("Presentación guardada", saved_path.string().c_str(), "document-save");
         } else {
+            std::cerr << "Mint Ink: [SAVE] exportación fallida; error=\"" << err << "\".\\n";
             show_desktop_notification("Error al guardar", err.c_str(), "dialog-error");
         }
     };
     ui_cbs.on_adjust_page = [&](int delta) {
         if (!presentation.has_document()) return;
-        const auto mon = platform_session.current_monitor();
-        const auto& doc = presentation.document();
-        const int rx = std::max(0, doc.win_x - mon.x);
-        const int ry = std::max(0, doc.win_y - mon.y);
-        const int rw = doc.win_w > 0 ? std::min(doc.win_w, mon.width - rx) : mon.width;
-        const int rh = doc.win_h > 0 ? std::min(doc.win_h, mon.height - ry) : mon.height;
-        presentation.switch_page(presentation.current_page() + delta, canvas,
-                                 mon.width, mon.height, rx, ry, rw, rh);
-        toolbar.sync_presentation_status(true, is_pptx_document(), doc.display_name,
-                                         presentation.current_page(),
-                                         presentation.total_pages());
-        redraw_canvas();
+        switch_presentation_page_directly(presentation.current_page() + delta);
     };
     ui_cbs.on_timer_toggle_start_pause = [&]() {
-        timer.toggle_start_pause();
-        sync_timer_ui();
-        ensure_timer_loop();
+        toggle_timer_and_sync_ui();
     };
     ui_cbs.on_timer_reset = [&]() {
-        timer.reset();
-        sync_timer_ui();
+        reset_timer_and_sync_ui();
     };
     ui_cbs.on_timer_configured = [&](mint_ink::TimerMode m, uint32_t sec) {
         timer.configure(m, sec);
-        cfg.timer.default_mode = m;
-        if (m == mint_ink::TimerMode::COUNTDOWN) cfg.timer.default_countdown_sec = sec;
-        (void)config_mgr.save(cfg);
-        sync_timer_ui();
+        persist_timer_configuration_and_sync_ui(m, sec);
     };
     ui_cbs.on_timer_visibility_changed = [&](bool visible) {
         timer.set_visible(visible);
         cfg.timer.visible_in_toolbar = visible;
-        (void)config_mgr.save(cfg);
-        sync_overlay_interactivity();
-        sync_timer_ui();
+        save_config_and_sync_overlay_ui();
     };
     ui_cbs.on_timer_config_visibility = [&](bool open) {
         timer_hud.set_suspended(open);
@@ -979,15 +1510,11 @@ int main(int argc, char** argv) {
     };
     ui_cbs.on_orientation_changed = [&](mint_ink::Orientation ori) {
         cfg.ui.orientation = ori;
-        (void)config_mgr.save(cfg);
-        sync_overlay_interactivity();
-        sync_timer_ui();
+        save_config_and_sync_overlay_ui();
     };
     ui_cbs.on_collapsed_changed = [&](bool col) {
         cfg.ui.collapsed = col;
-        (void)config_mgr.save(cfg);
-        sync_overlay_interactivity();
-        sync_timer_ui();
+        save_config_and_sync_overlay_ui();
     };
     ui_cbs.on_moved = [&](int x, int y, int, int) {
         cfg.ui.toolbar_x = x;
@@ -1002,7 +1529,9 @@ int main(int argc, char** argv) {
     toolbar.init(cfg, ui_cbs);
     timer_hud.init();
     toolbar.show();
-    g_timeout_add(1500, +[](gpointer data) -> gboolean {
+    // DeckCraft no publica eventos de selección en esta integración; sondear
+    // con una cadencia menor reduce el retraso al reordenar/eliminar diapositivas.
+    g_timeout_add(250, +[](gpointer data) -> gboolean {
         auto* fn = static_cast<std::function<void()>*>(data);
         (*fn)();
         return G_SOURCE_CONTINUE;
@@ -1054,6 +1583,30 @@ int main(int argc, char** argv) {
     }
 
     auto on_pointer_event = [&](const mint_ink::PointerInputEvent& ev) {
+        if (ev.type == mint_ink::PointerEventType::DOWN) {
+            const auto incoming_tool = canvas.active_tool();
+            if ((incoming_tool == mint_ink::ToolType::PEN ||
+                 incoming_tool == mint_ink::ToolType::HIGHLIGHTER ||
+                 incoming_tool == mint_ink::ToolType::ERASER_STROKE) &&
+                !sync_host_selection_before_ink()) {
+                return;
+            }
+
+            // ONLYOFFICE no ofrece aquí una API pública de selección como
+            // DeckCraft. Revalidamos visualmente la diapositiva justo antes
+            // del primer punto de tinta, además del sondeo periódico.
+            // Se identifica por el documento ya vinculado, sin alterar el
+            // camino de selección nativa de DeckCraft.
+            if (presentation.has_document() &&
+                presentation.document().format == mint_ink::DocumentFormat::PPTX) {
+                if (mint_ink::identify_presentation_host(
+                        presentation.document().window_title, {}) ==
+                    mint_ink::FocusedApp::ONLYOFFICE) {
+                    detect_and_sync_presentation(true);
+                }
+            }
+        }
+
         if (ev.type == mint_ink::PointerEventType::DEVICE_RESET) {
             if (pointer_is_down) {
                 canvas.end_stroke();
@@ -1125,51 +1678,38 @@ int main(int argc, char** argv) {
     auto on_hotkey_action = [&](mint_ink::HotkeyAction act) {
         switch (act) {
             case mint_ink::HotkeyAction::TOGGLE_OVERLAY:
-                canvas.set_tool(canvas.active_tool() == mint_ink::ToolType::PASSTHROUGH
-                                    ? mint_ink::ToolType::PEN
-                                    : mint_ink::ToolType::PASSTHROUGH);
-                sync_overlay_interactivity();
+                set_tool_and_sync_overlay(canvas.active_tool() == mint_ink::ToolType::PASSTHROUGH
+                                              ? mint_ink::ToolType::PEN
+                                              : mint_ink::ToolType::PASSTHROUGH);
                 break;
             case mint_ink::HotkeyAction::TOOL_PASSTHROUGH:
-                canvas.set_tool(mint_ink::ToolType::PASSTHROUGH);
-                sync_overlay_interactivity();
+                set_tool_and_sync_overlay(mint_ink::ToolType::PASSTHROUGH);
                 break;
             case mint_ink::HotkeyAction::TOOL_PEN:
-                canvas.set_tool(mint_ink::ToolType::PEN);
-                sync_overlay_interactivity();
+                set_tool_and_sync_overlay(mint_ink::ToolType::PEN);
                 break;
             case mint_ink::HotkeyAction::TOOL_HIGHLIGHTER:
-                canvas.set_tool(mint_ink::ToolType::HIGHLIGHTER);
-                sync_overlay_interactivity();
+                set_tool_and_sync_overlay(mint_ink::ToolType::HIGHLIGHTER);
                 break;
             case mint_ink::HotkeyAction::TOOL_LASER:
-                canvas.set_tool(mint_ink::ToolType::LASER);
-                sync_overlay_interactivity();
+                set_tool_and_sync_overlay(mint_ink::ToolType::LASER);
                 break;
             case mint_ink::HotkeyAction::TOOL_ERASER:
-                canvas.set_tool(mint_ink::ToolType::ERASER_STROKE);
-                sync_overlay_interactivity();
+                set_tool_and_sync_overlay(mint_ink::ToolType::ERASER_STROKE);
                 break;
             case mint_ink::HotkeyAction::CLEAR_CANVAS:
-                canvas.clear_canvas();
-                redraw_canvas();
+                (void)clear_canvas_and_redraw();
                 break;
             case mint_ink::HotkeyAction::UNDO:
-                canvas.undo();
-                redraw_canvas();
+                (void)undo_and_redraw();
                 break;
             case mint_ink::HotkeyAction::REDO:
-                canvas.redo();
-                redraw_canvas();
+                (void)redo_and_redraw();
                 break;
             case mint_ink::HotkeyAction::TIMER_TOGGLE_START_PAUSE:
-                timer.toggle_start_pause();
-                sync_timer_ui();
-                ensure_timer_loop();
+                toggle_timer_and_sync_ui();
                 break;
-            case mint_ink::HotkeyAction::TIMER_RESET:
-                timer.reset();
-                sync_timer_ui();
+            case mint_ink::HotkeyAction::TIMER_RESET:                reset_timer_and_sync_ui();
                 break;
         }
     };
@@ -1194,31 +1734,19 @@ int main(int argc, char** argv) {
             }
             if (msg == WM_KEYDOWN) {
                 if (wparam == VK_ESCAPE) {
-                    canvas.set_tool(mint_ink::ToolType::PASSTHROUGH);
-                    sync_overlay_interactivity();
+                    set_tool_and_sync_overlay(mint_ink::ToolType::PASSTHROUGH);
                     res = 0;
                     return true;
                 }
                 if (wparam == 'E') {
-                    canvas.clear_canvas();
-                    redraw_canvas();
+                    (void)clear_canvas_and_redraw();
                     res = 0;
                     return true;
                 }
             } else if (msg == WM_DISPLAYCHANGE) {
-                toolbar.handle_screen_changed();
-                relocate_overlay_to_toolbar_monitor();
-                sync_overlay_interactivity();
+                handle_display_configuration_changed();
             } else if (msg == WM_DWMCOMPOSITIONCHANGED) {
-                const bool was_active = platform_session.compositor_active();
-                platform_session.refresh_compositor_state();
-                const bool now_active = platform_session.compositor_active();
-                if (was_active && !now_active) {
-                    renderer.set_static_snapshot(platform_session.capture_root_rect(platform_session.current_monitor()));
-                } else if (!was_active && now_active) {
-                    renderer.clear_static_snapshot();
-                }
-                redraw_canvas();
+                refresh_compositor_state_and_redraw();
             }
             return false;
         });
@@ -1243,35 +1771,80 @@ int main(int argc, char** argv) {
                 if (!hotkeys.handle_key_event(ev.xkey)) {
                     const KeySym ks = XLookupKeysym(&ev.xkey, 0);
                     if (ks == XK_Escape) {
-                        canvas.set_tool(mint_ink::ToolType::PASSTHROUGH);
-                        sync_overlay_interactivity();
+                        set_tool_and_sync_overlay(mint_ink::ToolType::PASSTHROUGH);
                     } else if (ks == XK_e || ks == XK_E) {
-                        canvas.clear_canvas();
-                        redraw_canvas();
+                        (void)clear_canvas_and_redraw();
                     }
                 }
             } else if (ev.type == Expose && ev.xexpose.count == 0) {
                 redraw_canvas();
             } else if (ev.type == platform_session.xfixes_event_base() + XFixesSelectionNotify) {
-                const bool was_active = platform_session.compositor_active();
-                platform_session.refresh_compositor_state();
-                const bool now_active = platform_session.compositor_active();
-                if (was_active && !now_active) {
-                    renderer.set_static_snapshot(platform_session.capture_root_rect(platform_session.current_monitor()));
-                } else if (!was_active && now_active) {
-                    renderer.clear_static_snapshot();
-                }
-                redraw_canvas();
+                refresh_compositor_state_and_redraw();
             } else if (ev.type == platform_session.xrandr_event_base() + RRScreenChangeNotify) {
                 XRRUpdateConfiguration(&ev);
-                toolbar.handle_screen_changed();
-                relocate_overlay_to_toolbar_monitor();
-                sync_overlay_interactivity();
+                handle_display_configuration_changed();
             }
         }
     };
     g_source_add_poll(reinterpret_cast<GSource*>(x11_src), &x11_src->poll_fd);
     g_source_attach(reinterpret_cast<GSource*>(x11_src), nullptr);
+#endif
+
+#ifndef _WIN32
+    mint_ink::OnlyOfficeAdapter onlyoffice_adapter;
+    if (onlyoffice_adapter.start([&](int slide_index_zero_based,
+                                                        const std::vector<std::string>& slide_ids) {
+            auto* task = new std::function<void()>([&, slide_index_zero_based, slide_ids]() {
+                const int target_page = slide_index_zero_based + 1;
+                std::cerr << "Mint Ink: evento del plugin ONLYOFFICE recibido; índice="
+                          << slide_index_zero_based << ", diapositiva=" << target_page
+                          << ", secuencia=" << slide_ids.size() << "\n";
+                if (!presentation.has_document()) {
+                    std::cerr << "Mint Ink: evento ignorado: no hay un documento de presentación "
+                                 "vinculado en PresentationSession.\n";
+                    return;
+                }
+                if (presentation.document().format != mint_ink::DocumentFormat::PPTX) {
+                    std::cerr << "Mint Ink: evento ignorado: el documento vinculado no es PPTX; ruta="
+                              << presentation.document().file_path << "\n";
+                    return;
+                }
+                const int previous_page = presentation.current_page();
+                const auto mon = platform_session.current_monitor();
+                const auto& doc = presentation.document();
+                const auto viewport = make_document_viewport(doc, mon);
+                const int rx = viewport.x;
+                const int ry = viewport.y;
+                const int rw = viewport.width;
+                const int rh = viewport.height;
+                onlyoffice_plugin_event_received = true;
+                const bool remapped = presentation.switch_page_from_host(
+                    target_page, slide_ids, canvas, mon.width, mon.height, rx, ry, rw, rh);
+                sync_presentation_status(true, true, doc.display_name);
+                if (remapped || presentation.current_page() != previous_page) {
+                    std::cerr << "Mint Ink: secuencia ONLYOFFICE sincronizada; página "
+                              << previous_page << " -> " << presentation.current_page()
+                              << ", diapositivas=" << presentation.total_pages()
+                              << ", páginas anotadas=" << presentation.pages().size() << "\n";
+                    redraw_canvas();
+                } else {
+                    std::cerr << "Mint Ink: secuencia recibida; página activa="
+                              << presentation.current_page() << ", diapositivas="
+                              << presentation.total_pages() << "\n";
+                }
+            });
+            g_idle_add(+[](gpointer data) -> gboolean {
+                std::unique_ptr<std::function<void()>> callback(
+                    static_cast<std::function<void()>*>(data));
+                (*callback)();
+                return G_SOURCE_REMOVE;
+            }, task);
+        })) {
+        std::cerr << "Mint Ink: puente del plugin ONLYOFFICE escuchando en 127.0.0.1:17643\n";
+    } else {
+        std::cerr << "Mint Ink: no se pudo iniciar el puente del plugin ONLYOFFICE; "
+                     "se conservará el match visual como alternativa.\n";
+    }
 #endif
 
     sync_timer_ui();

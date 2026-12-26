@@ -1,12 +1,62 @@
 #!/bin/sh
 set -e
 
+PLUGIN_SOURCE="/usr/share/mint-ink-toolbar/onlyoffice-plugin"
+PLUGIN_GUID="{8B6C3D72-9E41-4B8B-A1F4-6D2F0C7A915E}"
+
+install_plugin() {
+    target="$1"
+    [ -d "$PLUGIN_SOURCE" ] || return 0
+    install -d -m 0755 "$target"
+    cp -a "$PLUGIN_SOURCE/." "$target/"
+}
+
+# System installation used by the official ONLYOFFICE .deb package.
+if [ -d /opt/onlyoffice/desktopeditors/editors/sdkjs-plugins ]; then
+    install_plugin "/opt/onlyoffice/desktopeditors/editors/sdkjs-plugins/$PLUGIN_GUID"
+fi
+
+# Per-user locations: native Desktop Editors and the Flatpak sandbox data dir.
+for user_home in /home/*; do
+    [ -d "$user_home" ] || continue
+    install_plugin "$user_home/.local/share/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID"
+    install_plugin "$user_home/.var/app/org.onlyoffice.desktopeditors/data/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID"
+
+    user_name="$(basename "$user_home")"
+    if id "$user_name" >/dev/null 2>&1; then
+        user_group="$(id -gn "$user_name")"
+        chown -R "$user_name:$user_group" \
+            "$user_home/.local/share/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID" \
+            "$user_home/.var/app/org.onlyoffice.desktopeditors/data/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID" \
+            2>/dev/null || true
+    fi
+done
+
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
 fi
 
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database -q /usr/share/applications 2>/dev/null || true
+fi
+
+
+# Configure DeckCraft's per-user launcher so menu and PPTX opens start the
+# documented control endpoint. Run as the desktop user, never as root.
+DECKCRAFT_SETUP="/usr/share/mint-ink-toolbar/setup-deckcraft-integration.sh"
+if [ -x "$DECKCRAFT_SETUP" ] && command -v runuser >/dev/null 2>&1; then
+    for user_home in /home/*; do
+        [ -d "$user_home" ] || continue
+        user_name="$(basename "$user_home")"
+        id "$user_name" >/dev/null 2>&1 || continue
+        if ! runuser -u "$user_name" -- env \
+            HOME="$user_home" USER="$user_name" LOGNAME="$user_name" \
+            PATH="/usr/local/bin:/usr/bin:/bin" \
+            "$DECKCRAFT_SETUP"; then
+            echo "Mint Ink: no se pudo configurar automáticamente DeckCraft para $user_name."
+            echo "Ejecuta como ese usuario: $DECKCRAFT_SETUP"
+        fi
+    done
 fi
 
 exit 0

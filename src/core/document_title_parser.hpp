@@ -14,7 +14,7 @@ struct TitleDocumentCandidate {
 };
 
 /**
- * @brief Extracts a .pdf or .pptx filename from an application window title.
+ * @brief Extracts a .pdf, .pptx or .pptm filename from an application window title.
  */
 [[nodiscard]] std::optional<TitleDocumentCandidate> extract_document_candidate_from_title(
     const std::string& window_title);

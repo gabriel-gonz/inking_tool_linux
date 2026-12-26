@@ -1,10 +1,16 @@
 #include "platform/document_detector.hpp"
+#include "platform/deckcraft/deckcraft_adapter.hpp"
 #include "core/document_title_parser.hpp"
+#include "core/presentation_host.hpp"
 
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
 
+#include <glib.h>
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
+#include <set>
 #include <cctype>
 #include <cstdlib>
 #include <functional>
@@ -67,6 +73,8 @@ std::string get_window_class(Display* dpy, Window win) {
     return out;
 }
 
+bool is_deckcraft_identity(const std::string& title, const std::string& wm_class);
+
 bool looks_like_supported_doc_app(const std::string& title, const std::string& wm_class) {
     const std::string t = to_lower_ascii(title);
     const std::string c = to_lower_ascii(wm_class);
@@ -76,33 +84,17 @@ bool looks_like_supported_doc_app(const std::string& title, const std::string& w
            c.find("desktopeditors") != std::string::npos ||
            c.find("libreoffice-impress") != std::string::npos ||
            c.find("soffice") != std::string::npos ||
+           is_deckcraft_identity(title, wm_class) ||
            t.find(".pdf") != std::string::npos ||
            t.find(".pptx") != std::string::npos;
 }
 
 bool is_deckcraft_identity(const std::string& title, const std::string& wm_class) {
-    const std::string t = to_lower_ascii(title);
-    const std::string c = to_lower_ascii(wm_class);
-    return t.find("deckcraft") != std::string::npos ||
-           c.find("deckcraft") != std::string::npos ||
-           c.find("ai.storyteller.deckcraft") != std::string::npos;
+    return identify_presentation_host(title, wm_class) == FocusedApp::DECKCRAFT;
 }
 
 bool looks_like_known_document_editor(const std::string& title, const std::string& wm_class) {
-    const std::string t = to_lower_ascii(title);
-    const std::string c = to_lower_ascii(wm_class);
-    return t.find("onlyoffice") != std::string::npos ||
-           t.find("desktopeditors") != std::string::npos ||
-           c.find("onlyoffice") != std::string::npos ||
-           c.find("desktopeditors") != std::string::npos ||
-           t.find("libreoffice impress") != std::string::npos ||
-           c.find("libreoffice-impress") != std::string::npos ||
-           c.find("impress") != std::string::npos ||
-           t.find("powerpoint") != std::string::npos ||
-           t.find("powerpnt") != std::string::npos ||
-           c.find("powerpoint") != std::string::npos ||
-           c.find("powerpnt") != std::string::npos ||
-           is_deckcraft_identity(title, wm_class);
+    return is_known_presentation_host(title, wm_class);
 }
 
 uint32_t get_window_pid(Display* dpy, Window win) {
@@ -452,7 +444,8 @@ std::optional<std::string> resolve_from_common_dirs_by_stem(const std::string& s
 }
 
 std::optional<std::string> resolve_document_path(uint32_t pid,
-                                                 const TitleDocumentCandidate& cand) {
+                                                 const TitleDocumentCandidate& cand,
+                                                 bool allow_unmatched_open_file = true) {
     std::error_code ec;
     std::filesystem::path p(cand.filename);
     if (p.is_absolute() && std::filesystem::exists(p, ec)) {
@@ -483,14 +476,21 @@ std::optional<std::string> resolve_document_path(uint32_t pid,
     if (auto path = resolve_from_common_dirs_by_stem(stem, cand.format)) {
         return path;
     }
-    if (auto path = find_any_open_document_in_proc(pid, cand.format)) {
-        return path;
+    if (allow_unmatched_open_file) {
+        if (auto path = find_any_open_document_in_proc(pid, cand.format)) {
+            return path;
+        }
     }
 
     return std::nullopt;
 }
 
+// Consulta la instancia DeckCraft ya abierta mediante su cliente oficial.
+// Se exige que document.inspect (documento activo) coincida con uno de los
+// documentos reportados por ui.inspect; nunca se elige un archivo reciente.
+
 }  // namespace
+
 
 std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
     Display* dpy, Window own_canvas_win, Window own_toolbar_win) {
@@ -582,20 +582,23 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
         std::optional<std::string> resolved;
         DocumentFormat fmt = DocumentFormat::UNKNOWN;
 
-        if (cand) {
+        if (is_deckcraft_identity(title, wm_class)) {
+            // DeckCraft no expone la ruta en el título X11. Consultamos su
+            // canal oficial (deckcraft --control PORT) y vinculamos el archivo
+            // activo, sin recurrir a archivos recientes ni descriptores FD.
+            resolved = DeckCraftAdapter::detect_active_pptx();
+            if (resolved) fmt = DocumentFormat::PPTX;
+        } else if (cand) {
             resolved = resolve_document_path(pid, *cand);
             fmt = cand->format;
-        } else if (is_deckcraft_identity(title, wm_class)) {
-            // DeckCraft es un editor de presentaciones: su ventana no
-            // incluye el nombre del archivo, por lo que se trata como PPTX.
-            fmt = DocumentFormat::PPTX;
         }
 
         // OnlyOffice a veces no incluye la extensión en el título; para evitar
         // falsos positivos sólo hacemos fallback si la ventana es de una app de
         // documentos conocida.
         std::string title_stem;
-        if (!resolved && looks_like_supported_doc_app(title, wm_class)) {
+        if (!resolved && looks_like_supported_doc_app(title, wm_class) &&
+            !is_deckcraft_identity(title, wm_class)) {
             title_stem = document_stem_from_title(title);
 
             if (fmt == DocumentFormat::UNKNOWN) {
@@ -614,6 +617,9 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
                     resolved = p;
                     fmt = DocumentFormat::PDF;
                 }
+            } else if (is_deckcraft_identity(title, wm_class)) {
+                // Si el canal oficial no confirma la ruta activa, no intentamos
+                // adivinarla mediante /proc, títulos o archivos recientes.
             } else {
                 resolved = find_any_open_document_in_proc(pid, fmt);
             }

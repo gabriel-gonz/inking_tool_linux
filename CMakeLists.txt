@@ -14,6 +14,7 @@ if(WIN32)
 endif()
 
 find_package(nlohmann_json REQUIRED)
+find_package(Threads REQUIRED)
 
 # 1. Núcleo lógico multiplataforma
 add_library(mint_ink_core STATIC
@@ -24,6 +25,7 @@ add_library(mint_ink_core STATIC
     src/core/eraser.cpp
     src/core/timer_engine.cpp
     src/core/presentation_session.cpp
+    src/core/slide_identity_reconciler.cpp
     src/core/visual_page_matcher.cpp
     src/core/document_title_parser.cpp
 )
@@ -58,6 +60,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
         mint_ink_core
         PkgConfig::GTK3
         PkgConfig::CAIRO
+        Threads::Threads
     )
 
     if(WIN32)
@@ -74,12 +77,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
             src/platform/win32/global_hotkeys.cpp
             src/platform/win32/user_dirs.cpp
             src/platform/win32/win32_document_detector.cpp
+            src/platform/win32/win32_powerpoint_exporter.cpp
             src/ipc/win32_ipc_controller.cpp
         )
         target_link_libraries(mint-ink-toolbar PRIVATE
             user32
             gdi32
             ole32
+            oleaut32
             dwmapi
             shell32
             shcore
@@ -101,6 +106,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
             src/platform/x11/global_hotkeys.cpp
             src/platform/x11/user_dirs.cpp
             src/platform/x11/x11_document_detector.cpp
+            src/platform/deckcraft/deckcraft_adapter.cpp
+            src/platform/onlyoffice/onlyoffice_adapter.cpp
+            src/platform/onlyoffice/onlyoffice_save_adapter.cpp
+            src/platform/onlyoffice/onlyoffice_plugin_bridge.cpp
             src/ipc/dbus_controller.cpp
         )
         target_link_libraries(mint-ink-toolbar PRIVATE
@@ -140,6 +149,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
     install(DIRECTORY assets/icons/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/mint-ink-toolbar/assets/icons
         FILES_MATCHING PATTERN "*.png"
+    )
+    install(FILES packaging/linux/setup-deckcraft-integration.sh
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/mint-ink-toolbar
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
+    )
+    # Plugin de sincronización ONLYOFFICE, incluido en .deb y en el staging de Windows.
+    install(DIRECTORY integrations/onlyoffice-plugin/
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/mint-ink-toolbar/onlyoffice-plugin
     )
     install(FILES README.md
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/mint-ink-toolbar

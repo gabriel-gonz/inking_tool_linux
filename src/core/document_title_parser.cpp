@@ -23,6 +23,40 @@ std::string trim_whitespace(std::string s) {
     return s;
 }
 
+std::optional<TitleDocumentCandidate> check_powerpoint_copy_title(const std::string& title) {
+    // PowerPoint can append " - copia" to the visible title while the actual
+    // filename retains the original extension inside the name and adds it
+    // again at the end, e.g.:
+    // "deck.pptm [Autoguardado] - copia - PowerPoint"
+    // -> "deck.pptm [Autoguardado] - copia.pptm".
+    const std::string lower = to_lower_ascii(title);
+    const std::string app_suffix = " - powerpoint";
+    const std::string copy_suffix = " - copia";
+    if (lower.size() <= app_suffix.size() ||
+        lower.compare(lower.size() - app_suffix.size(), app_suffix.size(), app_suffix) != 0) {
+        return std::nullopt;
+    }
+
+    const std::string title_without_app =
+        trim_whitespace(title.substr(0, title.size() - app_suffix.size()));
+    const std::string lower_without_app = to_lower_ascii(title_without_app);
+    if (lower_without_app.size() <= copy_suffix.size() ||
+        lower_without_app.compare(lower_without_app.size() - copy_suffix.size(),
+                                  copy_suffix.size(), copy_suffix) != 0) {
+        return std::nullopt;
+    }
+
+    for (const char* ext : {".pptx", ".pptm", ".pdf"}) {
+        if (lower_without_app.find(ext) == std::string::npos) continue;
+        DocumentFormat fmt = DocumentFormat::UNKNOWN;
+        if (std::string(ext) == ".pdf") fmt = DocumentFormat::PDF;
+        else if (std::string(ext) == ".pptm") fmt = DocumentFormat::PPTM;
+        else fmt = DocumentFormat::PPTX;
+        return TitleDocumentCandidate{title_without_app + ext, fmt};
+    }
+    return std::nullopt;
+}
+
 std::optional<TitleDocumentCandidate> check_segment(const std::string& raw_seg) {
     std::string seg = trim_whitespace(raw_seg);
     if (seg.empty()) return std::nullopt;
@@ -33,7 +67,7 @@ std::optional<TitleDocumentCandidate> check_segment(const std::string& raw_seg) 
     }
 
     const std::string lower = to_lower_ascii(seg);
-    for (const char* ext : {".pptx", ".pdf"}) {
+    for (const char* ext : {".pptx", ".pptm", ".pdf"}) {
         const std::size_t ext_len = std::string(ext).size();
         const std::size_t pos = lower.rfind(ext);
         if (pos == std::string::npos) continue;
@@ -52,7 +86,10 @@ std::optional<TitleDocumentCandidate> check_segment(const std::string& raw_seg) 
         // or return as-is if it's already a full path.
         if (filename.empty()) continue;
 
-        DocumentFormat fmt = (std::string(ext) == ".pdf") ? DocumentFormat::PDF : DocumentFormat::PPTX;
+        DocumentFormat fmt = DocumentFormat::UNKNOWN;
+        if (std::string(ext) == ".pdf") fmt = DocumentFormat::PDF;
+        else if (std::string(ext) == ".pptm") fmt = DocumentFormat::PPTM;
+        else fmt = DocumentFormat::PPTX;
         return TitleDocumentCandidate{filename, fmt};
     }
     return std::nullopt;
@@ -63,6 +100,11 @@ std::optional<TitleDocumentCandidate> check_segment(const std::string& raw_seg) 
 std::optional<TitleDocumentCandidate> extract_document_candidate_from_title(
     const std::string& window_title) {
     if (window_title.empty()) return std::nullopt;
+
+    // Preserve PowerPoint's copied-file suffix before generic title splitting.
+    if (auto copied = check_powerpoint_copy_title(window_title)) {
+        return copied;
+    }
 
     // Split by common title separators: " - ", " — ", " – ", " | "
     const std::vector<std::string> seps = {" - ", " \xE2\x80\x94 ", " \xE2\x80\x93 ", " | "};

@@ -1,7 +1,17 @@
 #!/bin/sh
 set -e
 
+PLUGIN_GUID="{8B6C3D72-9E41-4B8B-A1F4-6D2F0C7A915E}"
+
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    rm -rf "/opt/onlyoffice/desktopeditors/editors/sdkjs-plugins/$PLUGIN_GUID"
+
+    for user_home in /home/*; do
+        [ -d "$user_home" ] || continue
+        rm -rf "$user_home/.local/share/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID"
+        rm -rf "$user_home/.var/app/org.onlyoffice.desktopeditors/data/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID"
+    done
+
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
         gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
     fi
