@@ -43,6 +43,14 @@ flowchart TD
 
 `DetectedDocument::valid()` requiere ruta no vacía y formato reconocido (PDF/PPTX/PPTM). Un título de ventana que parezca un PPTX no basta para habilitar la sesión.
 
+## Aviso de trazos sin guardar
+
+- `core/presence_tracker.hpp`: confirma entre sondeos que una proyección aparece o desaparece y que un documento se cierra; también calcula la ruta del archivo de bloqueo `.~lock.*#`.
+- `ui/save_prompt`: diálogo sin foco y fuera del gestor de ventanas, para mostrarse sobre la proyección sin desviar las teclas.
+- `DocumentDetector` (`is_window_open`, `is_slideshow_visible`, `is_slideshow_focused`): sondas de ventana en X11 y Win32.
+- `GlobalHotkeys::set_escape_guard`: retiene Esc solo con la proyección enfocada y trazos pendientes, y lo libera antes de reenviarlo.
+- `main.cpp` coordina: el sondeo de 250 ms sigue la proyección, el cierre de documentos y las presentaciones apartadas.
+
 ## Identidad de diapositivas
 
 `SlideIdentityReconciler` contiene la política común de reconciliación, separada de los adaptadores. El host puede entregar una secuencia ordenada de IDs estables. La sesión reindexa las anotaciones para inserción, eliminación y reordenamiento; secuencias vacías, duplicadas o con IDs en blanco se rechazan. No se deben inferir identidades no confirmadas.

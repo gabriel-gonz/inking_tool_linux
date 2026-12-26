@@ -28,6 +28,14 @@ PPTX/PPTM recibe imágenes PNG que representan los trazos. La edición vectorial
 
 DeckCraft puede comprobar `dirty=false` para el mismo documento. ONLYOFFICE no expone una API local soportada para dirty/ack; el adaptador comprueba estabilidad del archivo y recuento de diapositivas, lo cual es una garantía más débil. PowerPoint usa COM.
 
+## ADR-005 — Preguntar antes de salir reteniendo Esc
+
+**Estado:** Aceptada.
+
+La salida de la proyección la ejecuta el editor, así que solo puede preguntarse antes si Mint Ink recibe la tecla primero. Se retiene Esc únicamente con la proyección enfocada y trazos pendientes; las demás formas de salir se avisan después.
+
+**Consecuencia:** el guardado se ejecuta ya fuera de la proyección, donde todos los adaptadores pueden pedirlo al editor.
+
 ## Hallazgos de la revisión actual
 
 1. **Versión corregida:** CMake, CPack y scripts de empaquetado declaran/consumen 1.3.0. La documentación previa que decía 1.2.0 estaba desactualizada.

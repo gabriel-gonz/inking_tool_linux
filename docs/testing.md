@@ -9,7 +9,7 @@ ctest --test-dir build --output-on-failure
 ctest --test-dir build-win --output-on-failure
 ```
 
-Los tests cubren lógica compartida: parser de títulos/documentos, huella, estado de canvas, sesión por página, reconciliación de IDs estables, inserción/eliminación/reordenamiento, rechazo de secuencias inválidas y matching visual.
+Los tests cubren lógica compartida: parser de títulos/documentos, huella, estado de canvas, sesión por página, reconciliación de IDs estables, inserción/eliminación/reordenamiento, rechazo de secuencias inválidas, matching visual, trazos pendientes por documento y confirmación de cambios de presencia.
 
 Estas pruebas no simulan la ventana real, el protocolo de plugins ni el ciclo de eventos de los editores.
 
@@ -57,5 +57,14 @@ Para DeckCraft:
 
 Para PowerPoint:
 - Verificar ventana COM exacta, selección e IDs; guardar/reabrir; no introducir regresiones al corregir otros adaptadores.
+
+Para el aviso de guardado (con cada editor):
+1. Dibujar e iniciar la presentación desde la barra, con el teclado y con el botón del editor.
+2. Salir con Esc y con la barra: el aviso debe salir antes; probar las tres respuestas.
+3. Salir con el menú del editor: el aviso sale después.
+4. Cerrar la presentación y cerrar Mint Ink con trazos pendientes.
+5. Alternar entre dos presentaciones y comprobar que cada una conserva sus trazos.
+
+En diciembre de 2026 se probó en un X11 virtual con LibreOffice Impress (inicio, salida y cierre) y con un editor simulado (dos presentaciones y cierre de Mint Ink). Falta con DeckCraft, ONLYOFFICE, PowerPoint y en un Windows real.
 
 Registrar versiones de SO/editor, modo, archivo, pasos, logs y resultado. La incidencia #8 debe cerrarse solo tras pruebas con editores reales y pruebas de regresión asociadas.

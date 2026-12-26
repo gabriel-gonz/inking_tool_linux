@@ -4,6 +4,8 @@
 
 `PresentationSession` mantiene trazos vectoriales en memoria por página/diapositiva. `PageAnnotations` guarda número, ID estable opcional, geometría de referencia, trazos y marca `touched`. La sesión separa documento activo y anotaciones confirmadas como persistidas.
 
+`mark_annotations_saved` registra los identificadores de los trazos escritos en el archivo y `has_unsaved_annotations` indica si queda alguno nuevo. Al cambiar de documento, `set_document` aparta en memoria la sesión con trazos pendientes (`pending_documents`, `pending_session`, `discard_pending`) y la recupera al volver; la tinta no pasa de un documento a otro. Nada de esto sobrevive al cierre de la aplicación.
+
 ## Formatos implementados
 
 - **PPTX/PPTM:** renderizado de trazos a PNG e inserción en el paquete OOXML.
@@ -40,6 +42,10 @@ El guardado se solicita con el atajo normal del editor. El adaptador espera esta
 ## Limpieza tras guardar
 
 `PresentationSession::clear_saved_annotations` limpia las anotaciones solo cuando el coordinador confirma éxito conforme al contrato del host. No limpiar el canvas antes de una confirmación satisfactoria.
+
+## Guardado desde los avisos
+
+Si el documento está en pantalla se usa el flujo normal del editor. Si se cerró o está apartado, se exporta directamente al archivo (PowerPoint abierto usa COM). En ese caso, si el editor aún lo tiene abierto y guarda después, puede sobrescribir los trazos; el aviso de salida lo advierte.
 
 ## Riesgos y pruebas necesarias
 
