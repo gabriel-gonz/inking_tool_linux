@@ -1,0 +1,83 @@
+# Guía de uso
+
+## Inicio
+
+Ejecuta `mint-ink-toolbar` desde una sesión X11/Xorg en Linux o desde el runtime GTK disponible en Windows. En Wayland nativo la aplicación muestra un error y termina.
+
+## Herramientas
+
+La barra flotante ofrece herramientas de anotación (lápiz, resaltador, borrador, puntero/láser), controles de interacción del overlay, colores, pizarra, deshacer/rehacer, captura y temporizador. La interfaz incluye además acciones contextuales de presentación.
+
+- Dibuja con la herramienta activa sobre el overlay.
+- Usa borrador para eliminar trazos y deshacer/rehacer para gestionar cambios.
+- Cambia el fondo a pizarra según la necesidad.
+- Captura exporta PNG con el escritorio y anotaciones, y copia la imagen al portapapeles.
+- El temporizador admite configuración, inicio/pausa y reinicio.
+
+## Documentos y presentaciones
+
+1. Abre un PDF, PPTX o PPTM en una aplicación reconocida.
+2. Verifica que Mint Ink haya identificado el archivo guardado y una ruta válida.
+3. Dibuja; la sesión almacena trazos por página.
+4. Cambia de página desde el editor. La selección debe estar confirmada por el adaptador o por el mecanismo de matching disponible.
+5. Guarda mediante la integración compatible.
+6. Reabre el archivo y verifica el resultado.
+
+**Importante para v1.3.0:** existe una incidencia abierta (#8) en la que los trazos no siguen la diapositiva activa en ONLYOFFICE (edición y presentación) ni DeckCraft (edición). PowerPoint no forma parte de esa regresión. No considerar resuelta la incidencia por el hecho de que CI pase.
+
+## Modo presentación
+
+El botón de presentación se muestra cuando se detecta un documento PPTX. Clic izquierdo inicia desde el principio; clic derecho intenta iniciar desde la diapositiva actual; un segundo clic sale con Esc. En ONLYOFFICE se usa Ctrl+F5 y se inicia desde la primera diapositiva, porque el editor no ofrece el mismo atajo para iniciar desde la actual.
+
+La aplicación solo envía estas teclas si la ventana enfocada pertenece a PowerPoint, ONLYOFFICE, Impress o DeckCraft.
+
+## Nueva diapositiva / nueva página
+
+El botón `＋` envía el atajo a la aplicación enfocada. Según README:
+
+| Aplicación | Acción predeterminada |
+|---|---|
+| DeckCraft | Ctrl+Shift+N |
+| WordCraft | Ctrl+Enter (nueva página) |
+| Otras (incluye PowerPoint, Impress, Word, Writer y Google Slides/Docs) | Ctrl+M (nueva diapositiva) |
+
+Durante una presentación, la acción puede salir del modo presentación, insertar después de la diapositiva visible y volver a presentar; el comportamiento varía según editor. ONLYOFFICE inicia desde la primera y avanza con AvPág hasta la nueva.
+
+## Guardar
+
+- PPTX/PPTM: las anotaciones se insertan como imágenes PNG.
+- PDF: se genera una capa PDF y se combina con el original; requiere `qpdf`.
+- PowerPoint: existe guardado COM directo.
+- DeckCraft: el adaptador usa `app.save`, espera `dirty=false` y restaura overlays previos.
+- ONLYOFFICE: el adaptador envía Save y comprueba estabilidad/slide count; no tiene ACK nativo de guardado.
+
+Consulta [persistencia](persistence.md) e [integraciones](integrations.md).
+
+## Configuración de capturas
+
+La opción `ui.export_directory` permite establecer el directorio de exportación. Si está vacía se usa el directorio de imágenes del usuario. En Linux el script de integración headless prueba una carpeta localizada `Imágenes`; el código resuelve la carpeta mediante APIs/XDG.
+
+## DeckCraft
+
+Tras instalar Mint Ink, configurar el lanzador de usuario:
+
+```bash
+bash /usr/share/mint-ink-toolbar/setup-deckcraft-integration.sh
+```
+
+Cerrar DeckCraft completamente y volver a abrirlo desde menú o archivo PPTX. El control usa loopback puerto 7979. Para retirar:
+
+```bash
+bash /usr/share/mint-ink-toolbar/setup-deckcraft-integration.sh --remove
+```
+
+No ejecutar con sudo.
+
+## Diagnóstico
+
+- Documento no detectado: guarda el archivo y comprueba que el editor exponga ruta accesible.
+- Trazo cancelado: la ventana/selección no se confirmó; no fuerces una asignación por índice.
+- DeckCraft sin respuesta: comprueba que la instancia se inició con servidor de control 7979.
+- ONLYOFFICE sin eventos: comprueba plugin Mint Ink Slide Sync, consola del plugin y puerto local 17643.
+- Wayland: cambia a Xorg.
+- Guardado ONLYOFFICE dudoso: guarda desde el editor y vuelve a intentar; la comprobación del adaptador no es un ACK del editor.
