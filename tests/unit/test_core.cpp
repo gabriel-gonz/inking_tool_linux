@@ -437,11 +437,31 @@ TEST(FocusedAppTest, OnlyPresentationAppsSupportPresentationMode) {
     EXPECT_EQ(presentation_navigation_steps(FocusedApp::DECKCRAFT, 4), 0);
 }
 
+TEST(DocumentFormatTest, DetectsPptxAndMacroEnabledPptmPaths) {
+    EXPECT_EQ(detect_format_from_path("C:/Presentaciones/demo.pptx"), DocumentFormat::PPTX);
+    EXPECT_EQ(detect_format_from_path("C:/Presentaciones/demo.pptm"), DocumentFormat::PPTM);
+    EXPECT_EQ(detect_format_from_path("C:/Presentaciones/demo.PPTM"), DocumentFormat::PPTM);
+    EXPECT_EQ(detect_format_from_path("C:/Presentaciones/demo.pdf"), DocumentFormat::PDF);
+}
+
 TEST(DocumentTitleParserTest, ExtractsPptxAndPdfFromCommonTitles) {
     const auto onlyoffice = extract_document_candidate_from_title("Clase_01.pptx - ONLYOFFICE");
     ASSERT_TRUE(onlyoffice.has_value());
     EXPECT_EQ(onlyoffice->filename, "Clase_01.pptx");
     EXPECT_EQ(onlyoffice->format, DocumentFormat::PPTX);
+
+    const auto powerpoint_macro = extract_document_candidate_from_title(
+        "pptBC53.pptm [Autoguardado] - PowerPoint");
+    ASSERT_TRUE(powerpoint_macro.has_value());
+    EXPECT_EQ(powerpoint_macro->filename, "pptBC53.pptm");
+    EXPECT_EQ(powerpoint_macro->format, DocumentFormat::PPTM);
+    EXPECT_EQ(document_stem_from_title("pptBC53.pptm [Autoguardado] - PowerPoint"), "pptBC53");
+
+    const auto powerpoint_copy = extract_document_candidate_from_title(
+        "pptBC53.pptm [Autoguardado] - copia - PowerPoint");
+    ASSERT_TRUE(powerpoint_copy.has_value());
+    EXPECT_EQ(powerpoint_copy->filename, "pptBC53.pptm [Autoguardado] - copia.pptm");
+    EXPECT_EQ(powerpoint_copy->format, DocumentFormat::PPTM);
 
     const auto okular = extract_document_candidate_from_title("Apuntes Finales.pdf \xE2\x80\x94 Okular");
     ASSERT_TRUE(okular.has_value());
@@ -457,6 +477,7 @@ TEST(DocumentTitleParserTest, ExtractsPptxAndPdfFromCommonTitles) {
 
     EXPECT_EQ(document_stem_from_title("Presentación1.pptx — ONLYOFFICE"), "Presentación1");
     EXPECT_EQ(document_stem_from_title("*mi.tema.pptx - PowerPoint"), "mi.tema");
+    EXPECT_EQ(document_stem_from_title("Quarterly - PowerPoint"), "Quarterly");
     EXPECT_EQ(document_stem_from_title("Apuntes Finales.pdf — Okular"), "Apuntes Finales");
     EXPECT_EQ(document_stem_from_title("Clase 1 — Presentación"), "Clase 1");
 }
@@ -550,6 +571,43 @@ TEST(PresentationSessionTest, StoresPerPageStrokesAndGeneratesAnnotatedPath) {
     session.switch_page(1, canvas, 1920, 1080, 100, 50, 1280, 720);
     EXPECT_EQ(session.current_page(), 1);
     EXPECT_EQ(canvas.strokes().size(), 1u);
+}
+
+TEST(PresentationSessionTest, ClearsOnlyCommittedInkAndKeepsActiveSlideIdentity) {
+    CanvasState canvas;
+    PresentationSession session;
+    DetectedDocument doc;
+    doc.file_path = "/tmp/committed_ink.pptx";
+    doc.display_name = "committed_ink.pptx";
+    doc.format = DocumentFormat::PPTX;
+
+    ASSERT_TRUE(session.set_document(doc, canvas, 1920, 1080, 0, 0, 1280, 720));
+    const std::vector<std::string> slide_ids{"slide-A", "slide-B"};
+    ASSERT_TRUE(session.switch_page_from_host(
+        1, slide_ids, canvas, 1920, 1080, 0, 0, 1280, 720));
+
+    canvas.set_tool(ToolType::PEN);
+    ASSERT_TRUE(canvas.begin_stroke(10.0, 10.0, 1.0, 10));
+    ASSERT_TRUE(canvas.append_stroke_point(20.0, 20.0, 1.0, 20));
+    ASSERT_TRUE(canvas.end_stroke());
+    session.sync_current_page(canvas, 1920, 1080, 0, 0, 1280, 720);
+    ASSERT_FALSE(session.pages().empty());
+
+    session.clear_saved_annotations(canvas);
+
+    EXPECT_TRUE(canvas.strokes().empty());
+    EXPECT_TRUE(session.pages().empty());
+    EXPECT_TRUE(session.has_document());
+    EXPECT_EQ(session.current_page(), 1);
+
+    // New ink after a confirmed save is stored normally under the same ID.
+    ASSERT_TRUE(canvas.begin_stroke(30.0, 30.0, 1.0, 30));
+    ASSERT_TRUE(canvas.append_stroke_point(40.0, 40.0, 1.0, 40));
+    ASSERT_TRUE(canvas.end_stroke());
+    session.sync_current_page(canvas, 1920, 1080, 0, 0, 1280, 720);
+    ASSERT_EQ(session.pages().size(), 1U);
+    EXPECT_EQ(session.pages().at(1).slide_id, "slide-A");
+    EXPECT_EQ(session.pages().at(1).strokes.size(), 1U);
 }
 
 TEST(PresentationSessionTest, FirstHostIdentitySyncDoesNotGuessOtherPagesByIndex) {

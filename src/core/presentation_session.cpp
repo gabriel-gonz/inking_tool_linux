@@ -14,6 +14,7 @@ DocumentFormat detect_format_from_path(const std::string& path) {
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (ext == ".pdf") return DocumentFormat::PDF;
     if (ext == ".pptx") return DocumentFormat::PPTX;
+    if (ext == ".pptm") return DocumentFormat::PPTM;
     return DocumentFormat::UNKNOWN;
 }
 
@@ -29,6 +30,8 @@ bool PresentationSession::set_document(const DetectedDocument& doc, CanvasState&
         document_.win_w = doc.win_w;
         document_.win_h = doc.win_h;
         document_.window_title = doc.window_title;
+        document_.window_class = doc.window_class;
+        document_.native_window_id = doc.native_window_id;
         return false;
     }
 
@@ -234,6 +237,11 @@ int PresentationSession::insert_page_after_current(CanvasState& canvas,
     // La diapositiva nueva está vacía: el lienzo debe arrancar sin trazos.
     canvas.replace_strokes({});
     return current_page_;
+}
+
+void PresentationSession::clear_saved_annotations(CanvasState& canvas) {
+    pages_.clear();
+    canvas.replace_strokes({});
 }
 
 void PresentationSession::set_total_pages(int total_pages) {

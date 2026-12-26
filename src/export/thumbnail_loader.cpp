@@ -1,5 +1,9 @@
 #include "export/thumbnail_loader.hpp"
 
+#ifdef _WIN32
+#include "platform/win32/win32_powerpoint_exporter.hpp"
+#endif
+
 #include <cairo/cairo.h>
 
 #include <algorithm>
@@ -301,7 +305,7 @@ bool convert_pptx_with_onlyoffice_x2t(const std::filesystem::path& source,
                                  std::filesystem::file_size(output, ec) > 0;
     if (rc != 0 || !output_nonempty) {
         if (error_out) {
-            *error_out = "x2t no pudo convertir el PPTX a PDF. Estado del proceso: " +
+            *error_out = "x2t no pudo convertir la presentación OOXML a PDF. Estado del proceso: " +
                          std::to_string(rc) + ".";
             const std::string diagnostic = read_diagnostic_log(log_file);
             if (!diagnostic.empty()) {
@@ -320,41 +324,63 @@ bool read_pptx_slide_count_from_ooxml(const std::filesystem::path& pptx,
                                      std::size_t& count,
                                      std::string* error_out) {
     // Lee el orden real de p:sldId en presentation.xml y resuelve cada r:id
-    // contra presentation.xml.rels. No depende de un editor externo.
+    // contra presentation.xml.rels. El script se ejecuta desde archivo para
+    // evitar problemas de comillas/newlines de Python -c en cmd.exe.
     const std::string script =
         "import posixpath,sys,zipfile,xml.etree.ElementTree as ET\n"
         "p=sys.argv[1]\n"
-        "z=zipfile.ZipFile(p,'r')\n"
-        "names=set(z.namelist())\n"
-        "pres=ET.fromstring(z.read('ppt/presentation.xml'))\n"
-        "rels=ET.fromstring(z.read('ppt/_rels/presentation.xml.rels'))\n"
-        "P='{http://schemas.openxmlformats.org/presentationml/2006/main}'\n"
-        "R='{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'\n"
-        "PKG='{http://schemas.openxmlformats.org/package/2006/relationships}'\n"
-        "mapping={e.attrib['Id']:e.attrib['Target'] for e in rels.findall(PKG+'Relationship')}\n"
-        "slides=pres.find(P+'sldIdLst')\n"
-        "ids=[] if slides is None else list(slides.findall(P+'sldId'))\n"
-        "if not ids: raise ValueError('presentation.xml no contiene p:sldId')\n"
-        "for s in ids:\n"
-        " rid=s.attrib.get(R+'id')\n"
-        " target=mapping.get(rid)\n"
-        " if not target: raise ValueError('relación de diapositiva ausente: '+str(rid))\n"
-        " path=posixpath.normpath(target.lstrip('/') if target.startswith('/') else posixpath.join('ppt',target))\n"
-        " if path not in names: raise ValueError('no existe el destino OOXML: '+path)\n"
-        "print(len(ids))\n"
-        "z.close()\n";
+        "with zipfile.ZipFile(p,'r') as z:\n"
+        " names=set(z.namelist())\n"
+        " pres=ET.fromstring(z.read('ppt/presentation.xml'))\n"
+        " rels=ET.fromstring(z.read('ppt/_rels/presentation.xml.rels'))\n"
+        " P='{http://schemas.openxmlformats.org/presentationml/2006/main}'\n"
+        " R='{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'\n"
+        " PKG='{http://schemas.openxmlformats.org/package/2006/relationships}'\n"
+        " mapping={e.attrib['Id']:e.attrib['Target'] for e in rels.findall(PKG+'Relationship')}\n"
+        " slides=pres.find(P+'sldIdLst')\n"
+        " ids=[] if slides is None else list(slides.findall(P+'sldId'))\n"
+        " if not ids: raise ValueError('presentation.xml no contiene p:sldId')\n"
+        " for s in ids:\n"
+        "  rid=s.attrib.get(R+'id')\n"
+        "  target=mapping.get(rid)\n"
+        "  if not target: raise ValueError('relación de diapositiva ausente: '+str(rid))\n"
+        "  path=posixpath.normpath(target.lstrip('/') if target.startswith('/') else posixpath.join('ppt',target))\n"
+        "  if path not in names: raise ValueError('no existe el destino OOXML: '+path)\n"
+        " print(len(ids))\n";
 
+    const auto script_file = temp_dir / "read_pptx_slide_count.py";
     const auto count_file = temp_dir / "pptx_slide_count.txt";
+    const auto log_file = temp_dir / "pptx_slide_count.log";
+    {
+        std::ofstream output(script_file, std::ios::binary | std::ios::trunc);
+        if (!output || !(output << script)) {
+            if (error_out) *error_out = "No se pudo crear el script para leer la secuencia OOXML.";
+            return false;
+        }
+    }
+
+#ifdef _WIN32
+    const std::string python_bin = "python";
+#else
+    const std::string python_bin = "python3";
+#endif
     const std::string command =
-        "python3 -c " + shell_quote(script) + " " +
+        python_bin + " " + shell_quote(script_file.string()) + " " +
         shell_quote(pptx.string()) + " > " + shell_quote(count_file.string()) +
-        " 2>/dev/null";
+        " 2> " + shell_quote(log_file.string());
     const int rc = std::system(command.c_str());
     std::ifstream input(count_file);
     if (rc != 0 || !(input >> count) || count == 0) {
         if (error_out) {
             *error_out = "No se pudo leer la secuencia OOXML de diapositivas "
-                         "(ppt/presentation.xml y sus relaciones).";
+                         "(ppt/presentation.xml y sus relaciones). Estado del proceso: " +
+                         std::to_string(rc) + ".";
+            const std::string diagnostic = read_diagnostic_log(log_file);
+            if (!diagnostic.empty()) {
+                *error_out += "\nDiagnóstico Python:\n" + diagnostic;
+            } else {
+                *error_out += "\nEl proceso Python no generó un diagnóstico adicional.";
+            }
         }
         return false;
     }
@@ -388,11 +414,15 @@ bool ThumbnailLoader::load_thumbnails(const DetectedDocument& doc,
     };
 
     std::filesystem::path pdf_path(doc.file_path);
-    std::size_t expected_pptx_slides = 0;
-    if (doc.format == DocumentFormat::PPTX) {
+    std::vector<std::filesystem::path> png_files;
+    bool thumbnails_exported_directly = false;
+    std::size_t expected_presentation_slides = 0;
+    const bool is_ooxml_presentation =
+        doc.format == DocumentFormat::PPTX || doc.format == DocumentFormat::PPTM;
+    if (is_ooxml_presentation) {
         std::string sequence_error;
         if (!read_pptx_slide_count_from_ooxml(
-                doc.file_path, tmp_dir, expected_pptx_slides, &sequence_error)) {
+                doc.file_path, tmp_dir, expected_presentation_slides, &sequence_error)) {
             cleanup();
             if (error_out) *error_out = sequence_error;
             return false;
@@ -401,30 +431,69 @@ bool ThumbnailLoader::load_thumbnails(const DetectedDocument& doc,
         const std::filesystem::path converted =
             tmp_dir / (std::filesystem::path(doc.file_path).stem().string() + ".pdf");
         std::string conversion_error;
-        if (!convert_pptx_with_onlyoffice_x2t(doc.file_path, converted, &conversion_error)) {
+#ifdef _WIN32
+        // Preferir PNG por diapositiva evita depender de pdftoppm en Windows.
+        std::string powerpoint_png_error;
+        thumbnails_exported_directly =
+            export_open_powerpoint_presentation_to_pngs(
+                doc.file_path, tmp_dir, expected_presentation_slides,
+                &powerpoint_png_error);
+        if (!thumbnails_exported_directly) {
+            // Descartar cualquier PNG parcial antes de probar el renderer alternativo.
+            std::error_code partial_ec;
+            for (const auto& entry : std::filesystem::directory_iterator(tmp_dir, partial_ec)) {
+                if (partial_ec) break;
+                if (entry.path().extension() == ".png") {
+                    std::filesystem::remove(entry.path(), partial_ec);
+                    partial_ec.clear();
+                }
+            }
+            // Mantener la ruta PDF como alternativa si COM no puede exportar PNG.
+            if (!export_open_powerpoint_presentation_to_pdf(
+                    doc.file_path, converted, &conversion_error)) {
+                const std::string powerpoint_pdf_error = conversion_error;
+                conversion_error.clear();
+                if (!convert_pptx_with_onlyoffice_x2t(
+                        doc.file_path, converted, &conversion_error)) {
+                    cleanup();
+                    if (error_out) {
+                        *error_out = "PowerPoint no pudo exportar diapositivas a PNG (" +
+                                     powerpoint_png_error + "), tampoco a PDF (" +
+                                     powerpoint_pdf_error + "), y ONLYOFFICE x2t falló (" +
+                                     conversion_error + ").";
+                    }
+                    return false;
+                }
+            }
+        }
+#else
+        if (!convert_pptx_with_onlyoffice_x2t(
+                doc.file_path, converted, &conversion_error)) {
             cleanup();
             if (error_out) *error_out = conversion_error;
             return false;
         }
+#endif
         pdf_path = converted;
     }
 
-    const std::filesystem::path prefix = tmp_dir / "page";
-    const std::string ppm_cmd = "pdftoppm -png -r 36 " +
-                                shell_quote(pdf_path.string()) + " " +
-                                shell_quote(prefix.string()) +
+    if (!thumbnails_exported_directly) {
+        const std::filesystem::path prefix = tmp_dir / "page";
+        const std::string ppm_cmd = "pdftoppm -png -r 36 " +
+                                    shell_quote(pdf_path.string()) + " " +
+                                    shell_quote(prefix.string()) +
 #ifdef _WIN32
-                                " >nul 2>nul";
+                                    " >nul 2>nul";
 #else
-                                " >/dev/null 2>&1";
+                                    " >/dev/null 2>&1";
 #endif
-    if (std::system(ppm_cmd.c_str()) != 0) {
-        cleanup();
-        if (error_out) *error_out = "No se pudo ejecutar pdftoppm para generar miniaturas.";
-        return false;
+        if (std::system(ppm_cmd.c_str()) != 0) {
+            cleanup();
+            if (error_out) *error_out = "No se pudo ejecutar pdftoppm para generar miniaturas.";
+            return false;
+        }
     }
 
-    std::vector<std::filesystem::path> png_files;
     std::error_code ec;
     for (const auto& entry : std::filesystem::directory_iterator(tmp_dir, ec)) {
         if (ec) break;
@@ -450,15 +519,15 @@ bool ThumbnailLoader::load_thumbnails(const DetectedDocument& doc,
         cairo_surface_destroy(surf);
     }
 
-    if (doc.format == DocumentFormat::PPTX &&
-        out_thumbs.size() != expected_pptx_slides) {
+    if (is_ooxml_presentation &&
+        out_thumbs.size() != expected_presentation_slides) {
         const std::size_t rendered_count = out_thumbs.size();
         out_thumbs.clear();
         cleanup();
         if (error_out) {
             *error_out = "La secuencia OOXML contiene " +
-                         std::to_string(expected_pptx_slides) +
-                         " diapositivas, pero ONLYOFFICE generó " +
+                         std::to_string(expected_presentation_slides) +
+                         " diapositivas, pero se generaron " +
                          std::to_string(rendered_count) +
                          " miniaturas. Se canceló la sincronización para no "
                          "asignar trazos a páginas incorrectas.";

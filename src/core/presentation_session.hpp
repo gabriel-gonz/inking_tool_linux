@@ -3,6 +3,7 @@
 #include "core/canvas_state.hpp"
 #include "core/types.hpp"
 
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -14,7 +15,8 @@ namespace mint_ink {
 enum class DocumentFormat {
     UNKNOWN,
     PDF,
-    PPTX
+    PPTX,
+    PPTM
 };
 
 struct DetectedDocument {
@@ -26,6 +28,9 @@ struct DetectedDocument {
     int win_w{0};
     int win_h{0};
     std::string window_title;
+    std::string window_class;
+    // Native window identity for host APIs (HWND on Windows); zero elsewhere.
+    std::uintptr_t native_window_id{0};
 
     [[nodiscard]] bool valid() const noexcept {
         return !file_path.empty() && format != DocumentFormat::UNKNOWN;
@@ -91,6 +96,10 @@ public:
     void sync_current_page(const CanvasState& canvas,
                            int canvas_w, int canvas_h,
                            int ref_x, int ref_y, int ref_w, int ref_h);
+
+    // Clears only annotations confirmed as persisted by the host application.
+    // Keeps the active document, slide sequence and current page identity.
+    void clear_saved_annotations(CanvasState& canvas);
 
     void set_total_pages(int total_pages);
 
