@@ -14,19 +14,53 @@ namespace {
 constexpr guint16 kPort = 17643;
 constexpr const char* kToken = "mint-ink-onlyoffice-slide-sync-v1";
 constexpr gssize kMaxRequestBytes = 65536;
+constexpr const char* kAllowedOrigin = "null";
+
+std::string header_value(const std::string& request, const std::string& name) {
+    const auto first_end = request.find("\r\n");
+    if (first_end == std::string::npos) return {};
+    std::size_t pos = first_end + 2;
+    while (pos < request.size()) {
+        const auto end = request.find("\r\n", pos);
+        if (end == std::string::npos || end == pos) break;
+        const auto colon = request.find(':', pos);
+        if (colon == std::string::npos || colon >= end) break;
+        std::string key = request.substr(pos, colon - pos);
+        std::transform(key.begin(), key.end(), key.begin(),
+                       [](unsigned char c) { return static_cast<char>(g_ascii_tolower(c)); });
+        if (key == name) {
+            std::size_t value_start = colon + 1;
+            while (value_start < end && (request[value_start] == ' ' || request[value_start] == '\t')) ++value_start;
+            return request.substr(value_start, end - value_start);
+        }
+        pos = end + 2;
+    }
+    return {};
+}
+
+bool trusted_browser_request(const std::string& request) {
+    // The ONLYOFFICE plugin iframe uses an opaque ("null") origin. A wildcard
+    // CORS policy would let arbitrary websites attempt to drive this localhost
+    // service. Host validation also rejects DNS-rebinding hostnames.
+    return header_value(request, "host") == "127.0.0.1:17643" &&
+           header_value(request, "origin") == kAllowedOrigin;
+}
 
 void respond(GSocketConnection* connection, const char* status,
-             const char* body = "") {
-    const std::string response =
-        std::string("HTTP/1.1 ") + status + "\r\n"
-        "Access-Control-Allow-Origin: *\r\n"
-        "Access-Control-Allow-Methods: GET, OPTIONS\r\n"
-        "Access-Control-Allow-Headers: Content-Type\r\n"
-        "Access-Control-Allow-Private-Network: true\r\n"
-        "Cache-Control: no-store\r\n"
-        "Content-Type: text/plain; charset=utf-8\r\n"
-        "Content-Length: " + std::to_string(std::strlen(body)) + "\r\n"
-        "Connection: close\r\n\r\n" + body;
+             const char* body = "", bool allow_plugin_origin = false) {
+    std::string response = std::string("HTTP/1.1 ") + status + "\r\n";
+    if (allow_plugin_origin) {
+        response += "Access-Control-Allow-Origin: null\r\n";
+        response += "Vary: Origin\r\n";
+        response += "Access-Control-Allow-Methods: GET, OPTIONS\r\n";
+        response += "Access-Control-Allow-Headers: Content-Type\r\n";
+        response += "Access-Control-Allow-Private-Network: true\r\n";
+    }
+    response += "Cache-Control: no-store\r\n";
+    response += "Content-Type: text/plain; charset=utf-8\r\n";
+    response += "Content-Length: " + std::to_string(std::strlen(body)) + "\r\n";
+    response += "Connection: close\r\n\r\n";
+    response += body;
     GOutputStream* output = g_io_stream_get_output_stream(G_IO_STREAM(connection));
     gsize written = 0;
     GError* error = nullptr;
@@ -130,36 +164,52 @@ gboolean OnlyOfficePluginBridge::on_incoming(
     auto* self = static_cast<OnlyOfficePluginBridge*>(user_data);
     if (!self) return TRUE;
 
+    GSocket* socket = g_socket_connection_get_socket(connection);
+    g_socket_set_timeout(socket, 3);
+
     char buffer[kMaxRequestBytes + 1]{};
     GInputStream* input = g_io_stream_get_input_stream(G_IO_STREAM(connection));
     GError* error = nullptr;
-    const gssize count = g_input_stream_read(
-        input, buffer, kMaxRequestBytes, nullptr, &error);
+    gsize total = 0;
+    // Read a complete HTTP header, with a strict size and socket timeout.
+    while (total < static_cast<gsize>(kMaxRequestBytes)) {
+        const gssize count = g_input_stream_read(
+            input, buffer + total, kMaxRequestBytes - total, nullptr, &error);
+        if (count <= 0) break;
+        total += static_cast<gsize>(count);
+        buffer[total] = '\0';
+        if (std::string(buffer, total).find("\r\n\r\n") != std::string::npos) break;
+    }
     if (error) {
         g_error_free(error);
         respond(connection, "400 Bad Request", "read-error");
         return TRUE;
     }
-    if (count <= 0) {
-        respond(connection, "400 Bad Request", "empty-request");
+    if (total == 0 || std::string(buffer, total).find("\r\n\r\n") == std::string::npos) {
+        respond(connection, "400 Bad Request", "incomplete-request");
         return TRUE;
     }
 
-    const std::string request(buffer, static_cast<std::size_t>(count));
+    const std::string request(buffer, total);
+    if (!trusted_browser_request(request)) {
+        respond(connection, "403 Forbidden", "untrusted-origin");
+        return TRUE;
+    }
+
     if (request.rfind("OPTIONS ", 0) == 0) {
-        respond(connection, "204 No Content");
+        respond(connection, "204 No Content", "", true);
         return TRUE;
     }
 
     int slide_index = -1;
     std::vector<std::string> slide_ids;
     if (!parse_slide_request(request, slide_index, slide_ids)) {
-        respond(connection, "403 Forbidden", "invalid-request");
+        respond(connection, "403 Forbidden", "invalid-request", true);
         return TRUE;
     }
 
     if (self->handler_) self->handler_(slide_index, slide_ids);
-    respond(connection, "200 OK", "slide-accepted");
+    respond(connection, "200 OK", "slide-accepted", true);
     return TRUE;
 }
 

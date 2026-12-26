@@ -13,8 +13,11 @@ namespace mint_ink {
  * reports the document's dirty state. This adapter therefore sends the
  * application's normal Save shortcut and waits until the PPTX on disk is
  * stable and its presentation.xml contains the same number of slides as the
- * editor currently reports. It deliberately does not claim that the editor
- * acknowledged the save.
+ * editor currently reports. This is a consistency check, not a native save
+ * acknowledgement: ONLYOFFICE exposes no supported dirty-state/acknowledgement
+ * API here. A stable unchanged file can still contain older edits when the
+ * Save shortcut was not delivered, so callers must not interpret success as
+ * proof that every pending editor change reached disk.
  */
 class OnlyOfficeSaveAdapter {
 public:

@@ -27,6 +27,8 @@ std::optional<std::string> DeckCraftAdapter::detect_active_pptx() {
         gchar* argv[] = {
             const_cast<gchar*>("deckcraft-cli"),
             const_cast<gchar*>("app"),
+            const_cast<gchar*>("--port"),
+            const_cast<gchar*>("7979"),
             const_cast<gchar*>("--method"),
             const_cast<gchar*>(method),
             const_cast<gchar*>("{}"),
@@ -122,6 +124,8 @@ bool DeckCraftAdapter::save_active_pptx(
         gchar* argv[] = {
             const_cast<gchar*>("deckcraft-cli"),
             const_cast<gchar*>("app"),
+            const_cast<gchar*>("--port"),
+            const_cast<gchar*>("7979"),
             const_cast<gchar*>("--method"),
             const_cast<gchar*>(method),
             const_cast<gchar*>("{}"),
@@ -378,6 +382,8 @@ bool DeckCraftAdapter::query_selection(
     gchar* argv[] = {
         const_cast<gchar*>("deckcraft-cli"),
         const_cast<gchar*>("app"),
+        const_cast<gchar*>("--port"),
+        const_cast<gchar*>("7979"),
         const_cast<gchar*>("--method"),
         const_cast<gchar*>("document.inspect"),
         const_cast<gchar*>("{}"),

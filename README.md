@@ -100,7 +100,7 @@ packaging/linux/build-deb.sh
 Instálalo con doble clic o desde la terminal:
 
 ```bash
-sudo apt install ./build/packages/mint-ink-toolbar_1.2.0_amd64.deb
+sudo apt install ./build/packages/mint-ink-toolbar_1.3.0_amd64.deb
 ```
 
 El paquete instala el binario en `/usr/bin`, el lanzador en `/usr/share/applications` y los iconos en `/usr/share/icons/hicolor`, y resuelve automáticamente las dependencias de GTK3, Cairo, X11 y libnotify.
@@ -124,8 +124,8 @@ packaging/windows/build-installer.sh
 
 Se generan en `build-win/packages/`:
 
-- `MintInkToolbar-1.2.0-setup.exe`: instalador con accesos en el menú Inicio y el escritorio, y desinstalador.
-- `MintInkToolbar-1.2.0-portable.zip`: versión portable; ejecuta `mint-ink-toolbar.exe` desde la carpeta descomprimida.
+- `MintInkToolbar-1.3.0-setup.exe`: instalador con accesos en el menú Inicio y el escritorio, y desinstalador.
+- `MintInkToolbar-1.3.0-portable.zip`: versión portable; ejecuta `mint-ink-toolbar.exe` desde la carpeta descomprimida.
 
 El script copia con `ldd` todas las DLL de MSYS2 y el runtime de GTK (esquemas de GSettings, iconos, temas y cargadores de gdk-pixbuf), así que el equipo de destino **no necesita MSYS2**. Pruébalo en una máquina virtual limpia antes de distribuir; el instalador no está firmado y SmartScreen mostrará un aviso.
 
@@ -173,6 +173,10 @@ bash /usr/share/mint-ink-toolbar/setup-deckcraft-integration.sh --remove
 ```
 
 La retirada restaura el manejador PPTX anterior cuando se había registrado y recupera el lanzador de usuario previo si existía. Si no había una asociación predeterminada previa, puede ser necesario elegirla de nuevo desde las propiedades de un archivo PPTX.
+
+## Integración con ONLYOFFICE
+
+En Linux Mint, Mint Ink incluye un complemento que comunica la diapositiva activa y sus identidades al puente local de la aplicación. Consulta [la guía del complemento](integrations/onlyoffice-plugin/README.md) para instalarlo manualmente, verificar la conexión y conocer sus límites. La API de ONLYOFFICE no expone una confirmación fiable de guardado ni el estado dirty; la validación del archivo en disco comprueba estabilidad y cantidad de diapositivas, pero no demuestra por sí sola que todos los cambios pendientes del editor se hayan guardado.
 
 ## Modo presentación
 

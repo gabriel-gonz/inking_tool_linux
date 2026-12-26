@@ -144,8 +144,10 @@ OnlyOfficeSaveAdapter::Result OnlyOfficeSaveAdapter::request_save_and_wait(
             observed_slide_count = inspect_pptx_slide_count(canonical);
             if (observed_slide_count == expected_slide_count) {
                 return {true, changed,
-                        "ONLYOFFICE guardó el PPTX; el archivo está estable y contiene " +
-                            std::to_string(observed_slide_count) + " diapositivas."};
+                        "El PPTX en disco está estable y contiene " +
+                            std::to_string(observed_slide_count) + " diapositivas. " +
+                        (changed ? "Se detectó un cambio en el archivo." :
+                                   "No se detectó un cambio en el archivo; ONLYOFFICE no expone aquí su estado de guardado.")};
             }
             // A stable but stale file is not sufficient: ONLYOFFICE may still
             // be finishing its native save or the shortcut may not have reached it.

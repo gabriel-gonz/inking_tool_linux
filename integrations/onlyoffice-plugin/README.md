@@ -1,54 +1,59 @@
-# Mint Ink Slide Sync — ONLYOFFICE plugin prototype
+# Mint Ink Slide Sync — integración ONLYOFFICE
 
-This is the first integration milestone: verify that ONLYOFFICE Desktop Editors
-reports slide changes through its native plugin API. The plugin is displayed in
-the right-side panel (not a modal window), so the slide thumbnails remain clickable. It does not yet send events
-to the Mint Ink C++ process and does not modify annotation or PPTX save logic.
+Mint Ink Slide Sync sincroniza la diapositiva activa y la secuencia de identidades de diapositivas con Mint Ink Toolbar. Se ejecuta en el panel de complementos y mantiene accesibles las miniaturas.
 
-## What it tests
+## Funcionamiento
 
-- Registers the `onChangeCurrentSlide` presentation editor event.
-- Displays the current slide number whenever ONLYOFFICE reports a change.
-- Logs the zero-based slide index to the plugin console.
+- Escucha el evento nativo `onChangeCurrentSlide`.
+- Consulta mediante `Asc.plugin.callCommand` la secuencia de diapositivas.
+- Obtiene una identidad interna cuando la API la expone; utiliza una huella de contenido como alternativa.
+- Envía el índice base cero y las identidades al puente local `127.0.0.1:17643`.
+- El puente entrega los datos a `PresentationSession`, que reconcilia identidades para conservar la correspondencia de trazos al insertar, reordenar o eliminar diapositivas.
 
-The plugin API documents `onChangeCurrentSlide` as the event called when the
-current slide changes. Its argument is the new slide index. The code uses
-`attachEditorEvent` on API versions that support it and falls back to the older
-event registration methods on earlier versions.
+El complemento no escribe el PPTX ni almacena trazos. La aplicación nativa conserva la responsabilidad de anotación y exportación.
 
-## Install on Linux Mint
+## Requisitos
 
-1. From the repository root, enter `integrations/onlyoffice-plugin`.
-2. Create a `.plugin` archive whose contents are the files in this directory
-   (do not include the parent directory itself):
+- Mint Ink Toolbar ejecutándose en Linux Mint/Ubuntu sobre X11.
+- ONLYOFFICE Desktop Editors con API de complementos de presentación y `callCommand`.
+- Puerto TCP local `17643` disponible en loopback IPv4.
+- Complemento y aplicación nativa en el mismo equipo.
+
+## Instalación en Linux
+
+El paquete Debian de Mint Ink instala el complemento en las ubicaciones de ONLYOFFICE Desktop Editors reconocidas por el instalador. Para instalarlo manualmente:
+
+1. Desde la raíz del repositorio:
 
    ```bash
    cd integrations/onlyoffice-plugin
    zip -r ../mint-ink-slide-sync.plugin config.json index.html index.js
    ```
 
-3. In ONLYOFFICE Presentation, open **Plugins → Plugin Manager**.
-4. Choose **Install plugin manually** and select
-   `integrations/mint-ink-slide-sync.plugin`.
-5. Open **Plugins → Mint Ink Slide Sync**. It should appear in the right-side panel,
-not as a blocking dialog.
-6. Select different slides in the slide thumbnail pane. The plugin window should
-   update with the active slide number.
+2. En ONLYOFFICE Presentation abre **Plugins → Plugin Manager**.
+3. Selecciona **Install plugin manually** e instala `integrations/mint-ink-slide-sync.plugin`.
+4. Activa **Mint Ink Slide Sync** desde el menú de complementos.
 
-If the plugin window remains open, it should continue receiving slide-change
-events. Close it after the test.
+## Instalación en Windows
 
-## Expected result
+El instalador NSIS copia el complemento en las ubicaciones de ONLYOFFICE Desktop Editors bajo `Program Files` y `%LOCALAPPDATA%`. Reinicia ONLYOFFICE después de instalar o actualizar Mint Ink.
 
-Selecting slide 2 should display `Diapositiva 2`; selecting slide 1 should
-display `Diapositiva 1`. The console should show the zero-based index and
-incrementing event count.
+## Verificación
 
-## Current limitations
+1. Inicia Mint Ink Toolbar.
+2. Abre una presentación PPTX en ONLYOFFICE.
+3. Activa el complemento Mint Ink Slide Sync.
+4. Cambia entre diapositivas en el panel de miniaturas.
+5. El estado del complemento debe indicar que envió la secuencia y el índice activo a Mint Ink.
 
-- This milestone is only an event-detection test.
-- No localhost bridge is implemented yet.
-- No file-system access, document mutation, annotation storage, or PPTX export
-  is performed by the plugin.
-- The native visual matcher remains unchanged until the plugin event path is
-  proven on the user's installed ONLYOFFICE version.
+Si aparece un error de conexión, comprueba que Mint Ink está ejecutándose y que el puerto 17643 no está ocupado. Los diagnósticos del complemento aparecen en la consola de desarrollador de ONLYOFFICE.
+
+## Seguridad y privacidad
+
+El puente escucha exclusivamente en `127.0.0.1`, valida Host y Origin y evita CORS comodín. El complemento utiliza un origen opaco (`null`); por ello esta comprobación no constituye autenticación fuerte y no debe considerarse protección completa frente a páginas web maliciosas que creen contextos sandboxed. El identificador de protocolo incluido en el complemento es estático y público, no una credencial secreta. El puente recibe únicamente metadatos de diapositivas, no contenido de documentos ni trazos. La autenticación con nonce de sesión sigue siendo una mejora pendiente antes de tratar este servicio como una frontera de seguridad.
+
+## Limitaciones
+
+- La API de ONLYOFFICE no proporciona al complemento una confirmación fiable del estado dirty/guardado.
+- La sincronización de identidades depende de las capacidades de la versión instalada; cuando no hay ID interno se utiliza una huella de contenido.
+- Este puente local corresponde al backend Linux; instalar el complemento en Windows no habilita por sí solo esta vía de sincronización.

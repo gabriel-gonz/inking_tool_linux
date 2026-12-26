@@ -18,9 +18,12 @@ echo "[2/4] Running headless Xvfb + picom + D-Bus integration test..."
 xvfb-run -a -s "-screen 0 1280x720x24" dbus-run-session -- bash -c "
 set -euo pipefail
 export HOME='$TMP_HOME'
+export XDG_CONFIG_HOME="\$HOME/.config"
+export XDG_CACHE_HOME="\$HOME/.cache"
+export XDG_DATA_HOME="\$HOME/.local/share"
 
 mkdir -p "\$HOME/.config" "\$HOME/Imágenes"
-printf 'XDG_PICTURES_DIR=\"\$HOME/Imágenes\"\\n' > "\$HOME/.config/user-dirs.dirs"
+printf 'XDG_PICTURES_DIR=\"\$HOME/Imágenes\"\\n' > "\$XDG_CONFIG_HOME/user-dirs.dirs"
 
 picom --backend xrender >/dev/null 2>&1 &
 PICOM_PID=\$!
@@ -98,6 +101,7 @@ echo 'Safe ExportSnapshot PNG check passed'
 # Default snapshot must land in the localized Pictures folder (XDG_PICTURES_DIR)
 SNAP_RESULT=\$(gdbus call --session --dest org.mint.InkToolbar --object-path /org/mint/InkToolbar/Controller \
     --method org.mint.InkToolbar.Control1.ExportSnapshot '')
+echo "Default snapshot result: \$SNAP_RESULT"
 SNAP_FILE=\$(ls \"\$HOME/Imágenes/Mint Ink Toolbar\"/annotation_*.png | head -n 1)
 test -s \"\$SNAP_FILE\"
 case \"\$SNAP_RESULT\" in
