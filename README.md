@@ -60,12 +60,16 @@ En Windows, ejecutar `ctest --test-dir build-win --output-on-failure`.
 
 ## Documentación
 
+- [Requisitos](docs/requirements.md)
 - [Arquitectura](docs/architecture.md)
+- [Guía de uso](docs/usage.md)
+- [Desarrollo](docs/development.md)
 - [Compilación e instalación](docs/building.md)
 - [Pruebas](docs/testing.md)
 - [Integraciones](docs/integrations.md)
 - [Persistencia y exportación](docs/persistence.md)
 - [Decisiones y backlog](docs/decisions-and-backlog.md)
+- [Roadmap](docs/roadmap.md)
 
 ## Estructura
 
