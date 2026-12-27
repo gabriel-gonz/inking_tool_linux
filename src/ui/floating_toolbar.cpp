@@ -987,7 +987,7 @@ void FloatingToolbar::set_save_in_progress(bool saving) {
         gtk_button_set_label(GTK_BUTTON(btn_save_presentation_), saving ? "…" : "💾");
         gtk_widget_set_tooltip_text(
             btn_save_presentation_,
-            saving ? "Guardando anotaciones en PowerPoint…"
+            saving ? "Guardando anotaciones en la presentación…"
                    : "Guardar trazos en el documento (.pdf/.pptx) detectado. Clic derecho: ajustar página");
         gtk_widget_queue_draw(btn_save_presentation_);
     }
@@ -1019,7 +1019,7 @@ void FloatingToolbar::set_save_in_progress(bool saving) {
         gtk_spinner_start(GTK_SPINNER(spinner));
 
         GtkWidget* text_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
-        GtkWidget* title = gtk_label_new("Guardando anotaciones en PowerPoint…");
+        GtkWidget* title = gtk_label_new("Guardando anotaciones en la presentación…");
         gtk_widget_set_name(title, "mint-save-progress-title");
         gtk_widget_set_halign(title, GTK_ALIGN_START);
         GtkWidget* subtitle = gtk_label_new("Mantén abierta la presentación. Esto puede tardar unos segundos.");

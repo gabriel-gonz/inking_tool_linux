@@ -10,7 +10,10 @@ Mint Ink Slide Sync sincroniza la diapositiva activa y la secuencia de identidad
 - Envía el índice base cero y las identidades al puente local `127.0.0.1:17643`.
 - El puente entrega los datos a `PresentationSession`, que reconcilia identidades para conservar la correspondencia de trazos al insertar, reordenar o eliminar diapositivas.
 
-El complemento no escribe el PPTX ni almacena trazos. La aplicación nativa conserva la responsabilidad de anotación y exportación.
+- Informa el rectángulo de la diapositiva en pantalla.
+- Al guardar en Mint Ink, recoge los trazos como imágenes PNG, los inserta en la presentación abierta y pide a ONLYOFFICE que la guarde. Si el guardado no se confirma, los retira.
+
+El complemento no almacena trazos. Tras actualizarlo hay que reiniciar ONLYOFFICE.
 
 ## Requisitos
 
@@ -50,7 +53,7 @@ Si aparece un error de conexión, comprueba que Mint Ink está ejecutándose y q
 
 ## Seguridad y privacidad
 
-El puente escucha exclusivamente en `127.0.0.1`, valida Host y Origin y evita CORS comodín. Solo se aceptan los orígenes `file://` (el que envía Desktop Editors) y `null` (origen opaco); como cualquier página puede producir `null` desde un iframe sandboxed, esta comprobación no constituye autenticación fuerte y no debe considerarse protección completa frente a páginas web maliciosas. El identificador de protocolo incluido en el complemento es estático y público, no una credencial secreta. El puente recibe únicamente metadatos de diapositivas, no contenido de documentos ni trazos. La autenticación con nonce de sesión sigue siendo una mejora pendiente antes de tratar este servicio como una frontera de seguridad.
+El puente escucha exclusivamente en `127.0.0.1`, valida Host y Origin y evita CORS comodín. Solo se aceptan los orígenes `file://` (el que envía Desktop Editors) y `null` (origen opaco); como cualquier página puede producir `null` desde un iframe sandboxed, esta comprobación no constituye autenticación fuerte y no debe considerarse protección completa frente a páginas web maliciosas. El identificador de protocolo incluido en el complemento es estático y público, no una credencial secreta. El puente recibe metadatos de diapositivas y el nombre del archivo; entrega los trazos pendientes únicamente al origen `file://`. La autenticación con nonce de sesión sigue siendo una mejora pendiente antes de tratar este servicio como una frontera de seguridad.
 
 ## Limitaciones
 

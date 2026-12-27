@@ -29,7 +29,14 @@ La representación persistida es raster PNG. Los trazos no quedan como formas ve
 
 El script distingue los objetos de imagen Mint Ink por nombre y contenido. Las capas de anotación se actualizan/gestionan para evitar duplicados visuales al repetir el guardado. La estrategia exacta de archivo de overlays se implementa en el script Python de `presentation_exporter.cpp`; mantener pruebas de repetición y de preservación de objetos ajenos a Mint Ink.
 
-DeckCraft tiene además un flujo específico: guarda primero mediante el modelo del editor, crea backup previo y después restaura overlays Mint Ink de la copia a las diapositivas del documento guardado usando el ID de diapositiva del paquete. Si no confirma `dirty=false` para el mismo archivo, no ejecuta la restauración de trazos.
+## Guardado en el editor abierto (DeckCraft y ONLYOFFICE)
+
+Con la presentación abierta los trazos no se escriben en el archivo por fuera: se insertan en el editor, que los guarda. Ver [integraciones](integrations.md).
+
+- `plan_ink_layers` agrupa los trazos no guardados por diapositiva y por vista. Cada trazo recuerda el rectángulo de la diapositiva sobre la que se dibujó, así lo hecho en proyección conserva su lugar al volver a edición. Si algún trazo no puede ubicarse, no se inserta ninguno.
+- `InkLayerFiles` genera los PNG, incluida la tinta que quede fuera de la diapositiva.
+- Las capas se llaman `MintInk_History_…`: el exportador a disco nunca las sustituye. Cada guardado añade capas nuevas.
+- `remove_annotations` retira de la pizarra solo lo insertado.
 
 ## PowerPoint COM
 
@@ -37,7 +44,7 @@ En Windows hay una ruta de guardado COM para la presentación abierta exacta. La
 
 ## ONLYOFFICE: garantía limitada
 
-El guardado se solicita con el atajo normal del editor. El adaptador espera estabilidad del archivo y coincidencia del número de diapositivas. No recibe confirmación nativa del estado dirty ni del ACK del editor. No afirmar que esta verificación demuestra que todos los cambios pendientes se escribieron.
+Con el complemento actualizado se confirma que las capas están en el archivo. Sin él, solo se comprueba que el archivo esté estable y el número de diapositivas; eso no demuestra que todos los cambios pendientes se escribieran.
 
 ## Limpieza tras guardar
 
@@ -47,6 +54,8 @@ El guardado se solicita con el atajo normal del editor. El adaptador espera esta
 
 Si el documento está en pantalla se usa el flujo normal del editor. Si se cerró o está apartado, se exporta directamente al archivo (PowerPoint abierto usa COM). En ese caso, si el editor aún lo tiene abierto y guarda después, puede sobrescribir los trazos; el aviso de salida lo advierte.
 
+La exportación directa al archivo sigue usando el rectángulo de la ventana como referencia: lo dibujado en la vista de edición puede quedar desplazado.
+
 ## Riesgos y pruebas necesarias
 
 - PPTX/PPTM con relaciones no convencionales, namespaces, macros, imágenes y formas preexistentes.
@@ -54,5 +63,5 @@ Si el documento está en pantalla se usa el flujo normal del editor. Si se cerr�
 - Inserción, eliminación y reordenamiento antes/después del guardado.
 - Archivo bloqueado, error de temporal, error de rename y rollback.
 - Abrir salida en PowerPoint, Impress y ONLYOFFICE.
-- DeckCraft: comprobar restauración de overlays y dirty=false.
+- DeckCraft y ONLYOFFICE: comprobar posición, limpieza de la pizarra y retirada de lo insertado si falla el guardado.
 - ONLYOFFICE: validar de forma independiente el guardado real, no inferirlo de la estabilidad del archivo.

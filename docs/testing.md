@@ -67,4 +67,13 @@ Para el aviso de guardado (con cada editor):
 
 En diciembre de 2026 se probó en un X11 virtual con LibreOffice Impress (inicio, salida y cierre) y con un editor simulado (dos presentaciones y cierre de Mint Ink). Falta con DeckCraft, ONLYOFFICE, PowerPoint y en un Windows real.
 
+Para el guardado en el editor (DeckCraft y ONLYOFFICE):
+1. Dibujar en dos diapositivas y guardar: la imagen aparece en el editor en el mismo lugar y la pizarra queda limpia.
+2. Guardar otra vez con un trazo nuevo: no se duplica lo anterior.
+3. Dibujar proyectando y guardar. ONLYOFFICE lo hace al salir.
+4. Provocar un fallo de guardado: no queda nada insertado y los trazos siguen en la pizarra.
+5. Con zoom, paneles y escala de pantalla distintos, comprobar la posición.
+
+El 27 de diciembre de 2026 se probó con DeckCraft 0.20.0 y ONLYOFFICE 10.0.0 reales en un X11 virtual, con un gestor de ventanas mínimo. Falta en un escritorio Cinnamon real, con varios monitores y con ONLYOFFICE Flatpak.
+
 Registrar versiones de SO/editor, modo, archivo, pasos, logs y resultado. La incidencia #8 debe cerrarse solo tras pruebas con editores reales y pruebas de regresión asociadas.

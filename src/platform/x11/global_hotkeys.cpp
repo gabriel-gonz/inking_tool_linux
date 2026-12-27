@@ -262,6 +262,14 @@ bool GlobalHotkeys::send_key_xtest(Display* dpy, KeySym keysym) {
     return true;
 }
 
+bool GlobalHotkeys::is_key_down(Display* dpy, KeySym keysym) {
+    const KeyCode code = dpy ? XKeysymToKeycode(dpy, keysym) : 0;
+    if (code == 0) return false;
+    char keys[32]{};
+    XQueryKeymap(dpy, keys);
+    return (keys[code / 8] & (1 << (code % 8))) != 0;
+}
+
 bool GlobalHotkeys::send_combo_xtest(Display* dpy, const std::string& combo) {
     if (!dpy || !xtest_available(dpy)) {
         return false;

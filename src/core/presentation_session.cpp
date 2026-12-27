@@ -315,6 +315,23 @@ void PresentationSession::clear_saved_annotations(CanvasState& canvas) {
     canvas.replace_strokes({});
 }
 
+void PresentationSession::remove_annotations(
+    const std::set<std::string>& stroke_ids, CanvasState& canvas) {
+    const auto is_removed = [&](const VectorStroke& stroke) {
+        return stroke_ids.count(stroke.id) != 0;
+    };
+    for (auto it = pages_.begin(); it != pages_.end();) {
+        auto& strokes = it->second.strokes;
+        strokes.erase(std::remove_if(strokes.begin(), strokes.end(), is_removed), strokes.end());
+        it = strokes.empty() ? pages_.erase(it) : std::next(it);
+    }
+    auto remaining = canvas.strokes();
+    const auto first_removed = std::remove_if(remaining.begin(), remaining.end(), is_removed);
+    if (first_removed == remaining.end()) return;
+    remaining.erase(first_removed, remaining.end());
+    canvas.replace_strokes(std::move(remaining));
+}
+
 void PresentationSession::set_total_pages(int total_pages) {
     total_pages_ = std::max(0, total_pages);
     if (total_pages_ > 0 && current_page_ > total_pages_) {

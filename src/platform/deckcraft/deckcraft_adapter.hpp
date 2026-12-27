@@ -1,5 +1,8 @@
 #pragma once
 
+#include "core/slide_rect.hpp"
+#include "export/ink_layer_files.hpp"
+
 #include <optional>
 #include <string>
 #include <vector>
@@ -16,6 +19,10 @@ struct DeckCraftSlideSelection {
     int page_number{0};
     int total_pages{0};
     std::vector<std::string> slide_ids;
+    bool presenting{false};
+    double slide_aspect{0.0};
+    // Diapositiva en la vista de edición, como fracción de la ventana.
+    std::optional<SlideRect> slide_in_window;
 };
 
 /**
@@ -39,8 +46,15 @@ public:
         const std::string& expected_path,
         DeckCraftSlideSelection& selection);
 
-    [[nodiscard]] static bool save_active_pptx(
+    /**
+     * @brief Inserta las capas en la presentación abierta y la guarda.
+     *
+     * Todo o nada: si falla la inserción o DeckCraft no confirma el guardado,
+     * se retira lo insertado para que los trazos no queden duplicados.
+     */
+    [[nodiscard]] static bool insert_ink_and_save(
         const std::string& expected_path,
+        const std::vector<InkLayer>& layers,
         std::string* error_out = nullptr);
 };
 

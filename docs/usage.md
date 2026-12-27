@@ -72,8 +72,10 @@ Durante una presentación, la acción puede salir del modo presentación, insert
 - PPTX/PPTM: las anotaciones se insertan como imágenes PNG.
 - PDF: se genera una capa PDF y se combina con el original; requiere `qpdf`.
 - PowerPoint: existe guardado COM directo.
-- DeckCraft: el adaptador usa `app.save`, espera `dirty=false` y restaura overlays previos.
-- ONLYOFFICE: el adaptador envía Save y comprueba estabilidad/slide count; no tiene ACK nativo de guardado.
+- DeckCraft y ONLYOFFICE: los trazos aparecen como imagen en la presentación abierta y se borran de la pizarra. Desde ahí se mueven o eliminan con el editor.
+- ONLYOFFICE no admite cambios mientras proyecta: si guardas durante la presentación, se hará al salir.
+- Si el guardado falla, los trazos siguen en la pizarra y no queda nada insertado.
+- ONLYOFFICE necesita el complemento Mint Ink Slide Sync 0.2.0 o posterior. Con uno anterior, los trazos se escriben solo en el archivo.
 
 Consulta [persistencia](persistence.md) e [integraciones](integrations.md).
 
@@ -104,4 +106,4 @@ No ejecutar con sudo.
 - DeckCraft sin respuesta: comprueba que la instancia se inició con servidor de control 7979.
 - ONLYOFFICE sin eventos: comprueba plugin Mint Ink Slide Sync, consola del plugin y puerto local 17643.
 - Wayland: cambia a Xorg.
-- Guardado ONLYOFFICE dudoso: guarda desde el editor y vuelve a intentar; la comprobación del adaptador no es un ACK del editor.
+- ONLYOFFICE no muestra los trazos guardados: reinícialo para cargar el complemento actualizado.
