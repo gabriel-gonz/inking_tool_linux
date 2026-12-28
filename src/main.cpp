@@ -58,9 +58,11 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -77,6 +79,43 @@ void show_desktop_notification(const char* title, const char* body, const char* 
     NotifyNotification* notif = notify_notification_new(title, body, icon_name);
     notify_notification_show(notif, nullptr);
     g_object_unref(notif);
+#endif
+}
+
+// Muestra «Guardando…» mientras exista. `busy` pausa el dibujo y la detección,
+// igual que mientras se muestra un aviso.
+class SavingScope {
+public:
+    SavingScope(mint_ink::FloatingToolbar& toolbar, bool& busy)
+        : toolbar_(toolbar), busy_(busy), was_busy_(std::exchange(busy, true)) {
+        toolbar_.set_save_in_progress(true);
+        while (gtk_events_pending()) gtk_main_iteration();
+    }
+    ~SavingScope() {
+        toolbar_.set_save_in_progress(false);
+        busy_ = was_busy_;
+    }
+    SavingScope(const SavingScope&) = delete;
+    SavingScope& operator=(const SavingScope&) = delete;
+
+private:
+    mint_ink::FloatingToolbar& toolbar_;
+    bool& busy_;
+    bool was_busy_;
+};
+
+// Ejecuta un trabajo que bloquea sin detener la interfaz, para que «Guardando…»
+// llegue a pintarse. `work` no debe usar GTK ni X11. En Windows se ejecuta
+// directamente.
+bool run_without_blocking_ui(const std::function<bool()>& work) {
+#ifdef _WIN32
+    return work();
+#else
+    auto task = std::async(std::launch::async, work);
+    while (task.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) {
+        while (gtk_events_pending()) gtk_main_iteration();
+    }
+    return task.get();
 #endif
 }
 
@@ -836,16 +875,22 @@ int main(int argc, char** argv) {
         std::filesystem::path saved_path = session.annotated_output_path();
         std::string error;
         bool ok = false;
+        {
+            const SavingScope progress(toolbar, save_prompt_open);
 #ifdef _WIN32
-        // PowerPoint bloquea el archivo mientras está abierto: se usa COM.
-        if (mint_ink::identify_presentation_host(
-                session.document().window_title, session.document().window_class) ==
-                mint_ink::FocusedApp::POWERPOINT &&
-            is_document_open(session.document())) {
-            ok = mint_ink::save_open_powerpoint_annotations(session, &error);
-        } else
+            // PowerPoint bloquea el archivo mientras está abierto: se usa COM.
+            if (mint_ink::identify_presentation_host(
+                    session.document().window_title, session.document().window_class) ==
+                    mint_ink::FocusedApp::POWERPOINT &&
+                is_document_open(session.document())) {
+                ok = mint_ink::save_open_powerpoint_annotations(session, &error);
+            } else
 #endif
-        ok = mint_ink::PresentationExporter::export_annotated(session, &saved_path, &error);
+            ok = run_without_blocking_ui([&]() {
+                return mint_ink::PresentationExporter::export_annotated(
+                    session, &saved_path, &error);
+            });
+        }
         if (!ok) {
             show_desktop_notification("Error al guardar", error.c_str(), "dialog-error");
             return false;
@@ -1423,12 +1468,12 @@ int main(int argc, char** argv) {
 
         auto result = EditorSave::FAILED;
         if (ready) {
-            save_prompt_open = true;
-            toolbar.set_save_in_progress(true);
-            while (gtk_events_pending()) gtk_main_iteration();
+            const SavingScope progress(toolbar, save_prompt_open);
             if (host == mint_ink::FocusedApp::DECKCRAFT) {
-                if (mint_ink::DeckCraftAdapter::insert_ink_and_save(
-                        path, files.layers(), &error)) {
+                if (run_without_blocking_ui([&]() {
+                        return mint_ink::DeckCraftAdapter::insert_ink_and_save(
+                            path, files.layers(), &error);
+                    })) {
                     result = EditorSave::SAVED;
                 }
             } else {
@@ -1440,8 +1485,6 @@ int main(int argc, char** argv) {
                     case InsertResult::FAILED: break;
                 }
             }
-            toolbar.set_save_in_progress(false);
-            save_prompt_open = false;
         }
 
         if (result == EditorSave::SAVED) {
@@ -1577,13 +1620,22 @@ int main(int argc, char** argv) {
                 "dialog-error");
             return false;
         }
+#endif
+        // Lo mantienen abierto el Ctrl+S de ONLYOFFICE y la exportación.
+        std::optional<SavingScope> progress;
+#ifndef _WIN32
         if (onlyoffice_save_target &&
             presentation.document().format == mint_ink::DocumentFormat::PPTX) {
+            progress.emplace(toolbar, save_prompt_open);
             std::string onlyoffice_path = presentation.document().file_path;
             const auto save_result = mint_ink::OnlyOfficeAdapter::request_save_and_wait(
                 onlyoffice_path,
                 [&]() { send_shortcut("Control+S", "Control+s"); },
-                presentation.total_pages());
+                presentation.total_pages(),
+                std::chrono::milliseconds{8000},
+                [&]() {
+                    (void)wait_with_events(std::chrono::milliseconds{100}, [] { return false; });
+                });
             if (!save_result.success) {
                 show_desktop_notification(
                     "No se confirmó el guardado de ONLYOFFICE",
@@ -1661,8 +1713,12 @@ int main(int argc, char** argv) {
         std::filesystem::path saved_path;
         std::string err;
         std::cerr << "Mint Ink: [SAVE] invocando PresentationExporter::export_annotated().\\n";
-        const bool export_ok =
-            mint_ink::PresentationExporter::export_annotated(presentation, &saved_path, &err);
+        if (!progress) progress.emplace(toolbar, save_prompt_open);
+        const bool export_ok = run_without_blocking_ui([&]() {
+            return mint_ink::PresentationExporter::export_annotated(
+                presentation, &saved_path, &err);
+        });
+        progress.reset();
         if (export_ok) {
             presentation.mark_annotations_saved(canvas);
             pending_notified.erase(presentation.document().file_path);

@@ -111,9 +111,10 @@ OnlyOfficeAdapter::SaveResult OnlyOfficeAdapter::request_save_and_wait(
     const std::string& expected_pptx,
     const std::function<void()>& send_save_shortcut,
     int expected_slide_count,
-    std::chrono::milliseconds timeout) {
+    std::chrono::milliseconds timeout,
+    const std::function<void()>& pause) {
     return OnlyOfficeSaveAdapter::request_save_and_wait(
-        expected_pptx, send_save_shortcut, expected_slide_count, timeout);
+        expected_pptx, send_save_shortcut, expected_slide_count, timeout, pause);
 }
 
 }  // namespace mint_ink

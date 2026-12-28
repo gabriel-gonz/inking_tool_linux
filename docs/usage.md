@@ -75,6 +75,7 @@ Durante una presentación, la acción puede salir del modo presentación, insert
 - DeckCraft y ONLYOFFICE: los trazos aparecen como imagen en la presentación abierta y se borran de la pizarra. Desde ahí se mueven o eliminan con el editor.
 - ONLYOFFICE no admite cambios mientras proyecta: si guardas durante la presentación, se hará al salir.
 - Si el guardado falla, los trazos siguen en la pizarra y no queda nada insertado.
+- Mientras se guarda, una ventana «Guardando…» aparece en el centro de la pantalla y la barra queda desactivada.
 - ONLYOFFICE necesita el complemento Mint Ink Slide Sync 0.2.0 o posterior. Con uno anterior, los trazos se escriben solo en el archivo.
 
 Consulta [persistencia](persistence.md) e [integraciones](integrations.md).

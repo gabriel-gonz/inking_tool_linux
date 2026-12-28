@@ -91,7 +91,8 @@ OnlyOfficeSaveAdapter::Result OnlyOfficeSaveAdapter::request_save_and_wait(
     const std::string& expected_pptx,
     const std::function<void()>& send_save_shortcut,
     int expected_slide_count,
-    std::chrono::milliseconds timeout) {
+    std::chrono::milliseconds timeout,
+    const std::function<void()>& pause) {
     if (expected_pptx.empty()) {
         return {false, false, "ONLYOFFICE no tiene una ruta PPTX confirmada."};
     }
@@ -126,7 +127,12 @@ OnlyOfficeSaveAdapter::Result OnlyOfficeSaveAdapter::request_save_and_wait(
     bool changed = false;
 
     while (std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds{100});
+        // `pause` permite a quien llama atender su interfaz mientras espera.
+        if (pause) {
+            pause();
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds{100});
+        }
         const FileState current = inspect_file(canonical);
         if (!current.valid) {
             stable_samples = 0;
