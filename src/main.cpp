@@ -1863,6 +1863,13 @@ int main(int argc, char** argv) {
             return;
         }
         if (change == mint_ink::PresenceChange::APPEARED) {
+            // Aunque se inicie desde ONLYOFFICE, la barra debe saberlo para poder
+            // añadir diapositivas, que exige salir y volver a presentar.
+            if (focused_app() == mint_ink::FocusedApp::ONLYOFFICE) {
+                presentation_mode_active = true;
+                presentation_mode_app = mint_ink::FocusedApp::ONLYOFFICE;
+                toolbar.sync_presentation_mode(true);
+            }
             if (now < slideshow_entry_expected_until_ms) {
                 slideshow_entry_expected_until_ms = 0;
                 return;
@@ -1927,10 +1934,10 @@ int main(int argc, char** argv) {
     ui_cbs.on_start_presentation = [&](bool from_current_slide) {
         if (new_slide_in_progress || save_prompt_open) return;
         const mint_ink::FocusedApp app = focused_app();
-        // La proyección de algunas aplicaciones (Impress) no se identifica por
-        // su ventana: la salida se comprueba antes que la aplicación enfocada.
+        // Con la proyección delante, el botón sale de ella aunque se haya iniciado
+        // desde el teclado o desde el propio editor.
         if ((presentation_mode_active && app == presentation_mode_app) ||
-            (app == mint_ink::FocusedApp::OTHER && is_slideshow_focused())) {
+            is_slideshow_focused()) {
             request_slideshow_exit();
             return;
         }
