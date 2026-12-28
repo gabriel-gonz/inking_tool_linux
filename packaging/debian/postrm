@@ -9,7 +9,9 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     for user_home in /home/*; do
         [ -d "$user_home" ] || continue
         rm -rf "$user_home/.local/share/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID"
+        rm -rf "$user_home/.local/share/onlyoffice/desktopeditors/data/sdkjs-plugins/$PLUGIN_GUID"
         rm -rf "$user_home/.var/app/org.onlyoffice.desktopeditors/data/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID"
+        rm -rf "$user_home/.var/app/org.onlyoffice.desktopeditors/data/onlyoffice/desktopeditors/data/sdkjs-plugins/$PLUGIN_GUID"
     done
 
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then

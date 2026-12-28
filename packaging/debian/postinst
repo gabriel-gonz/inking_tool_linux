@@ -50,10 +50,16 @@ for user_home in /home/*; do
     [ -d "$user_home" ] || continue
     user_name="$(basename "$user_home")"
     id "$user_name" >/dev/null 2>&1 || continue
-    install_user_plugin "$user_name" "$user_home" \
-        ".local/share/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID"
-    install_user_plugin "$user_name" "$user_home" \
-        ".var/app/org.onlyoffice.desktopeditors/data/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID"
+    for data_dir in ".local/share/onlyoffice/desktopeditors" \
+        ".var/app/org.onlyoffice.desktopeditors/data/onlyoffice/desktopeditors"; do
+        install_user_plugin "$user_name" "$user_home" "$data_dir/sdkjs-plugins/$PLUGIN_GUID"
+        # ONLYOFFICE 10 reads data/ and imports the folder above only once
+        # (pluginsMigratedToData in DesktopEditors.conf). Without data/ it has
+        # not run yet and will do that import itself.
+        if [ -d "$user_home/$data_dir/data" ]; then
+            install_user_plugin "$user_name" "$user_home" "$data_dir/data/sdkjs-plugins/$PLUGIN_GUID"
+        fi
+    done
 done
 
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
