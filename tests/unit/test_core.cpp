@@ -1,3 +1,4 @@
+#include "core/pdf_page_locator.hpp"
 #include "core/canvas_state.hpp"
 #include "core/config_manager.hpp"
 #include "core/document_title_parser.hpp"
@@ -1141,4 +1142,60 @@ TEST(SlideSequenceCacheTest, ReusesSequenceOnlyWhileActiveSlideStillMatches) {
     EXPECT_EQ(cache.find(L"a.pptx", 3, 2, "257",
                          now + mint_ink::SlideSequenceCache::kMaxAge + std::chrono::seconds(1)),
               nullptr);
+}
+
+namespace {
+
+// Página con "texto" pseudoaleatorio propio de cada semilla.
+mint_ink::GrayThumbnail make_pdf_page(unsigned seed) {
+    mint_ink::GrayThumbnail page{384, 543, std::vector<uint8_t>(384 * 543, 255)};
+    for (int y = 30; y < 500; y += 12) {
+        for (int x = 30; x < 354; x += 8) {
+            seed = seed * 1103515245u + 12345u;
+            if ((seed >> 16) % 3 == 0) continue;
+            for (int dy = 0; dy < 6; ++dy) {
+                for (int dx = 0; dx < 6; ++dx) page.pixels[(y + dy) * 384 + x + dx] = 20;
+            }
+        }
+    }
+    return page;
+}
+
+}  // namespace
+
+TEST(PdfPageLocator, FindsBothPartialPagesOfAScrolledView) {
+    const std::vector<mint_ink::GrayThumbnail> pages{
+        make_pdf_page(1), make_pdf_page(2), make_pdf_page(3)};
+    mint_ink::GrayThumbnail screen{900, 600, std::vector<uint8_t>(900 * 600, 244)};
+    const auto paste = [&](const mint_ink::GrayThumbnail& page, int left, int top) {
+        for (int y = std::max(0, -top); y < page.height && top + y < screen.height; ++y) {
+            for (int x = 0; x < page.width; ++x) {
+                screen.pixels[(top + y) * screen.width + left + x] = page.pixels[y * page.width + x];
+            }
+        }
+    };
+    paste(pages[1], 250, -300);
+    paste(pages[2], 250, -300 + 543 + 14);
+
+    auto found = mint_ink::locate_pdf_pages(screen, pages, 400.0);
+    ASSERT_EQ(found.size(), 2u);
+    std::sort(found.begin(), found.end(),
+              [](const auto& a, const auto& b) { return a.page < b.page; });
+    EXPECT_EQ(found[0].page, 2);
+    EXPECT_NEAR(found[0].x, 250.0, 2.0);
+    EXPECT_NEAR(found[0].y, -300.0, 2.0);
+    EXPECT_NEAR(found[0].width, 384.0, 3.0);
+    EXPECT_EQ(found[1].page, 3);
+    EXPECT_NEAR(found[1].y, 257.0, 2.0);
+}
+
+TEST(PdfPageLocator, DoesNotGuessBetweenIdenticalPages) {
+    const std::vector<mint_ink::GrayThumbnail> pages{make_pdf_page(7), make_pdf_page(7)};
+    mint_ink::GrayThumbnail screen{900, 600, std::vector<uint8_t>(900 * 600, 244)};
+    for (int y = 0; y < 543; ++y) {
+        for (int x = 0; x < 384; ++x) {
+            screen.pixels[(y + 20) * 900 + x + 250] = pages[0].pixels[y * 384 + x];
+        }
+    }
+    EXPECT_TRUE(mint_ink::locate_pdf_pages(screen, pages, 400.0).empty());
 }

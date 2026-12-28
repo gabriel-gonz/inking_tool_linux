@@ -28,6 +28,7 @@ add_library(mint_ink_core STATIC
     src/core/ink_layer_plan.cpp
     src/core/slide_identity_reconciler.cpp
     src/core/visual_page_matcher.cpp
+    src/core/pdf_page_locator.cpp
     src/core/document_title_parser.cpp
 )
 target_include_directories(mint_ink_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -109,6 +110,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
             src/platform/x11/user_dirs.cpp
             src/platform/x11/x11_document_detector.cpp
             src/export/ink_layer_files.cpp
+            src/export/pdf_pages.cpp
             src/platform/deckcraft/deckcraft_adapter.cpp
             src/platform/onlyoffice/onlyoffice_adapter.cpp
             src/platform/onlyoffice/onlyoffice_save_adapter.cpp
@@ -204,6 +206,8 @@ if(TARGET mint-ink-toolbar AND NOT WIN32)
     set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
     set(CPACK_DEBIAN_PACKAGE_SECTION "graphics")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    # Guardado en PDF: qpdf combina las capas; pdftoppm/pdfinfo ubican las páginas.
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "qpdf, poppler-utils")
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "xclip")
     set(CPACK_DEBIAN_PACKAGE_DESCRIPTION
         "Superposición de anotación a pantalla completa, pizarra y cronómetro de presentación para Linux Mint/Ubuntu sobre X11.")

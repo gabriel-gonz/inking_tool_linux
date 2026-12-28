@@ -9,7 +9,7 @@
 ## Formatos implementados
 
 - **PPTX/PPTM:** renderizado de trazos a PNG e inserción en el paquete OOXML.
-- **PDF:** PDF overlay generado con Cairo y combinado mediante `qpdf`.
+- **PDF:** PDF overlay generado con Cairo y combinado mediante `qpdf`; ver [Posición en PDF](#posición-en-pdf-linux).
 - Otros formatos: no soportados por `PresentationExporter`.
 
 ## Flujo PPTX/PPTM
@@ -28,6 +28,14 @@ La representación persistida es raster PNG. Los trazos no quedan como formas ve
 ## Idempotencia y conservación
 
 El script distingue los objetos de imagen Mint Ink por nombre y contenido. Las capas de anotación se actualizan/gestionan para evitar duplicados visuales al repetir el guardado. La estrategia exacta de archivo de overlays se implementa en el script Python de `presentation_exporter.cpp`; mantener pruebas de repetición y de preservación de objetos ajenos a Mint Ink.
+
+## Posición en PDF (Linux)
+
+Al empezar cada trazo se captura el monitor. `locate_pdf_pages` busca los bordes laterales de las páginas visibles y compara su contenido con las páginas rasterizadas con `pdftoppm`, así que se admiten scroll, zoom y vista continua. Al guardar, cada trazo se escribe en coordenadas de la hoja (tamaños de `pdfinfo`).
+
+No se guarda nada, y se avisa, si algún trazo no puede ubicarse: página sin sus dos bordes laterales en pantalla, o tramos tan parecidos entre sí que no se distinguen. La tinta en pantalla no se mueve con el scroll. Probado con Xreader en tema claro; otros visores y temas oscuros no están probados.
+
+En Windows se sigue usando la ventana como referencia.
 
 ## Guardado en el editor abierto (DeckCraft y ONLYOFFICE)
 
@@ -54,7 +62,7 @@ Con el complemento actualizado se confirma que las capas están en el archivo. S
 
 Si el documento está en pantalla se usa el flujo normal del editor. Si se cerró o está apartado, se exporta directamente al archivo (PowerPoint abierto usa COM). En ese caso, si el editor aún lo tiene abierto y guarda después, puede sobrescribir los trazos; el aviso de salida lo advierte.
 
-La exportación directa al archivo sigue usando el rectángulo de la ventana como referencia: lo dibujado en la vista de edición puede quedar desplazado.
+La exportación directa de PPTX/PPTM al archivo sigue usando el rectángulo de la ventana como referencia: lo dibujado en la vista de edición puede quedar desplazado.
 
 ## Riesgos y pruebas necesarias
 

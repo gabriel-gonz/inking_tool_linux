@@ -84,7 +84,7 @@ Genera instalador NSIS y ZIP portable en `build-win/packages/`. El script llama 
 ## Herramientas runtime adicionales
 
 - `python3` (Linux) / `python` (Windows) para scripts de exportación OOXML.
-- `qpdf` para exportación PDF.
+- `qpdf` y `poppler-utils` para exportación PDF.
 - `x2t` y recursos de ONLYOFFICE para miniaturas PPTX/PPTM en Linux y fallback Windows.
 - `pdftoppm` para rasterizar PDF a miniaturas donde se utiliza.
 

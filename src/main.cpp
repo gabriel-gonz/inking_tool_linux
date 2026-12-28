@@ -20,6 +20,7 @@
 #include "platform/onlyoffice/onlyoffice_adapter.hpp"
 #include "core/ink_layer_plan.hpp"
 #include "export/ink_layer_files.hpp"
+#include "export/pdf_placement_recorder.hpp"
 #endif
 #include "platform/user_dirs.hpp"
 #include "ui/clipboard.hpp"
@@ -328,6 +329,7 @@ int main(int argc, char** argv) {
     gint64 host_slide_rect_ms = 0;
     bool deckcraft_presenting = false;
     mint_ink::StrokeSlideRects stroke_slide_rects;
+    mint_ink::PdfPlacementRecorder pdf_placements;
 #endif
 
     auto visual_match_suspended = [&]() {
@@ -923,10 +925,17 @@ int main(int argc, char** argv) {
                 ok = mint_ink::save_open_powerpoint_annotations(session, &error);
             } else
 #endif
-            ok = run_without_blocking_ui([&]() {
-                return mint_ink::PresentationExporter::export_annotated(
-                    session, &saved_path, &error);
-            });
+            {
+#ifdef _WIN32
+                const mint_ink::PdfStrokePlacements* placements = nullptr;
+#else
+                const mint_ink::PdfStrokePlacements* placements = &pdf_placements.collect();
+#endif
+                ok = run_without_blocking_ui([&]() {
+                    return mint_ink::PresentationExporter::export_annotated(
+                        session, &saved_path, &error, placements);
+                });
+            }
         }
         if (!ok) {
             show_desktop_notification("Error al guardar", error.c_str(), "dialog-error");
@@ -1823,9 +1832,14 @@ int main(int argc, char** argv) {
         std::string err;
         std::cerr << "Mint Ink: [SAVE] invocando PresentationExporter::export_annotated().\\n";
         if (!progress) progress.emplace(toolbar, save_prompt_open);
+#ifdef _WIN32
+        const mint_ink::PdfStrokePlacements* placements = nullptr;
+#else
+        const mint_ink::PdfStrokePlacements* placements = &pdf_placements.collect();
+#endif
         const bool export_ok = run_without_blocking_ui([&]() {
             return mint_ink::PresentationExporter::export_annotated(
-                presentation, &saved_path, &err);
+                presentation, &saved_path, &err, placements);
         });
         progress.reset();
         if (export_ok) {
@@ -2385,6 +2399,22 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
                 if (const auto rect = current_slide_rect(); rect && canvas.active_stroke()) {
                     stroke_slide_rects[canvas.active_stroke()->id] = *rect;
+                }
+                // Antes de redibujar, para que la captura no incluya este trazo.
+                if (canvas.active_stroke() && presentation.has_document() &&
+                    presentation.document().format == mint_ink::DocumentFormat::PDF) {
+                    const auto mon = platform_session.current_monitor();
+                    if (cairo_surface_t* shot = platform_session.capture_root_rect(mon)) {
+                        const int w = cairo_image_surface_get_width(shot);
+                        const int h = cairo_image_surface_get_height(shot);
+                        pdf_placements.record(
+                            canvas.active_stroke()->id, presentation.document().file_path,
+                            mint_ink::VisualPageMatcher::downsample_bgra(
+                                cairo_image_surface_get_data(shot), w, h,
+                                cairo_image_surface_get_stride(shot), w, h),
+                            ev.x);
+                        cairo_surface_destroy(shot);
+                    }
                 }
 #endif
                 pending_damage.add(ev.x, ev.y, radius);

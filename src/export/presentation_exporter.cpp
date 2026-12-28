@@ -2,6 +2,9 @@
 #include "graphics/cairo_renderer.hpp"
 
 #include <cairo/cairo-pdf.h>
+#ifndef _WIN32
+#include "export/pdf_pages.hpp"
+#endif
 #include <nlohmann/json.hpp>
 
 #include <chrono>
@@ -648,7 +651,85 @@ bool export_pptx(const PresentationSession& session,
     return true;
 }
 
+#ifndef _WIN32
+// Capa con las mismas medidas que el PDF: cada trazo va a la página (o páginas)
+// que tenía debajo al dibujarse.
+bool write_anchored_overlay(const PresentationSession& session,
+                            const PdfStrokePlacements& placements,
+                            const std::filesystem::path& overlay_pdf,
+                            std::string* error_out) {
+    const auto sizes = read_pdf_page_sizes(session.document().file_path);
+    if (sizes.empty()) {
+        if (error_out) *error_out = "No se pudo leer el PDF (se requiere 'poppler-utils').";
+        return false;
+    }
+
+    std::vector<std::vector<std::pair<VectorStroke, PdfPageRect>>> pages(sizes.size());
+    int unplaced = 0;
+    for (const auto& [number, annotations] : session.pages()) {
+        for (const auto& stroke : annotations.strokes) {
+            bool placed = false;
+            const auto it = placements.find(stroke.id);
+            if (it != placements.end()) {
+                const auto& box = stroke.bounding_box;
+                for (const auto& rect : it->second) {
+                    if (rect.page < 1 || rect.page > static_cast<int>(sizes.size()) ||
+                        box.max_x < rect.x || box.min_x > rect.x + rect.width ||
+                        box.max_y < rect.y || box.min_y > rect.y + rect.height) {
+                        continue;
+                    }
+                    pages[rect.page - 1].emplace_back(stroke, rect);
+                    placed = true;
+                }
+            }
+            if (!placed) ++unplaced;
+        }
+    }
+    if (unplaced > 0) {
+        if (error_out) {
+            *error_out = "No se pudo ubicar la página de " + std::to_string(unplaced) +
+                         " trazo(s). No se guardó nada: bórralos y dibújalos sobre la página, "
+                         "con sus dos bordes laterales visibles.";
+        }
+        return false;
+    }
+
+    cairo_surface_t* surface =
+        cairo_pdf_surface_create(overlay_pdf.string().c_str(), sizes[0].first, sizes[0].second);
+    cairo_t* cr = cairo_create(surface);
+    for (std::size_t p = 0; p < sizes.size(); ++p) {
+        cairo_pdf_surface_set_size(surface, sizes[p].first, sizes[p].second);
+        for (const auto& [stroke, rect] : pages[p]) {
+            CairoRenderer::render_strokes_to_context(
+                cr, {stroke}, rect.x, rect.y,
+                sizes[p].first / rect.width, sizes[p].second / rect.height);
+        }
+        cairo_show_page(cr);
+    }
+    const bool ok = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+    cairo_destroy(cr);
+    cairo_surface_destroy(surface);
+    if (!ok && error_out) *error_out = "No se pudo crear el PDF temporal de anotaciones.";
+    return ok;
+}
+#endif
+
+bool merge_pdf_overlay(const PresentationSession& session,
+                       const std::filesystem::path& overlay_pdf,
+                       const std::filesystem::path& output_path,
+                       std::string* error_out) {
+    const std::string qpdf_cmd = "qpdf " + shell_quote(session.document().file_path) +
+                                 " --overlay " + shell_quote(overlay_pdf.string()) +
+                                 " -- " + shell_quote(output_path.string());
+    if (std::system(qpdf_cmd.c_str()) == 0) return true;
+    if (error_out) {
+        *error_out = "Se requiere 'qpdf' instalado para combinar las anotaciones en el PDF.";
+    }
+    return false;
+}
+
 bool export_pdf(const PresentationSession& session,
+                const PdfStrokePlacements* placements,
                 const std::filesystem::path& output_path,
                 std::string* error_out) {
     const std::filesystem::path tmp_dir = make_export_temp_dir();
@@ -658,6 +739,17 @@ bool export_pdf(const PresentationSession& session,
     };
 
     const std::filesystem::path overlay_pdf = tmp_dir / "overlay.pdf";
+#ifndef _WIN32
+    if (placements) {
+        const bool ok = write_anchored_overlay(session, *placements, overlay_pdf, error_out) &&
+                        merge_pdf_overlay(session, overlay_pdf, output_path, error_out);
+        cleanup();
+        return ok;
+    }
+#else
+    (void)placements;
+#endif
+
     int max_page = session.total_pages();
     for (const auto& [page_num, _] : session.pages()) {
         max_page = std::max(max_page, page_num);
@@ -693,25 +785,17 @@ bool export_pdf(const PresentationSession& session,
     cairo_destroy(cr);
     cairo_surface_destroy(pdf_surf);
 
-    const std::string qpdf_cmd = "qpdf " + shell_quote(session.document().file_path) +
-                                 " --overlay " + shell_quote(overlay_pdf.string()) +
-                                 " -- " + shell_quote(output_path.string());
-    int rc = std::system(qpdf_cmd.c_str());
+    const bool merged = merge_pdf_overlay(session, overlay_pdf, output_path, error_out);
     cleanup();
-    if (rc != 0) {
-        if (error_out) {
-            *error_out = "Se requiere 'qpdf' instalado para combinar las anotaciones en el PDF.";
-        }
-        return false;
-    }
-    return true;
+    return merged;
 }
 
 }  // namespace
 
 bool PresentationExporter::export_annotated(const PresentationSession& session,
                                             std::filesystem::path* out_path,
-                                            std::string* error_out) {
+                                            std::string* error_out,
+                                            const PdfStrokePlacements* pdf_placements) {
     if (!session.has_document()) {
         if (error_out) *error_out = "No hay ningún documento detectado.";
         return false;
@@ -739,7 +823,7 @@ bool PresentationExporter::export_annotated(const PresentationSession& session,
         session.document().format == DocumentFormat::PPTM) {
         ok = export_pptx(session, tmp_target, error_out);
     } else if (session.document().format == DocumentFormat::PDF) {
-        ok = export_pdf(session, tmp_target, error_out);
+        ok = export_pdf(session, pdf_placements, tmp_target, error_out);
     } else {
         if (error_out) *error_out = "Formato de documento no soportado.";
         return false;
