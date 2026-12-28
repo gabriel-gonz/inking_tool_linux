@@ -64,6 +64,24 @@ DeckCraft y ONLYOFFICE mantienen el documento en memoria: modificar el PPTX por 
 6. **Trazos vectoriales editables:** evaluar como segunda etapa, no implementado.
 7. **Impress parity:** solo investigar si se prioriza sincronización/guardado nativo comparable; hoy se reconoce como host y soporta acciones generales.
 
+## Guardado de trazos en PDF (siguiente versión)
+
+**Estado:** fuera del alcance de 1.3.0, que bloquea el guardado en PDF (`can_save_annotations`).
+
+**Objetivo:** guardar los trazos en el PDF en la misma posición donde se dibujaron, también con scroll, zoom y vista continua.
+
+**Motivo del aplazamiento:** el exportador tomaba la ventana del visor como si fuera la página, así que los trazos quedaban desplazados y con otra escala.
+
+**Avance:** la rama `feature/pdf-guardado-posicion` (commit `c45cd2f`) localiza la página visible al empezar cada trazo y declara `qpdf` y `poppler-utils` como dependencias del `.deb`.
+
+**Pendiente antes de publicarlo:**
+
+- Probar con la barra en marcha sobre Xreader en modo continuo; hasta ahora se probó con capturas, y la vista con dos páginas parciales fue compuesta.
+- Resolver o aceptar el caso de tramos casi idénticos, en el que no se guarda nada y se avisa.
+- Probar temas oscuros y otros visores.
+- Definir el soporte en Windows, que no incluye este cambio, e incluir `qpdf` en el instalador.
+- Al integrar la rama, retirar el bloqueo de 1.3.0 y sus avisos.
+
 ## Funcionalidad que no debe volver al backlog sin regresión
 
 La lógica compartida de identidad estable en el core está implementada y tiene tests unitarios. PowerPoint mantiene su validación previa. ONLYOFFICE y DeckCraft sí tienen una regresión concreta abierta y deben permanecer en seguimiento hasta resolver #8.

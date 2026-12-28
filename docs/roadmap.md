@@ -49,3 +49,4 @@ Las correcciones del PR #7 (plugin autoritativo en edición, matching visual dur
 5. Ampliar fixtures OOXML/PPTM y pruebas round-trip.
 6. Evaluar trazos vectoriales editables como etapa futura.
 7. Definir si se requiere sincronización/guardado avanzado para Impress.
+8. Guardar los trazos en documentos PDF, en la misma posición donde se dibujaron (siguiente versión; ver [backlog](decisions-and-backlog.md#guardado-de-trazos-en-pdf-siguiente-versión)).
