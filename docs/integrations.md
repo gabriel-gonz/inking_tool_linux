@@ -16,6 +16,17 @@ El backend COM resuelve la presentación asociada a la ventana nativa detectada 
 
 Si no se confirma la ventana, documento o selección, el caller no debe asignar trazos. La sincronización PowerPoint se considera previamente validada; la incidencia #8 indica expresamente que no se debe alterar ese comportamiento al corregir ONLYOFFICE/DeckCraft.
 
+### Sondeo
+
+La detección periódica corre en un hilo aparte (`start_host_poll` en `main.cpp`), nunca en el de la interfaz: cada llamada COM espera a PowerPoint, que responde despacio mientras proyecta.
+
+- Hay un solo sondeo a la vez y el siguiente espera al menos lo que tardó el anterior (máximo 2 s).
+- Un resultado anterior a un trazo o a un guardado se descarta (`host_sync_generation`).
+- La lista de `SlideID` se reutiliza si coinciden el total y la posición de la diapositiva activa (`SlideSequenceCache`, 10 s). Al guardar se relee entera.
+- La búsqueda en disco solo se usa si COM no confirma la ruta, y se recuerda 5 s.
+
+Al empezar un trazo la diapositiva sí se confirma en el momento, con la lista en caché.
+
 ## ONLYOFFICE Desktop Editors
 
 ### Sincronización de diapositivas

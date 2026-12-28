@@ -61,9 +61,20 @@ jobs:
             mingw-w64-ucrt-x86_64-cairo
             mingw-w64-ucrt-x86_64-nlohmann-json
             mingw-w64-ucrt-x86_64-gtest
+            mingw-w64-ucrt-x86_64-nsis
+            zip
       - name: Configure
         run: cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
       - name: Build
         run: cmake --build build-win --parallel 2
       - name: Unit tests
         run: ctest --test-dir build-win --output-on-failure
+      - name: Package installer and portable ZIP
+        run: SKIP_BUILD=1 bash packaging/windows/build-installer.sh
+      - name: Upload Windows packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: mint-ink-toolbar-windows
+          path: build-win/packages/*
+          if-no-files-found: error
+          retention-days: 14

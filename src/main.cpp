@@ -38,6 +38,7 @@
 #include "platform/win32/win32_monitor.hpp"
 #include "platform/win32/win32_session.hpp"
 #include <gdk/gdkwin32.h>
+#include <objbase.h>
 #include <shellapi.h>
 #else
 #include "ipc/dbus_controller.hpp"
@@ -64,6 +65,8 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -118,6 +121,38 @@ bool run_without_blocking_ui(const std::function<bool()>& work) {
     return task.get();
 #endif
 }
+
+#ifdef _WIN32
+// Lo que se consulta a Windows y a PowerPoint en cada sondeo. Puede tardar
+// (PowerPoint responde despacio mientras proyecta), así que no toca GTK ni el
+// estado de la aplicación y puede ejecutarse en otro hilo.
+struct HostSnapshot {
+    std::optional<mint_ink::DetectedDocument> detected;
+    std::string diagnostic;
+    std::optional<mint_ink::PowerPointSlideSelection> selection;
+    std::string selection_error;
+};
+
+HostSnapshot take_host_snapshot(HWND canvas, HWND toolbar, bool allow_cached_sequence) {
+    HostSnapshot snapshot;
+    snapshot.detected = mint_ink::DocumentDetector::detect_visible_document(
+        canvas, toolbar, &snapshot.diagnostic);
+    const auto& doc = snapshot.detected;
+    if (doc && doc->valid() &&
+        (doc->format == mint_ink::DocumentFormat::PPTX ||
+         doc->format == mint_ink::DocumentFormat::PPTM) &&
+        mint_ink::identify_presentation_host(doc->window_title, doc->window_class) ==
+            mint_ink::FocusedApp::POWERPOINT) {
+        mint_ink::PowerPointSlideSelection selection;
+        if (mint_ink::query_open_powerpoint_slide_selection(
+                mint_ink::path_from_utf8(doc->file_path), doc->native_window_id,
+                selection, &snapshot.selection_error, allow_cached_sequence)) {
+            snapshot.selection = std::move(selection);
+        }
+    }
+    return snapshot;
+}
+#endif
 
 #ifndef _WIN32
 struct X11GSource {
@@ -258,6 +293,8 @@ int main(int argc, char** argv) {
     bool detected_document_is_deckcraft = false;
 #ifdef _WIN32
     bool powerpoint_selection_confirmed = false;
+    // Invalida los sondeos en curso cuando se consulta PowerPoint directamente.
+    unsigned host_sync_generation = 0;
 #endif
     std::string detected_document_path;
     mint_ink::DocumentFormat detected_document_format = mint_ink::DocumentFormat::UNKNOWN;
@@ -974,14 +1011,14 @@ int main(int argc, char** argv) {
         }
     };
 
+#ifdef _WIN32
+    auto apply_host_snapshot = [&](bool run_visual_match, const HostSnapshot& snapshot) {
+        if (save_prompt_open) return;
+        const auto& detected = snapshot.detected;
+        const auto& detection_diagnostic = snapshot.diagnostic;
+#else
     auto detect_and_sync_presentation = [&](bool run_visual_match) {
         if (save_prompt_open) return;
-#ifdef _WIN32
-        std::string detection_diagnostic;
-        auto detected = mint_ink::DocumentDetector::detect_visible_document(
-            platform_session.canvas_window(), toolbar.native_window_id(),
-            &detection_diagnostic);
-#else
         auto detected = mint_ink::DocumentDetector::detect_visible_document(
             platform_session.display(), platform_session.canvas_window(), toolbar.native_window_id());
 #endif
@@ -1130,12 +1167,9 @@ int main(int argc, char** argv) {
              presentation.document().format == mint_ink::DocumentFormat::PPTM)) {
             static std::string last_powerpoint_selection_signature;
             static std::string last_powerpoint_selection_error;
-            mint_ink::PowerPointSlideSelection native_selection;
-            std::string selection_error;
-            if (mint_ink::query_open_powerpoint_slide_selection(
-                    mint_ink::path_from_utf8(presentation.document().file_path),
-                    presentation.document().native_window_id,
-                    native_selection, &selection_error)) {
+            const std::string& selection_error = snapshot.selection_error;
+            if (snapshot.selection) {
+                const auto& native_selection = *snapshot.selection;
                 std::string signature =
                     std::to_string(native_selection.window_id) + ":" +
                     std::to_string(native_selection.page_number);
@@ -1256,6 +1290,76 @@ int main(int argc, char** argv) {
         sync_presentation_status(true, is_pptx_document(), current_document_name());
     };
 
+#ifdef _WIN32
+    // Consulta inmediata, para cuando no se puede seguir sin el resultado.
+    auto detect_and_sync_presentation = [&](bool run_visual_match) {
+        if (save_prompt_open) return;
+        ++host_sync_generation;
+        apply_host_snapshot(run_visual_match, take_host_snapshot(
+            platform_session.canvas_window(), toolbar.native_window_id(), false));
+    };
+
+    // Sondeo en segundo plano: como mucho uno a la vez, y espaciado según lo
+    // que tarde PowerPoint para no saturarlo.
+    bool host_poll_running = false;
+    bool host_poll_requested = false;
+    gint64 next_host_poll_ms = 0;
+    std::function<void(const HostSnapshot&, unsigned, gint64)> finish_host_poll;
+    auto start_host_poll = [&]() {
+        if (save_prompt_open) return;
+        if (host_poll_running) {
+            host_poll_requested = true;
+            return;
+        }
+        host_poll_running = true;
+        host_poll_requested = false;
+        struct PollResult {
+            HostSnapshot snapshot;
+            std::function<void(const HostSnapshot&)> apply;
+        };
+        auto* result = new PollResult;
+        result->apply = [&finish_host_poll, generation = host_sync_generation,
+                         started = mint_ink::TimerEngine::monotonic_now_ms()](
+                            const HostSnapshot& snapshot) {
+            finish_host_poll(snapshot, generation, started);
+        };
+        const auto work = [result, canvas_win = platform_session.canvas_window(),
+                           toolbar_win = toolbar.native_window_id()]() {
+            const bool com_ready =
+                SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+            try {
+                result->snapshot = take_host_snapshot(canvas_win, toolbar_win, true);
+            } catch (const std::exception& e) {
+                result->snapshot = {};
+                result->snapshot.diagnostic = e.what();
+            }
+            if (com_ready) CoUninitialize();
+            g_idle_add_full(G_PRIORITY_DEFAULT, +[](gpointer data) -> gboolean {
+                std::unique_ptr<PollResult> done(static_cast<PollResult*>(data));
+                done->apply(done->snapshot);
+                return G_SOURCE_REMOVE;
+            }, result, nullptr);
+        };
+        try {
+            // Separado: si PowerPoint no responde no debe impedir cerrar la barra.
+            std::thread(work).detach();
+        } catch (const std::system_error&) {
+            delete result;
+            host_poll_running = false;
+        }
+    };
+    finish_host_poll = [&](const HostSnapshot& snapshot, unsigned generation, gint64 started) {
+        const auto now = mint_ink::TimerEngine::monotonic_now_ms();
+        host_poll_running = false;
+        next_host_poll_ms = now + std::min<gint64>(now - started, 2000);
+        // Un resultado anterior a un trazo podría asignarlo a otra diapositiva.
+        if (generation == host_sync_generation && !canvas.active_stroke().has_value()) {
+            apply_host_snapshot(true, snapshot);
+        }
+        if (host_poll_requested) start_host_poll();
+    };
+#endif
+
     auto schedule_presentation_resync = [&]() {
         // Reintentar mientras exista un trazo activo: no descartar el cambio
         // de diapositiva por una coincidencia temporal con pointer-down/move.
@@ -1265,7 +1369,11 @@ int main(int argc, char** argv) {
             int attempts{0};
         };
         auto* task = new ResyncTask{&canvas, [&]() {
+#ifdef _WIN32
+            start_host_poll();
+#else
             detect_and_sync_presentation(true);
+#endif
         }, 0};
         g_timeout_add(180, +[](gpointer data) -> gboolean {
             auto* pending = static_cast<ResyncTask*>(data);
@@ -1354,10 +1462,11 @@ int main(int argc, char** argv) {
 
         mint_ink::PowerPointSlideSelection native_selection;
         std::string selection_error;
+        ++host_sync_generation;
         if (!mint_ink::query_open_powerpoint_slide_selection(
                 mint_ink::path_from_utf8(presentation.document().file_path),
                 presentation.document().native_window_id,
-                native_selection, &selection_error)) {
+                native_selection, &selection_error, true)) {
             powerpoint_selection_confirmed = false;
             std::cerr << "Mint Ink: PowerPoint no confirmó la diapositiva activa; "
                       << "se canceló el inicio del trazo: " << selection_error << "\\n";
@@ -2142,7 +2251,14 @@ int main(int argc, char** argv) {
     }, new std::function<void()>([&]() {
         if (!save_prompt_open && !canvas.active_stroke().has_value()) {
             track_slideshow();
+#ifdef _WIN32
+            if (!host_poll_running &&
+                mint_ink::TimerEngine::monotonic_now_ms() >= next_host_poll_ms) {
+                start_host_poll();
+            }
+#else
             detect_and_sync_presentation(true);
+#endif
             watch_pending_documents();
             sync_exit_guard();
         }

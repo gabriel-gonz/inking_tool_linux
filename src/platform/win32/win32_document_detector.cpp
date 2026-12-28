@@ -12,8 +12,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
+#include <mutex>
 #include <string>
 #include <sstream>
 #include <vector>
@@ -194,6 +197,48 @@ std::optional<std::string> resolve_recent_by_stem(const std::string& stem, Docum
     return match;
 }
 
+// Recorrer Recientes y las carpetas del usuario es caro y la detección se repite
+// varias veces por segundo: se recuerda el resultado, también si no hubo.
+template <typename Search>
+std::optional<std::string> cached_search(const std::string& key, Search&& search) {
+    using Clock = std::chrono::steady_clock;
+    struct Entry {
+        std::optional<std::string> result;
+        Clock::time_point expires;
+    };
+    constexpr std::chrono::seconds kLifetime{5};
+    // Sin destruir al salir: un sondeo en segundo plano puede seguir en marcha.
+    static auto* mutex = new std::mutex;
+    static auto* entries = new std::map<std::string, Entry>;
+    {
+        const std::lock_guard<std::mutex> lock(*mutex);
+        const auto it = entries->find(key);
+        if (it != entries->end() && Clock::now() < it->second.expires) {
+            return it->second.result;
+        }
+    }
+    auto result = search();
+    const std::lock_guard<std::mutex> lock(*mutex);
+    if (entries->size() > 64) entries->clear();
+    (*entries)[key] = Entry{result, Clock::now() + kLifetime};
+    return result;
+}
+
+std::optional<std::string> find_by_filename(const std::string& filename) {
+    return cached_search("name:" + filename, [&]() {
+        auto found = resolve_from_windows_recent(filename);
+        return found ? found : resolve_from_common_win_dirs(filename);
+    });
+}
+
+std::optional<std::string> find_by_stem(const std::string& stem, DocumentFormat fmt) {
+    return cached_search(
+        "stem:" + std::to_string(static_cast<int>(fmt)) + ":" + stem, [&]() {
+            auto found = resolve_recent_by_stem(stem, fmt);
+            return found ? found : resolve_common_win_dirs_by_stem(stem, fmt);
+        });
+}
+
 bool is_deckcraft_identity(const std::string& title, const std::string& class_name) {
     return identify_presentation_host(title, class_name) == FocusedApp::DECKCRAFT;
 }
@@ -230,6 +275,11 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
     for (HWND hwnd = GetTopWindow(nullptr); hwnd != nullptr; hwnd = GetWindow(hwnd, GW_HWNDNEXT)) {
         if (hwnd == own_canvas_win || hwnd == own_toolbar_win) continue;
         if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) continue;
+        // Ninguna ventana propia es un documento. Además, leer su título desde
+        // otro hilo esperaría a la interfaz.
+        DWORD owner_pid = 0;
+        GetWindowThreadProcessId(hwnd, &owner_pid);
+        if (owner_pid == GetCurrentProcessId()) continue;
 
         const LONG ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
         if ((ex_style & WS_EX_TOOLWINDOW) != 0) continue;
@@ -263,15 +313,6 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
             fmt = DocumentFormat::PPTX;
         }
 
-        if (cand) {
-            std::filesystem::path direct_p(cand->filename);
-            if (direct_p.is_absolute() && std::filesystem::exists(direct_p, ec)) {
-                resolved = cand->filename;
-            }
-            if (!resolved) resolved = resolve_from_windows_recent(cand->filename);
-            if (!resolved) resolved = resolve_from_common_win_dirs(cand->filename);
-        }
-
         // PowerPoint puede omitir la extensión y el nombre del archivo en sus
         // títulos de ventana. Resolverlo por COM usando el HWND exacto evita
         // inferir PPTX/PPTM a partir del nombre visible.
@@ -295,6 +336,15 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
             }
         }
 
+        // Solo si PowerPoint no lo confirmó: buscar en disco es lo más lento.
+        if (!resolved && cand) {
+            std::filesystem::path direct_p(cand->filename);
+            if (direct_p.is_absolute() && std::filesystem::exists(direct_p, ec)) {
+                resolved = cand->filename;
+            }
+            if (!resolved) resolved = find_by_filename(cand->filename);
+        }
+
         // PowerPoint y ONLYOFFICE suelen omitir la extensión del archivo
         // en el título. Reutilizar la resolución por nombre base evita exigir
         // una integración específica de PowerPoint para identificar el PPTX.
@@ -305,23 +355,19 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
             if (title_stem.empty()) title_stem = document_stem_from_title(title);
             if (!title_stem.empty()) {
                 if (fmt == DocumentFormat::UNKNOWN) {
-                    resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PPTX);
-                    if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PPTX);
+                    resolved = find_by_stem(title_stem, DocumentFormat::PPTX);
                     if (resolved) fmt = DocumentFormat::PPTX;
                 } else if (fmt == DocumentFormat::PPTX || fmt == DocumentFormat::PPTM) {
-                    resolved = resolve_recent_by_stem(title_stem, fmt);
-                    if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, fmt);
+                    resolved = find_by_stem(title_stem, fmt);
                 } else if (fmt == DocumentFormat::PDF && host == FocusedApp::ONLYOFFICE) {
-                    resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PDF);
-                    if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PDF);
+                    resolved = find_by_stem(title_stem, DocumentFormat::PDF);
                 }
 
                 // ONLYOFFICE también puede presentar PDFs sin extensión; no
                 // inferir PDF para PowerPoint a partir de un nombre ambiguo.
                 if (!resolved && fmt == DocumentFormat::UNKNOWN &&
                     host == FocusedApp::ONLYOFFICE) {
-                    resolved = resolve_recent_by_stem(title_stem, DocumentFormat::PDF);
-                    if (!resolved) resolved = resolve_common_win_dirs_by_stem(title_stem, DocumentFormat::PDF);
+                    resolved = find_by_stem(title_stem, DocumentFormat::PDF);
                     if (resolved) fmt = DocumentFormat::PDF;
                 }
             }
@@ -337,12 +383,10 @@ std::optional<DetectedDocument> DocumentDetector::detect_visible_document(
             title_lower.find("deckcraft") != std::string::npos ||
             title_lower.find("impress") != std::string::npos;
         if (diagnostic_candidate) {
-            DWORD process_id = 0;
-            GetWindowThreadProcessId(hwnd, &process_id);
             diagnostic << "\n[ventana]"
                        << " hwnd=0x" << std::hex
                        << reinterpret_cast<std::uintptr_t>(hwnd) << std::dec
-                       << " pid=" << process_id
+                       << " pid=" << owner_pid
                        << " title=\"" << title << "\""
                        << " class=\"" << class_name << "\""
                        << " host=" << static_cast<int>(host)
