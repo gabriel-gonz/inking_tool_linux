@@ -15,3 +15,6 @@ build-*/
 compile_commands.json
 __pycache__/
 *.pyc
+
+# Paquete del complemento de ONLYOFFICE: se genera (ver su README)
+*.plugin
