@@ -987,10 +987,13 @@ void FloatingToolbar::set_save_in_progress(bool saving) {
         gtk_button_set_label(GTK_BUTTON(btn_save_presentation_), saving ? "…" : "💾");
         gtk_widget_set_tooltip_text(
             btn_save_presentation_,
-            saving ? "Guardando anotaciones en PowerPoint…"
+            saving ? "Guardando anotaciones en la presentación…"
                    : "Guardar trazos en el documento (.pdf/.pptx) detectado. Clic derecho: ajustar página");
         gtk_widget_queue_draw(btn_save_presentation_);
     }
+
+    // Mientras se guarda, la barra no admite clics que cambien los trazos.
+    if (window_) gtk_widget_set_sensitive(window_, !saving);
 
     if (saving) {
         if (save_progress_window_) return;
@@ -1002,7 +1005,9 @@ void FloatingToolbar::set_save_in_progress(bool saving) {
         gtk_window_set_title(GTK_WINDOW(save_progress_window_), "Mint Ink - Guardando");
         gtk_window_set_decorated(GTK_WINDOW(save_progress_window_), FALSE);
         gtk_window_set_resizable(GTK_WINDOW(save_progress_window_), FALSE);
+#ifdef _WIN32
         gtk_window_set_position(GTK_WINDOW(save_progress_window_), GTK_WIN_POS_CENTER_ALWAYS);
+#endif
         gtk_window_set_keep_above(GTK_WINDOW(save_progress_window_), TRUE);
         gtk_window_set_skip_taskbar_hint(GTK_WINDOW(save_progress_window_), TRUE);
         gtk_window_set_skip_pager_hint(GTK_WINDOW(save_progress_window_), TRUE);
@@ -1019,7 +1024,7 @@ void FloatingToolbar::set_save_in_progress(bool saving) {
         gtk_spinner_start(GTK_SPINNER(spinner));
 
         GtkWidget* text_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
-        GtkWidget* title = gtk_label_new("Guardando anotaciones en PowerPoint…");
+        GtkWidget* title = gtk_label_new("Guardando anotaciones en la presentación…");
         gtk_widget_set_name(title, "mint-save-progress-title");
         gtk_widget_set_halign(title, GTK_ALIGN_START);
         GtkWidget* subtitle = gtk_label_new("Mantén abierta la presentación. Esto puede tardar unos segundos.");
@@ -1051,9 +1056,33 @@ void FloatingToolbar::set_save_in_progress(bool saving) {
             g_object_unref(provider);
         }
 
+#ifndef _WIN32
+        // Como la barra y los avisos, queda fuera del gestor de ventanas: así
+        // se ve por encima del editor, del lienzo y de una proyección.
+        gtk_widget_realize(save_progress_window_);
+        GdkWindow* unmanaged = gtk_widget_get_window(save_progress_window_);
+        if (unmanaged) gdk_window_set_override_redirect(unmanaged, TRUE);
+#endif
         gtk_widget_show_all(save_progress_window_);
         avoid_activation(save_progress_window_);
         GdkWindow* progress_gdk_window = gtk_widget_get_window(save_progress_window_);
+#ifndef _WIN32
+        // Sin gestor de ventanas hay que centrarla a mano en el monitor de la barra.
+        GdkWindow* toolbar_window = window_ ? gtk_widget_get_window(window_) : nullptr;
+        if (toolbar_window) {
+            GdkRectangle area{};
+            gdk_monitor_get_geometry(
+                gdk_display_get_monitor_at_window(
+                    gdk_window_get_display(toolbar_window), toolbar_window),
+                &area);
+            int width = 0;
+            int height = 0;
+            gtk_window_get_size(GTK_WINDOW(save_progress_window_), &width, &height);
+            gtk_window_move(GTK_WINDOW(save_progress_window_),
+                            area.x + std::max(0, (area.width - width) / 2),
+                            area.y + std::max(0, (area.height - height) / 2));
+        }
+#endif
         if (progress_gdk_window) gdk_window_raise(progress_gdk_window);
     } else if (save_progress_window_) {
         gtk_widget_destroy(save_progress_window_);

@@ -44,6 +44,7 @@ public:
     [[nodiscard]] bool is_guarded_escape(const XKeyEvent& key_ev) const;
 
     static bool send_key_xtest(Display* dpy, KeySym keysym);
+    [[nodiscard]] static bool is_key_down(Display* dpy, KeySym keysym);
 
     /**
      * @brief Sends a key combination such as "Control+m" or "Control+Return".

@@ -35,15 +35,29 @@ El issue [#8](https://github.com/gabriel-gonz/inking_tool_linux/issues/8) inform
 
 ### Guardado
 
-`OnlyOfficeSaveAdapter` envía el atajo Save y espera que el PPTX sea estable y que el recuento de diapositivas de `presentation.xml` coincida con el esperado. No es un ACK nativo: ONLYOFFICE no expone aquí una API local soportada para consultar dirty/clean. Un archivo estable sin cambios puede contener ediciones anteriores si el atajo no llegó al editor. No presentar `success` como prueba de que todos los cambios pendientes se guardaron.
+El complemento (0.2.0 o posterior) inserta los trazos en la presentación abierta y pide guardarla:
+
+1. Mint Ink deja un encargo en el puente, con un PNG por diapositiva y vista. El latido del complemento responde `ink-job` y este lo recoge en `/ink-job`, solo si su `documentTitle` coincide con el archivo.
+2. Comprueba que existan todas las diapositivas por ID, inserta con `Api.CreateImage` y `AddObject`, llama a `Api.Save()` e informa en `/ink-result`.
+3. Mint Ink confirma en el PPTX que están todas las capas y solo entonces limpia la pizarra. Si no, envía otro encargo que las retira.
+
+ONLYOFFICE aplaza las ediciones mientras proyecta: guardar durante la presentación queda programado y se ejecuta al salir.
+
+Si el complemento es antiguo o no responde, se avisa y se usa `OnlyOfficeSaveAdapter`: envía Ctrl+S, espera un PPTX estable y escribe los trazos en el archivo. En ese caso el editor no los muestra hasta reabrir y la pizarra no se limpia.
+
+### Posición de la diapositiva
+
+La API no expone dónde se dibuja la diapositiva. El complemento la busca por su forma en el objeto `editor` (propiedades minificadas): un rectángulo con la proporción de la diapositiva. Si no lo encuentra o hay dudas no informa posición, y se usa la vía anterior. Revisar al actualizar ONLYOFFICE; comprobado en 10.0.0.
 
 ### Seguridad del puente
 
-Escucha solo en loopback IPv4, puerto 17643. Comprueba Host `127.0.0.1:17643` y Origin `file://` (el que envía Desktop Editors) o `null`, tiene límite de 64 KiB y timeout de socket. El token de protocolo estático en el plugin es público, no secreto; la validación de origen y CORS son defensa en profundidad, no autenticación robusta. Nonce de sesión/anti-replay sigue diferido.
+Escucha solo en loopback IPv4, puerto 17643. Comprueba Host `127.0.0.1:17643` y Origin `file://` (el que envía Desktop Editors) o `null`, tiene límite de 64 KiB y timeout de socket. Los encargos con trazos solo se entregan al origen `file://`. El token de protocolo estático en el plugin es público, no secreto; la validación de origen y CORS son defensa en profundidad, no autenticación robusta. Nonce de sesión/anti-replay sigue diferido.
 
 ## DeckCraft (Linux)
 
-`DeckCraftAdapter` invoca `deckcraft-cli app --port 7979 --method ...` para consultar UI/documento, verificar la ruta activa, leer página/total/IDs y guardar mediante `app.save`. El guardado comprueba que el mismo documento quede con `dirty=false`. Antes del guardado crea una copia del PPTX y, tras confirmar el modelo, restaura overlays gráficos `MintInk_` por identidad de diapositiva, reemplazando los overlays previos para evitar apilarlos.
+`DeckCraftAdapter` invoca `deckcraft-cli app --port 7979 --method ...` para consultar UI/documento, verificar la ruta activa, leer página/total/IDs y guardar mediante `app.save`.
+
+Al guardar, inserta los trazos en la presentación abierta (`slide.go`, `insert.picture`, `shape.rename`), vuelve a la diapositiva del usuario y ejecuta `app.save`. Exige `dirty=false` y que las capas estén en el PPTX; si algo falla retira lo insertado y conserva la pizarra. Funciona también durante la proyección. La posición sale de `slideRect` y `window` en `ui.inspect`. Comprobado en 0.20.0.
 
 La integración de lanzador se configura por usuario con:
 

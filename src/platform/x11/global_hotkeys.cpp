@@ -128,6 +128,66 @@ std::string window_title(Display* dpy, Window win) {
     return title;
 }
 
+int ignore_x_error(Display*, XErrorEvent*) { return 0; }
+
+bool is_onlyoffice_window(Display* dpy, Window win) {
+    XClassHint hint{};
+    if (!XGetClassHint(dpy, win, &hint)) return false;
+    const std::string wm_class = std::string(hint.res_name ? hint.res_name : "") + " " +
+                                 (hint.res_class ? hint.res_class : "");
+    if (hint.res_name) XFree(hint.res_name);
+    if (hint.res_class) XFree(hint.res_class);
+    return identify_presentation_host({}, wm_class) == FocusedApp::ONLYOFFICE;
+}
+
+// Hija visible situada más arriba que ocupa al menos la mitad de `parent`. Deja
+// fuera la barra de título, las pestañas ocultas y las auxiliares de 1x1.
+Window main_child(Display* dpy, Window parent) {
+    XWindowAttributes outer{};
+    Window root = None;
+    Window grandparent = None;
+    Window* children = nullptr;
+    unsigned int count = 0;
+    if (!XGetWindowAttributes(dpy, parent, &outer) ||
+        !XQueryTree(dpy, parent, &root, &grandparent, &children, &count)) {
+        return None;
+    }
+    Window found = None;
+    for (unsigned int i = count; i > 0 && found == None; --i) {
+        XWindowAttributes inner{};
+        if (XGetWindowAttributes(dpy, children[i - 1], &inner) &&
+            inner.map_state == IsViewable &&
+            2LL * inner.width * inner.height >= 1LL * outer.width * outer.height) {
+            found = children[i - 1];
+        }
+    }
+    if (children) XFree(children);
+    return found;
+}
+
+// ONLYOFFICE atiende el teclado en una vista interna, pero el escritorio da el
+// foco a la ventana exterior, por ejemplo al empezar la proyección. Entonces las
+// teclas solo llegan si el puntero está sobre la vista, y al pulsar en la barra
+// no lo está. Antes de enviar una tecla se da el foco a esa vista.
+void focus_onlyoffice_view(Display* dpy) {
+    auto* previous_handler = XSetErrorHandler(ignore_x_error);
+    const Window active = active_window(dpy);
+    if (active != None && is_onlyoffice_window(dpy, active)) {
+        Window view = active;
+        for (Window child = main_child(dpy, view); child != None; child = main_child(dpy, view)) {
+            view = child;
+        }
+        Window focused = None;
+        int revert_to = 0;
+        XGetInputFocus(dpy, &focused, &revert_to);
+        if (view != active && view != focused) {
+            XSetInputFocus(dpy, view, RevertToParent, CurrentTime);
+        }
+    }
+    XSync(dpy, False);
+    XSetErrorHandler(previous_handler);
+}
+
 }  // namespace
 
 GlobalHotkeys::~GlobalHotkeys() {
@@ -256,10 +316,19 @@ bool GlobalHotkeys::send_key_xtest(Display* dpy, KeySym keysym) {
     if (code == 0) {
         return false;
     }
+    focus_onlyoffice_view(dpy);
     XTestFakeKeyEvent(dpy, code, True, CurrentTime);
     XTestFakeKeyEvent(dpy, code, False, CurrentTime);
     XFlush(dpy);
     return true;
+}
+
+bool GlobalHotkeys::is_key_down(Display* dpy, KeySym keysym) {
+    const KeyCode code = dpy ? XKeysymToKeycode(dpy, keysym) : 0;
+    if (code == 0) return false;
+    char keys[32]{};
+    XQueryKeymap(dpy, keys);
+    return (keys[code / 8] & (1 << (code % 8))) != 0;
 }
 
 bool GlobalHotkeys::send_combo_xtest(Display* dpy, const std::string& combo) {
@@ -298,6 +367,7 @@ bool GlobalHotkeys::send_combo_xtest(Display* dpy, const std::string& combo) {
         pressed.push_back(code);
     }
 
+    focus_onlyoffice_view(dpy);
     for (const KeyCode code : pressed) {
         XTestFakeKeyEvent(dpy, code, True, CurrentTime);
     }

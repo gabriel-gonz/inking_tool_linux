@@ -5,8 +5,9 @@
 #ifndef _WIN32
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
-#include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 #include <set>
@@ -48,7 +49,7 @@ bool trusted_browser_request(const std::string& request) {
 }
 
 void respond(GSocketConnection* connection, const char* status,
-             const char* body = "", const std::string& allowed_origin = {}) {
+             const std::string& body = "", const std::string& allowed_origin = {}) {
     std::string response = std::string("HTTP/1.1 ") + status + "\r\n";
     if (!allowed_origin.empty()) {
         response += "Access-Control-Allow-Origin: " + allowed_origin + "\r\n";
@@ -59,7 +60,7 @@ void respond(GSocketConnection* connection, const char* status,
     }
     response += "Cache-Control: no-store\r\n";
     response += "Content-Type: text/plain; charset=utf-8\r\n";
-    response += "Content-Length: " + std::to_string(std::strlen(body)) + "\r\n";
+    response += "Content-Length: " + std::to_string(body.size()) + "\r\n";
     response += "Connection: close\r\n\r\n";
     response += body;
     GOutputStream* output = g_io_stream_get_output_stream(G_IO_STREAM(connection));
@@ -69,6 +70,36 @@ void respond(GSocketConnection* connection, const char* status,
                               &written, nullptr, &error);
     if (error) g_error_free(error);
     g_io_stream_close(G_IO_STREAM(connection), nullptr, nullptr);
+}
+
+// Parámetros de la petición ya descodificados.
+std::map<std::string, std::string> query_parameters(const std::string& target) {
+    std::map<std::string, std::string> values;
+    const auto query_start = target.find('?');
+    if (query_start == std::string::npos) return values;
+    gchar** parts = g_strsplit(target.c_str() + query_start + 1, "&", 64);
+    for (gchar** part = parts; *part; ++part) {
+        const std::string text = *part;
+        const auto equal = text.find('=');
+        if (equal == std::string::npos) continue;
+        gchar* value = g_uri_unescape_string(text.c_str() + equal + 1, nullptr);
+        if (value && g_utf8_validate(value, -1, nullptr)) values[text.substr(0, equal)] = value;
+        g_free(value);
+    }
+    g_strfreev(parts);
+    return values;
+}
+
+std::optional<SlideRect> parse_slide_rect(const std::string& text) {
+    gchar** parts = g_strsplit(text.c_str(), ",", 5);
+    std::optional<SlideRect> rect;
+    if (g_strv_length(parts) == 4) {
+        const SlideRect parsed{g_ascii_strtod(parts[0], nullptr), g_ascii_strtod(parts[1], nullptr),
+                               g_ascii_strtod(parts[2], nullptr), g_ascii_strtod(parts[3], nullptr)};
+        if (parsed.valid()) rect = parsed;
+    }
+    g_strfreev(parts);
+    return rect;
 }
 
 bool parse_slide_request(const std::string& request, int& slide_index,
@@ -127,9 +158,11 @@ OnlyOfficePluginBridge::~OnlyOfficePluginBridge() {
     stop();
 }
 
-bool OnlyOfficePluginBridge::start(SlideChangedHandler handler) {
+bool OnlyOfficePluginBridge::start(
+    SlideChangedHandler handler, SlideRectHandler rect_handler) {
     stop();
     handler_ = std::move(handler);
+    rect_handler_ = std::move(rect_handler);
     service_ = g_socket_service_new();
 
     GInetAddress* address = g_inet_address_new_loopback(G_SOCKET_FAMILY_IPV4);
@@ -148,6 +181,7 @@ bool OnlyOfficePluginBridge::start(SlideChangedHandler handler) {
         }
         g_clear_object(&service_);
         handler_ = {};
+        rect_handler_ = {};
         return false;
     }
 
@@ -163,6 +197,58 @@ void OnlyOfficePluginBridge::stop() {
         g_clear_object(&service_);
     }
     handler_ = {};
+    rect_handler_ = {};
+    cancel_job();
+}
+
+void OnlyOfficePluginBridge::submit_job(
+    const std::string& id, const std::string& document_title, std::string payload) {
+    job_id_ = id;
+    job_title_ = document_title;
+    job_payload_ = std::move(payload);
+    job_message_.clear();
+    job_state_ = JobState::PENDING;
+}
+
+void OnlyOfficePluginBridge::cancel_job() {
+    job_id_.clear();
+    job_title_.clear();
+    job_payload_.clear();
+    job_message_.clear();
+    job_state_ = JobState::NONE;
+}
+
+void OnlyOfficePluginBridge::handle_job_request(
+    GSocketConnection* connection, const std::string& target, const std::string& origin) {
+    // Los trazos del usuario solo se entregan al complemento instalado: una web
+    // puede presentar «null», pero no «file://».
+    const auto query = query_parameters(target);
+    auto value = [&](const char* key) {
+        const auto it = query.find(key);
+        return it == query.end() ? std::string{} : it->second;
+    };
+    if (origin != "file://" || value("token") != kToken) {
+        respond(connection, "403 Forbidden", "invalid-request");
+        return;
+    }
+    if (target.rfind("/ink-job?", 0) == 0) {
+        if (job_state_ != JobState::PENDING || value("title") != job_title_) {
+            respond(connection, "404 Not Found", "no-job", origin);
+            return;
+        }
+        job_state_ = JobState::CLAIMED;
+        const std::string payload = std::move(job_payload_);
+        job_payload_.clear();
+        respond(connection, "200 OK", payload, origin);
+        return;
+    }
+    if (job_state_ != JobState::CLAIMED || value("id") != job_id_) {
+        respond(connection, "404 Not Found", "no-job", origin);
+        return;
+    }
+    job_message_ = value("message").substr(0, 500);
+    job_state_ = value("ok") == "1" ? JobState::SUCCEEDED : JobState::FAILED;
+    respond(connection, "200 OK", "result-accepted", origin);
 }
 
 gboolean OnlyOfficePluginBridge::on_incoming(
@@ -209,6 +295,15 @@ gboolean OnlyOfficePluginBridge::on_incoming(
         return TRUE;
     }
 
+    const auto method_end = request.find(' ');
+    const auto target_end = request.find(' ', method_end + 1);
+    const std::string target = target_end == std::string::npos
+        ? std::string{} : request.substr(method_end + 1, target_end - method_end - 1);
+    if (request.rfind("GET /ink-job?", 0) == 0 || request.rfind("GET /ink-result?", 0) == 0) {
+        self->handle_job_request(connection, target, origin);
+        return TRUE;
+    }
+
     int slide_index = -1;
     std::vector<std::string> slide_ids;
     bool from_slideshow = false;
@@ -219,7 +314,16 @@ gboolean OnlyOfficePluginBridge::on_incoming(
     }
 
     if (self->handler_) self->handler_(slide_index, slide_ids, from_slideshow, is_heartbeat);
-    respond(connection, "200 OK", "slide-accepted", origin);
+    if (self->rect_handler_) {
+        const auto query = query_parameters(target);
+        const auto title = query.find("title");
+        const auto rect = query.find("rect");
+        if (title != query.end() && rect != query.end()) {
+            self->rect_handler_(title->second, parse_slide_rect(rect->second));
+        }
+    }
+    respond(connection, "200 OK",
+            self->job_state_ == JobState::PENDING ? "ink-job" : "slide-accepted", origin);
     return TRUE;
 }
 

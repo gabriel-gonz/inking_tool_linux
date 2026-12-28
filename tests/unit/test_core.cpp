@@ -2,6 +2,7 @@
 #include "core/config_manager.hpp"
 #include "core/document_title_parser.hpp"
 #include "core/eraser.hpp"
+#include "core/ink_layer_plan.hpp"
 #include "core/path_sanitizer.hpp"
 #include "core/plugin_origin.hpp"
 #include "core/presence_tracker.hpp"
@@ -606,6 +607,114 @@ TEST(PresentationSessionTest, TracksInkPendingToBeSaved) {
     session.mark_annotations_saved(canvas);
     ASSERT_TRUE(canvas.clear_canvas());
     EXPECT_FALSE(session.has_unsaved_annotations(canvas));
+}
+
+class InkLayerPlanTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        canvas.set_tool(ToolType::PEN);
+        DetectedDocument doc;
+        doc.file_path = "/tmp/layers.pptx";
+        doc.format = DocumentFormat::PPTX;
+        ASSERT_TRUE(session.set_document(doc, canvas, 800, 600, 0, 0, 800, 600));
+    }
+
+    void select(int page, const std::vector<std::string>& ids) {
+        session.switch_page_from_host(page, ids, canvas, 800, 600, 0, 0, 800, 600);
+    }
+
+    std::string draw(double x) {
+        EXPECT_TRUE(canvas.begin_stroke(x, x, 1.0, 10));
+        EXPECT_TRUE(canvas.append_stroke_point(x + 50.0, x + 50.0, 1.0, 20));
+        EXPECT_TRUE(canvas.end_stroke());
+        session.sync_current_page(canvas, 800, 600, 0, 0, 800, 600);
+        return canvas.strokes().back().id;
+    }
+
+    CanvasState canvas;
+    PresentationSession session;
+    const SlideRect editing{100, 100, 400, 225};
+    const SlideRect projected{0, 75, 800, 450};
+};
+
+TEST_F(InkLayerPlanTest, SeparatesSlidesAndViews) {
+    select(1, {"a", "b"});
+    const auto first = draw(110);
+    const auto second = draw(200);
+    const auto third = draw(130);
+    select(2, {"a", "b"});
+    const auto fourth = draw(150);
+
+    const auto plan = plan_ink_layers(
+        session, {{first, editing}, {second, projected}, {third, editing}}, editing);
+    ASSERT_TRUE(plan.has_value());
+    ASSERT_EQ(plan->size(), 3u);
+    EXPECT_EQ((*plan)[0].slide_id, "a");
+    EXPECT_EQ((*plan)[0].strokes.size(), 2u);
+    EXPECT_TRUE((*plan)[1].slide_rect.same_as(projected));
+    // Sin rectángulo registrado se usa el de la vista actual.
+    EXPECT_EQ((*plan)[2].slide_id, "b");
+    EXPECT_EQ(stroke_ids(*plan), (std::set<std::string>{first, second, third, fourth}));
+}
+
+TEST_F(InkLayerPlanTest, FollowsSlidesReorderedBeforeSaving) {
+    select(2, {"a", "b"});
+    draw(110);
+    select(1, {"b", "a"});
+    const auto plan = plan_ink_layers(session, {}, editing);
+    ASSERT_TRUE(plan.has_value());
+    ASSERT_EQ(plan->size(), 1u);
+    EXPECT_EQ((*plan)[0].slide_id, "b");
+    EXPECT_EQ((*plan)[0].page_number, 1);
+}
+
+TEST_F(InkLayerPlanTest, RefusesInkThatCannotBeLocated) {
+    std::string error;
+    draw(110);
+    EXPECT_FALSE(plan_ink_layers(session, {}, editing, &error).has_value());  // sin ID
+    EXPECT_FALSE(error.empty());
+    select(1, {"a", "b"});
+    EXPECT_FALSE(plan_ink_layers(session, {}, std::nullopt).has_value());  // sin posición
+    EXPECT_FALSE(plan_ink_layers(session, {}, SlideRect{}).has_value());
+}
+
+TEST_F(InkLayerPlanTest, RemovesOnlyInsertedInk) {
+    select(1, {"a", "b"});
+    draw(110);
+    select(2, {"a", "b"});
+    draw(120);
+    const auto plan = plan_ink_layers(session, {}, editing);
+    ASSERT_TRUE(plan.has_value());
+    const auto late = draw(300);  // dibujado mientras se guardaba
+
+    session.remove_annotations(stroke_ids(*plan), canvas);
+    ASSERT_EQ(canvas.strokes().size(), 1u);
+    EXPECT_EQ(canvas.strokes().front().id, late);
+    EXPECT_FALSE(canvas.redo());
+    EXPECT_FALSE(canvas.undo());
+    EXPECT_TRUE(session.has_unsaved_annotations(canvas));
+    select(1, {"a", "b"});
+    EXPECT_TRUE(canvas.strokes().empty());
+    const auto next = plan_ink_layers(session, {}, editing);
+    ASSERT_TRUE(next.has_value());
+    EXPECT_EQ(stroke_ids(*next), std::set<std::string>{late});
+}
+
+TEST_F(InkLayerPlanTest, SkipsInkAlreadyWrittenToTheFile) {
+    select(1, {"a", "b"});
+    draw(110);
+    session.mark_annotations_saved(canvas);
+    const auto plan = plan_ink_layers(session, {}, editing);
+    ASSERT_TRUE(plan.has_value());
+    EXPECT_TRUE(plan->empty());
+}
+
+TEST(SlideRectTest, FitsProjectedSlideWithoutDistortion) {
+    const auto wide = fit_slide_rect({0, 0, 1600, 1000}, 16.0 / 9.0);
+    EXPECT_TRUE(wide.same_as({0, 50, 1600, 900}));
+    const auto classic = fit_slide_rect({0, 0, 1600, 900}, 4.0 / 3.0);
+    EXPECT_TRUE(classic.same_as({200, 0, 1200, 900}));
+    EXPECT_FALSE(fit_slide_rect({0, 0, 1600, 900}, 0.0).valid());
 }
 
 TEST(PresentationSessionTest, KeepsUnsavedInkOfOtherDocumentsUntilReturning) {

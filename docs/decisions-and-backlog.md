@@ -36,12 +36,20 @@ La salida de la proyección la ejecuta el editor, así que solo puede preguntars
 
 **Consecuencia:** el guardado se ejecuta ya fuera de la proyección, donde todos los adaptadores pueden pedirlo al editor.
 
+## ADR-006 — Insertar los trazos en el editor abierto
+
+**Estado:** Aceptada.
+
+DeckCraft y ONLYOFFICE mantienen el documento en memoria: modificar el PPTX por fuera no se ve y el siguiente guardado del editor puede borrarlo. Como en PowerPoint, los trazos se insertan en el documento abierto y la pizarra se limpia tras confirmarlos en el archivo.
+
+**Consecuencia:** la inserción es todo o nada, y los trazos guardados se borran desde el editor, no con el borrador de Mint Ink.
+
 ## Hallazgos de la revisión actual
 
 1. **Versión corregida:** CMake, CPack y scripts de empaquetado declaran/consumen 1.3.0. La documentación previa que decía 1.2.0 estaba desactualizada.
 2. **ONLYOFFICE plugin:** README ya describe plugin, puerto 17643, identidades, instalación y límites de seguridad/guardado.
 3. **Puente ONLYOFFICE:** loopback IPv4, Host/Origin, tamaño máximo de petición y timeout; token estático no es autenticación robusta.
-4. **DeckCraft:** las llamadas usan explícitamente `--port 7979`; el adaptador valida documento activo, guarda, espera dirty=false y restaura overlays desde backup.
+4. **DeckCraft:** las llamadas usan explícitamente `--port 7979`; el adaptador valida documento activo, inserta los trazos, guarda y espera dirty=false (ADR-006).
 5. **Regresión funcional:** el issue [#8](https://github.com/gabriel-gonz/inking_tool_linux/issues/8) sigue abierto. ONLYOFFICE falla al sincronizar trazos en edición y presentación; DeckCraft falla en edición. El PR #7 no resolvió las pruebas reales.
 6. **CI:** ejecución #13 del commit de release en progreso al auditar; Linux success, Windows in_progress. Consultar Actions para el resultado final.
 7. **Licencia:** no se encontró archivo LICENSE en el árbol auditado; confirmar antes de redistribuir.

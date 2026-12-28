@@ -103,6 +103,10 @@ public:
     // Keeps the active document, slide sequence and current page identity.
     void clear_saved_annotations(CanvasState& canvas);
 
+    // Retira solo los trazos que ya están en el documento del editor. Los que
+    // se hayan dibujado mientras se guardaba permanecen en la pizarra.
+    void remove_annotations(const std::set<std::string>& stroke_ids, CanvasState& canvas);
+
     void set_total_pages(int total_pages);
 
     // Seguimiento de trazos pendientes de guardar. Solo cuentan los trazos
@@ -110,6 +114,9 @@ public:
     // que borrar tinta guardada no es un cambio que se pueda persistir.
     void mark_annotations_saved(const CanvasState& canvas);
     [[nodiscard]] bool has_unsaved_annotations(const CanvasState& canvas) const;
+    [[nodiscard]] bool is_stroke_saved(const std::string& stroke_id) const {
+        return saved_stroke_ids_.count(stroke_id) != 0;
+    }
 
     // Reconciles session indices with a freshly reloaded document sequence.
     // Pages beyond the new end are discarded and the visible canvas is updated.
