@@ -16,20 +16,44 @@ if [ -d /opt/onlyoffice/desktopeditors/editors/sdkjs-plugins ]; then
     install_plugin "/opt/onlyoffice/desktopeditors/editors/sdkjs-plugins/$PLUGIN_GUID"
 fi
 
+# Installs the plugin below a user's home, as that user, so every directory
+# created on the way belongs to them and not to root.
+install_user_plugin() {
+    user_name="$1"
+    user_home="$2"
+    relative_target="$3"
+    [ -d "$PLUGIN_SOURCE" ] || return 0
+
+    # Earlier versions left root-owned parent directories: hand them back.
+    # Stop at symlinks so nothing outside the home is ever changed.
+    current="$user_home"
+    old_ifs="$IFS"
+    IFS=/
+    for component in $relative_target; do
+        current="$current/$component"
+        if [ -L "$current" ] || [ ! -d "$current" ]; then
+            break
+        fi
+        chown -h --from=0 "$user_name:$(id -gn "$user_name")" "$current" || true
+    done
+    IFS="$old_ifs"
+
+    target="$user_home/$relative_target"
+    if ! runuser -u "$user_name" -- install -d -m 0755 "$target" ||
+        ! runuser -u "$user_name" -- cp -a --no-preserve=ownership "$PLUGIN_SOURCE/." "$target/"; then
+        echo "Mint Ink: no se pudo instalar el complemento de ONLYOFFICE en $target."
+    fi
+}
+
 # Per-user locations: native Desktop Editors and the Flatpak sandbox data dir.
 for user_home in /home/*; do
     [ -d "$user_home" ] || continue
-    install_plugin "$user_home/.local/share/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID"
-    install_plugin "$user_home/.var/app/org.onlyoffice.desktopeditors/data/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID"
-
     user_name="$(basename "$user_home")"
-    if id "$user_name" >/dev/null 2>&1; then
-        user_group="$(id -gn "$user_name")"
-        chown -R "$user_name:$user_group" \
-            "$user_home/.local/share/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID" \
-            "$user_home/.var/app/org.onlyoffice.desktopeditors/data/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID" \
-            2>/dev/null || true
-    fi
+    id "$user_name" >/dev/null 2>&1 || continue
+    install_user_plugin "$user_name" "$user_home" \
+        ".local/share/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID"
+    install_user_plugin "$user_name" "$user_home" \
+        ".var/app/org.onlyoffice.desktopeditors/data/onlyoffice/desktopeditors/sdkjs-plugins/$PLUGIN_GUID"
 done
 
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
