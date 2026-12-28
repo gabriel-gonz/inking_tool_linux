@@ -30,7 +30,7 @@ Proporcionar una barra de anotación flotante sobre el escritorio, con trazos po
 | RF-11 | Sincronizar selección de diapositiva con DeckCraft. | Adaptador CLI implementado; regresión abierta (#8) |
 | RF-12 | Reconocer LibreOffice Impress como anfitrión de presentación. | Implementado para clasificación y acciones generales; no implica sincronización/guardado completo |
 | RF-13 | Insertar nueva diapositiva o página con atajos según aplicación activa. | Implementado |
-| RF-14 | Exportar anotaciones PDF/PPTX/PPTM. | Implementado; verificar en editores reales |
+| RF-14 | Exportar anotaciones PPTX/PPTM (PDF aplazado a una versión posterior). | Implementado; verificar en editores reales |
 | RF-15 | Exponer control externo D-Bus en Linux e IPC Win32. | Implementado |
 | RF-16 | Avisar de trazos sin guardar al iniciar o salir de la presentación, al cerrarla y al cerrar Mint Ink. | Implementado; ver límites en `usage.md` y cobertura en `testing.md` |
 

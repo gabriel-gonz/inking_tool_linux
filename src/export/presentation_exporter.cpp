@@ -716,6 +716,10 @@ bool PresentationExporter::export_annotated(const PresentationSession& session,
         if (error_out) *error_out = "No hay ningún documento detectado.";
         return false;
     }
+    if (!can_save_annotations(session.document().format)) {
+        if (error_out) *error_out = "Esta versión no guarda anotaciones en documentos PDF.";
+        return false;
+    }
     const bool has_touched_pages = !session.pages().empty();
     if (!has_touched_pages) {
         if (error_out) *error_out = "No hay trazos dibujados para guardar.";

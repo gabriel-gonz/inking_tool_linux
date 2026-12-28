@@ -78,7 +78,11 @@ bool PresentationSession::set_document(const DetectedDocument& doc, CanvasState&
 void PresentationSession::park_current(const CanvasState& canvas) {
     sync_current_page(canvas, view_.canvas_w, view_.canvas_h,
                       view_.ref_x, view_.ref_y, view_.ref_w, view_.ref_h);
-    if (!has_unsaved_annotations(canvas)) return;
+    // La tinta de un PDF no se puede guardar, pero se conserva al volver a él.
+    const bool keep = can_save_annotations(document_.format)
+        ? has_unsaved_annotations(canvas)
+        : !annotation_stroke_ids(canvas).empty();
+    if (!keep) return;
     auto copy = std::make_shared<PresentationSession>(*this);
     copy->pending_.clear();
     pending_[document_.file_path] = std::move(copy);
@@ -86,7 +90,9 @@ void PresentationSession::park_current(const CanvasState& canvas) {
 
 std::vector<std::string> PresentationSession::pending_documents() const {
     std::vector<std::string> paths;
-    for (const auto& [path, session] : pending_) paths.push_back(path);
+    for (const auto& [path, session] : pending_) {
+        if (can_save_annotations(session->document().format)) paths.push_back(path);
+    }
     return paths;
 }
 
@@ -130,6 +136,8 @@ void PresentationSession::mark_annotations_saved(const CanvasState& canvas) {
 }
 
 bool PresentationSession::has_unsaved_annotations(const CanvasState& canvas) const {
+    // Sin guardado posible no hay nada pendiente por lo que preguntar.
+    if (!can_save_annotations(document_.format)) return false;
     const auto ids = annotation_stroke_ids(canvas);
     return std::any_of(ids.begin(), ids.end(), [&](const std::string& id) {
         return saved_stroke_ids_.count(id) == 0;

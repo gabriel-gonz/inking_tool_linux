@@ -776,6 +776,11 @@ int main(int argc, char** argv) {
 
     auto sync_presentation_status = [&](bool has_document, bool is_pptx,
                                         const std::string& document_name) {
+        const auto format = detected_document_available
+            ? detected_document_format
+            : (presentation.has_document() ? presentation.document().format
+                                           : mint_ink::DocumentFormat::UNKNOWN);
+        toolbar.set_save_blocked(!mint_ink::can_save_annotations(format));
         toolbar.sync_presentation_status(
             has_document, is_pptx, document_name,
             presentation.current_page(), presentation.total_pages());
@@ -1124,7 +1129,8 @@ int main(int argc, char** argv) {
             reset_presentation_mode();
             note_document_open(presentation.document().file_path);
             const auto parked = presentation.pending_session(previous_path);
-            if (parked && pending_notified.insert(previous_path).second) {
+            if (parked && mint_ink::can_save_annotations(parked->document().format) &&
+                pending_notified.insert(previous_path).second) {
                 const std::string message = parked->document().display_name +
                     ": se conservan y se te preguntará al cerrarla o al salir de Mint Ink.";
                 show_desktop_notification(
@@ -1622,6 +1628,14 @@ int main(int argc, char** argv) {
         detect_and_sync_presentation(true);
 
         const bool has_session_document = presentation.has_document();
+        if (has_session_document &&
+            !mint_ink::can_save_annotations(presentation.document().format)) {
+            show_desktop_notification(
+                "Guardado no disponible",
+                "Esta versión no guarda anotaciones en documentos PDF.",
+                "dialog-information");
+            return false;
+        }
 #ifdef _WIN32
         if (has_session_document &&
             mint_ink::identify_presentation_host(

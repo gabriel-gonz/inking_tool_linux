@@ -968,7 +968,11 @@ void FloatingToolbar::sync_presentation_status(bool detected,
     }
     if (!btn_save_presentation_) return;
     std::string tip;
-    if (detected) {
+    if (detected && save_blocked_) {
+        tip = "Esta versión no guarda anotaciones en PDF (" + doc_name +
+              "). Clic derecho: ajustar página";
+        gtk_style_context_remove_class(gtk_widget_get_style_context(btn_save_presentation_), "active-tool");
+    } else if (detected) {
         tip = "Guardar trazos en " + doc_name + " (pág. " + std::to_string(current_page);
         if (total_pages > 0) {
             tip += "/" + std::to_string(total_pages);
@@ -980,6 +984,10 @@ void FloatingToolbar::sync_presentation_status(bool detected,
         gtk_style_context_remove_class(gtk_widget_get_style_context(btn_save_presentation_), "active-tool");
     }
     gtk_widget_set_tooltip_text(btn_save_presentation_, tip.c_str());
+}
+
+void FloatingToolbar::set_save_blocked(bool blocked) {
+    save_blocked_ = blocked;
 }
 
 void FloatingToolbar::set_save_in_progress(bool saving) {

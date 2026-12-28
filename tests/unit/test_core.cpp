@@ -1142,3 +1142,26 @@ TEST(SlideSequenceCacheTest, ReusesSequenceOnlyWhileActiveSlideStillMatches) {
                          now + mint_ink::SlideSequenceCache::kMaxAge + std::chrono::seconds(1)),
               nullptr);
 }
+
+TEST(PdfSaveBlocked, NeverReportsPendingSaveButKeepsInkInMemory) {
+    mint_ink::CanvasState canvas;
+    mint_ink::PresentationSession session;
+    mint_ink::DetectedDocument pdf;
+    pdf.file_path = "/tmp/apuntes.pdf";
+    pdf.format = mint_ink::DocumentFormat::PDF;
+    mint_ink::DetectedDocument deck;
+    deck.file_path = "/tmp/clase.pptx";
+    deck.format = mint_ink::DocumentFormat::PPTX;
+
+    session.set_document(pdf, canvas, 800, 600, 0, 0, 800, 600);
+    canvas.set_tool(mint_ink::ToolType::PEN);
+    canvas.begin_stroke(10, 10, 1.0, 0);
+    canvas.append_stroke_point(50, 50, 1.0, 1);
+    canvas.end_stroke();
+    EXPECT_FALSE(session.has_unsaved_annotations(canvas));
+
+    session.set_document(deck, canvas, 800, 600, 0, 0, 800, 600);
+    EXPECT_TRUE(session.pending_documents().empty());
+    session.set_document(pdf, canvas, 800, 600, 0, 0, 800, 600);
+    EXPECT_EQ(canvas.strokes().size(), 1u);
+}

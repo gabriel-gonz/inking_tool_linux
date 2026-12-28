@@ -9,7 +9,7 @@
 ## Formatos implementados
 
 - **PPTX/PPTM:** renderizado de trazos a PNG e inserción en el paquete OOXML.
-- **PDF:** PDF overlay generado con Cairo y combinado mediante `qpdf`.
+- **PDF:** guardado bloqueado en 1.3.0 (`can_save_annotations`). No hay botón ni avisos de guardado; la tinta solo se conserva en memoria.
 - Otros formatos: no soportados por `PresentationExporter`.
 
 ## Flujo PPTX/PPTM

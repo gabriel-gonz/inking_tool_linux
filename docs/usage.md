@@ -70,7 +70,7 @@ Durante una presentación, la acción puede salir del modo presentación, insert
 ## Guardar
 
 - PPTX/PPTM: las anotaciones se insertan como imágenes PNG.
-- PDF: se genera una capa PDF y se combina con el original; requiere `qpdf`.
+- PDF: se puede anotar en pantalla, pero 1.3.0 no guarda las anotaciones en el archivo.
 - PowerPoint: existe guardado COM directo.
 - DeckCraft y ONLYOFFICE: los trazos aparecen como imagen en la presentación abierta y se borran de la pizarra. Desde ahí se mueven o eliminan con el editor.
 - ONLYOFFICE no admite cambios mientras proyecta: si guardas durante la presentación, se hará al salir.

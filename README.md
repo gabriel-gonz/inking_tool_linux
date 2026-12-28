@@ -11,7 +11,7 @@
 - Captura PNG con anotaciones y copia al portapapeles.
 - Sesión de presentación con trazos por página/diapositiva.
 - Inserción de nueva diapositiva/página mediante atajos adaptados a la aplicación enfocada.
-- Exportación de anotaciones a PDF, PPTX y PPTM.
+- Exportación de anotaciones a PPTX y PPTM. El guardado en PDF no está disponible en 1.3.0.
 - Aviso de trazos sin guardar al iniciar la presentación, antes de salir de ella, al cerrar el documento y al cerrar Mint Ink, tanto desde la barra como desde el teclado o el propio editor.
 - Al cambiar de presentación, los trazos sin guardar se conservan y vuelven al regresar a ella.
 - Detección de editores y adaptadores específicos para PowerPoint, DeckCraft y ONLYOFFICE; reconocimiento de Impress para acciones generales de presentación.

@@ -95,7 +95,7 @@ El diagrama describe el contrato deseado del flujo en el core. En ONLYOFFICE y D
 
 PPTX/PPTM: C++ renderiza cada página tocada a PNG y ejecuta un script Python que modifica el paquete OOXML. El exportador resuelve orden de diapositivas mediante relaciones, gestiona relaciones y tipos de contenido, valida XML/ZIP y preserva declaraciones VBA. El resultado se escribe en temporal y se instala en la ruta original con respaldo y rollback en caso de fallo.
 
-PDF: genera un PDF overlay con Cairo y lo combina con el original mediante `qpdf`.
+PDF: el guardado está bloqueado en 1.3.0.
 
 PowerPoint dispone además de guardado COM directo en la presentación abierta exacta.
 

@@ -53,6 +53,12 @@ struct PageAnnotations {
     std::vector<VectorStroke> strokes;
 };
 
+// El guardado de anotaciones en PDF está bloqueado en 1.3.0: se implementará en
+// una versión posterior.
+[[nodiscard]] constexpr bool can_save_annotations(DocumentFormat format) noexcept {
+    return format != DocumentFormat::PDF;
+}
+
 /**
  * @brief Tracks the automatically detected presentation/PDF and stores per-page ink strokes.
  */

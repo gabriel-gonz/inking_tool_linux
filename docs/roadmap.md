@@ -10,7 +10,7 @@ Este roadmap describe el estado observado, no fechas ni compromisos de entrega.
 - Captura PNG y portapapeles.
 - Sesión de presentación con anotaciones por página.
 - Reconciliación de IDs estables en core.
-- Exportación PDF/PPTX/PPTM.
+- Exportación PPTX/PPTM. PDF queda para una versión posterior.
 - Plugin/puente ONLYOFFICE y adaptador CLI DeckCraft.
 - Backend COM de PowerPoint.
 - Inserción de nueva diapositiva/página según aplicación activa.
