@@ -11,6 +11,7 @@
 #include "core/presentation_viewport.hpp"
 #include "core/document_fingerprint.hpp"
 #include "core/slide_identity_reconciler.hpp"
+#include "core/slide_sequence_cache.hpp"
 #include "core/timer_engine.hpp"
 #include "core/types.hpp"
 #include "core/utf8_paths.hpp"
@@ -1120,4 +1121,24 @@ TEST(VisualPageMatcherTest, FullscreenProjectionIgnoresLetterboxBars) {
     const auto second = slide(320, 180, 200, false);
     EXPECT_EQ(matcher.match_page_fullscreen(first.data(), 320, 200, 1280), std::optional<int>(1));
     EXPECT_EQ(matcher.match_page_fullscreen(second.data(), 320, 200, 1280), std::optional<int>(2));
+}
+
+TEST(SlideSequenceCacheTest, ReusesSequenceOnlyWhileActiveSlideStillMatches) {
+    mint_ink::SlideSequenceCache cache;
+    const auto now = mint_ink::SlideSequenceCache::Clock::now();
+    EXPECT_EQ(cache.find(L"a.pptx", 3, 1, "256", now), nullptr);
+
+    const std::vector<std::string> ids{"256", "257", "258"};
+    cache.store(L"a.pptx", ids, now);
+    const auto* hit = cache.find(L"a.pptx", 3, 2, "257", now);
+    ASSERT_NE(hit, nullptr);
+    EXPECT_EQ(*hit, ids);
+
+    EXPECT_EQ(cache.find(L"b.pptx", 3, 2, "257", now), nullptr);  // otro documento
+    EXPECT_EQ(cache.find(L"a.pptx", 4, 2, "257", now), nullptr);  // añadida
+    EXPECT_EQ(cache.find(L"a.pptx", 3, 1, "257", now), nullptr);  // movida
+    EXPECT_EQ(cache.find(L"a.pptx", 3, 0, "257", now), nullptr);  // sin índice
+    EXPECT_EQ(cache.find(L"a.pptx", 3, 2, "257",
+                         now + mint_ink::SlideSequenceCache::kMaxAge + std::chrono::seconds(1)),
+              nullptr);
 }

@@ -25,11 +25,14 @@ struct PowerPointSlideSelection {
 
 // Queries the exact detected PowerPoint window through the same COM bridge
 // used by the exporter. Failure means the caller must not assign ink.
+// allow_cached_sequence avoids re-reading every slide ID when the slide count
+// and the active slide position still match the last full read.
 [[nodiscard]] bool query_open_powerpoint_slide_selection(
     const std::filesystem::path& presentation_path,
     std::uintptr_t expected_window_id,
     PowerPointSlideSelection& selection,
-    std::string* error_out = nullptr);
+    std::string* error_out = nullptr,
+    bool allow_cached_sequence = false);
 
 // Exports the matching presentation from a running Microsoft PowerPoint instance
 // to a temporary PDF. It never saves or modifies the source presentation.
