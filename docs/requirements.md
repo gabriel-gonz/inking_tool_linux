@@ -26,8 +26,8 @@ Proporcionar una barra de anotación flotante sobre el escritorio, con trazos po
 | RF-07 | Mantener anotaciones por página/diapositiva. | Implementado |
 | RF-08 | Reconciliar trazos mediante IDs estables al insertar, eliminar o reordenar diapositivas. | Core implementado y probado unitariamente; resultado end-to-end por editor varía |
 | RF-09 | Sincronizar selección de diapositiva con PowerPoint. | Backend COM implementado; validado previamente |
-| RF-10 | Sincronizar selección de diapositiva con ONLYOFFICE. | Plugin/puente implementados; regresión abierta (#8) |
-| RF-11 | Sincronizar selección de diapositiva con DeckCraft. | Adaptador CLI implementado; regresión abierta (#8) |
+| RF-10 | Sincronizar selección de diapositiva con ONLYOFFICE. | Implementado (complemento y puente, Linux); probado con ONLYOFFICE 10.0.0 |
+| RF-11 | Sincronizar selección de diapositiva con DeckCraft. | Implementado (CLI, Linux); probado con DeckCraft 0.20.0 |
 | RF-12 | Reconocer LibreOffice Impress como anfitrión de presentación. | Implementado para clasificación y acciones generales; no implica sincronización/guardado completo |
 | RF-13 | Insertar nueva diapositiva o página con atajos según aplicación activa. | Implementado |
 | RF-14 | Exportar anotaciones PPTX/PPTM (PDF aplazado a una versión posterior). | Implementado; verificar en editores reales |
@@ -54,8 +54,8 @@ Proporcionar una barra de anotación flotante sobre el escritorio, con trazos po
 ## Aplicaciones y límites
 
 - PowerPoint: integración COM en Windows.
-- ONLYOFFICE: plugin de diapositivas + puente local en loopback en Linux; la sincronización está afectada por #8.
-- DeckCraft: CLI/control local puerto 7979 en Linux; sincronización afectada por #8.
+- ONLYOFFICE: plugin de diapositivas + puente local en loopback en Linux.
+- DeckCraft: CLI/control local puerto 7979 en Linux.
 - LibreOffice Impress: clasificación como host y atajos generales; no declarar paridad de APIs de selección/guardado.
 - WordCraft se reconoce para el atajo de nueva página, no como anfitrión de presentación.
 
@@ -64,4 +64,4 @@ Proporcionar una barra de anotación flotante sobre el escritorio, con trazos po
 - Trazos Mint Ink como objetos vectoriales individuales editables en PowerPoint.
 - Backend Wayland.
 - Confirmación nativa de guardado ONLYOFFICE (no hay API soportada disponible para dirty/ack en esta implementación).
-- Garantía de sincronización end-to-end en ONLYOFFICE/DeckCraft mientras #8 siga abierto.
+- Garantía de funcionamiento con versiones de editor distintas de las probadas; ONLYOFFICE depende de propiedades internas no expuestas por su API.

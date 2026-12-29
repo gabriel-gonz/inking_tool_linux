@@ -20,10 +20,10 @@ La barra flotante ofrece herramientas de anotación (lápiz, resaltador, borrado
 2. Verifica que Mint Ink haya identificado el archivo guardado y una ruta válida.
 3. Dibuja; la sesión almacena trazos por página.
 4. Cambia de página desde el editor. La selección debe estar confirmada por el adaptador o por el mecanismo de matching disponible.
-5. Guarda mediante la integración compatible.
+5. Guarda mediante la integración compatible (PPTX/PPTM; el guardado en PDF no está disponible en 1.3.0).
 6. Reabre el archivo y verifica el resultado.
 
-**Importante para v1.3.0:** existe una incidencia abierta (#8) en la que los trazos no siguen la diapositiva activa en ONLYOFFICE (edición y presentación) ni DeckCraft (edición). PowerPoint no forma parte de esa regresión. No considerar resuelta la incidencia por el hecho de que CI pase.
+Al actualizar Mint Ink hay que actualizar también el complemento de ONLYOFFICE y reiniciar el editor. La sincronización en ONLYOFFICE y DeckCraft no se ha probado con un segundo monitor ni con la vista del presentador.
 
 ## Modo presentación
 
@@ -57,7 +57,7 @@ Limitaciones:
 
 ## Nueva diapositiva / nueva página
 
-El botón `＋` envía el atajo a la aplicación enfocada. Según README:
+El botón `＋` envía el atajo a la aplicación enfocada. Atajos por aplicación:
 
 | Aplicación | Acción predeterminada |
 |---|---|

@@ -9,7 +9,7 @@
 - Linux: GIO/GIO Unix, X11, XFixes, XI, XRandR, XRender, XTest y libnotify.
 - Windows: Win32, COM/Automation, OLE y bibliotecas del sistema.
 - Integraciones Linux: DeckCraft CLI y plugin ONLYOFFICE (JavaScript).
-- Herramientas auxiliares: Python 3 para OOXML/inspección/conversión, qpdf para combinar PDF, x2t de ONLYOFFICE para renderizado de miniaturas cuando corresponde.
+- Herramientas auxiliares: Python 3 para OOXML/inspección/conversión, x2t de ONLYOFFICE para renderizado de miniaturas cuando corresponde.
 
 ## Compilar
 
@@ -48,7 +48,7 @@ El puente local se compila solo en Linux. Escucha en 127.0.0.1:17643. El plugin 
 
 ## DeckCraft
 
-Las invocaciones CLI deben especificar `--port 7979`. Validar que el documento activo corresponda al archivo esperado antes de guardar. El backup y restauración de overlays forman parte del contrato del adaptador.
+Las invocaciones CLI deben especificar `--port 7979`. Validar que el documento activo corresponda al archivo esperado antes de guardar. Al guardar, el adaptador inserta los trazos, restaura la selección del usuario y retira lo insertado si no puede confirmar el guardado.
 
 ## Calidad y Git
 

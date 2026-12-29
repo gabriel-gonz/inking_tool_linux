@@ -26,7 +26,7 @@ PPTX/PPTM recibe imágenes PNG que representan los trazos. La edición vectorial
 
 **Estado:** Aceptada.
 
-DeckCraft puede comprobar `dirty=false` para el mismo documento. ONLYOFFICE no expone una API local soportada para dirty/ack; el adaptador comprueba estabilidad del archivo y recuento de diapositivas, lo cual es una garantía más débil. PowerPoint usa COM.
+DeckCraft puede comprobar `dirty=false` para el mismo documento. ONLYOFFICE no expone una API local soportada para dirty/ack: con el complemento 0.2.0 se confirma que las capas están en el PPTX y, sin él, solo la estabilidad del archivo y el recuento de diapositivas, una garantía más débil. PowerPoint usa COM.
 
 ## ADR-005 — Preguntar antes de salir reteniendo Esc
 
@@ -50,15 +50,15 @@ DeckCraft y ONLYOFFICE mantienen el documento en memoria: modificar el PPTX por 
 2. **ONLYOFFICE plugin:** README ya describe plugin, puerto 17643, identidades, instalación y límites de seguridad/guardado.
 3. **Puente ONLYOFFICE:** loopback IPv4, Host/Origin, tamaño máximo de petición y timeout; token estático no es autenticación robusta.
 4. **DeckCraft:** las llamadas usan explícitamente `--port 7979`; el adaptador valida documento activo, inserta los trazos, guarda y espera dirty=false (ADR-006).
-5. **Regresión funcional:** el issue [#8](https://github.com/gabriel-gonz/inking_tool_linux/issues/8) sigue abierto. ONLYOFFICE falla al sincronizar trazos en edición y presentación; DeckCraft falla en edición. El PR #7 no resolvió las pruebas reales.
-6. **CI:** ejecución #13 del commit de release en progreso al auditar; Linux success, Windows in_progress. Consultar Actions para el resultado final.
+5. **Regresión funcional:** el issue [#8](https://github.com/gabriel-gonz/inking_tool_linux/issues/8) está cerrado (`1898d16`, `061f103`); sin prueba automatizada de los eventos del complemento ni de la lectura de `ui.inspect`.
+6. **CI:** Linux y Windows con éxito en `87682d8`.
 7. **Licencia:** no se encontró archivo LICENSE en el árbol auditado; confirmar antes de redistribuir.
 
 ## Backlog vigente
 
-1. **Resolver issue #8:** reproducir y corregir sincronización real ONLYOFFICE y DeckCraft, con pruebas de regresión en las aplicaciones instaladas. No alterar el comportamiento validado de PowerPoint.
+1. **Validación en entornos reales:** probar ONLYOFFICE y DeckCraft en Cinnamon, con varios monitores, vista del presentador y ONLYOFFICE Flatpak (guardado). No alterar el comportamiento validado de PowerPoint.
 2. **ONLYOFFICE security hardening:** evaluar nonce de sesión y protección anti-replay; token actual es estático y público, Origin null no autentica.
-3. **ONLYOFFICE save acknowledgement:** investigar mecanismo más fiable de confirmación; estabilidad + slide count no prueban que todas las ediciones se hayan guardado.
+3. **ONLYOFFICE save acknowledgement:** la vía sin complemento actualizado sigue sin probar que todas las ediciones se guardaran; investigar una confirmación más fiable.
 4. **PowerPoint COM release timing:** medir liberación individual de `target_slides`, `page_setup`, `slides`, `presentation`, `presentations` y `application`. Mantener espera de confirmación y limpiar anotaciones solo después del éxito.
 5. **OOXML regression suite:** ampliar fixtures para relaciones/namespaces/macros y round-trip en editores.
 6. **Trazos vectoriales editables:** evaluar como segunda etapa, no implementado.
@@ -84,4 +84,4 @@ DeckCraft y ONLYOFFICE mantienen el documento en memoria: modificar el PPTX por 
 
 ## Funcionalidad que no debe volver al backlog sin regresión
 
-La lógica compartida de identidad estable en el core está implementada y tiene tests unitarios. PowerPoint mantiene su validación previa. ONLYOFFICE y DeckCraft sí tienen una regresión concreta abierta y deben permanecer en seguimiento hasta resolver #8.
+La lógica compartida de identidad estable en el core está implementada y tiene tests unitarios. PowerPoint mantiene su validación previa. La sincronización de ONLYOFFICE y DeckCraft (#8) quedó corregida.

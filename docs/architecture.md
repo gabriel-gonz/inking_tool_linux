@@ -2,7 +2,7 @@
 
 ## Alcance de esta descripción
 
-Código de `release/v1.3.0`, commit `6f7bf48d14be748da2994dcef7fe1f0b8863ec68`. Aplicación nativa C++20, GTK3 y Cairo; no es el prototipo Python/PySide6.
+Código de `release/v1.3.0`, commit `87682d8`. Aplicación nativa C++20, GTK3 y Cairo; no es el prototipo Python/PySide6.
 
 ## Capas y módulos
 
@@ -16,7 +16,7 @@ Código de `release/v1.3.0`, commit `6f7bf48d14be748da2994dcef7fe1f0b8863ec68`. 
 | `src/platform/deckcraft/` | CLI/control de DeckCraft: documento activo, selección e invocación de guardado. |
 | `src/platform/onlyoffice/` | Puente HTTP local del plugin, fachada y coordinador de guardado ONLYOFFICE. |
 | `src/ipc/` | D-Bus (Linux) e IPC Win32. |
-| `src/export/` | Capturas de trazos, miniaturas y exportación PDF/PPTX/PPTM. |
+| `src/export/` | Capturas de trazos, miniaturas y exportación PPTX/PPTM. |
 | `integrations/onlyoffice-plugin/` | Complemento JavaScript para comunicar selección e IDs de diapositivas. |
 | `tests/` | GoogleTest y prueba de integración X11 headless. |
 | `packaging/` | Scripts DEB, NSIS/runtime y lanzador auxiliar DeckCraft. |
@@ -89,7 +89,7 @@ sequenceDiagram
     Session->>Canvas: restore strokes for selected identity
 ```
 
-El diagrama describe el contrato deseado del flujo en el core. En ONLYOFFICE y DeckCraft hay una regresión end-to-end abierta (#8), por lo que no representa una garantía de funcionamiento actual de esos adaptadores.
+El diagrama describe el contrato del flujo en el core. Los tests unitarios no ejercitan los editores reales: ver [pruebas](testing.md).
 
 ## Persistencia
 
@@ -97,8 +97,8 @@ PPTX/PPTM: C++ renderiza cada página tocada a PNG y ejecuta un script Python qu
 
 PDF: el guardado está bloqueado en 1.3.0.
 
-PowerPoint dispone además de guardado COM directo en la presentación abierta exacta.
+Con la presentación abierta, los trazos se guardan desde el propio editor: PowerPoint por COM; DeckCraft y ONLYOFFICE insertando las capas que agrupa `core/ink_layer_plan` y genera `export/ink_layer_files`. La pizarra solo se limpia tras confirmar el guardado (ver [persistencia](persistence.md)).
 
 ## Concurrencia y plataforma
 
-La UI GTK integra callbacks de plataforma. Linux usa X11/GIO/DBus; Windows Win32/COM. El puente ONLYOFFICE y DeckCraft solo se compilan en el target Linux según CMake. La política de identidad debe permanecer en el core, no duplicarse en adaptadores.
+La UI GTK integra callbacks de plataforma. En Windows, el sondeo periódico del anfitrión corre en un hilo aparte porque las llamadas COM esperan a PowerPoint. Linux usa X11/GIO/DBus; Windows Win32/COM. El puente ONLYOFFICE y DeckCraft solo se compilan en el target Linux según CMake. La política de identidad debe permanecer en el core, no duplicarse en adaptadores.

@@ -2,7 +2,7 @@
 
 **Mint Ink Toolbar 1.3.0** es una aplicación de escritorio nativa C++20 para anotación manuscrita sobre el escritorio y presentaciones, pizarra y temporizador. Utiliza GTK3, Cairo y backends X11 (Linux) y Win32 (Windows).
 
-> Esta documentación describe el contenido de `release/v1.3.0` en el commit `6f7bf48d14be748da2994dcef7fe1f0b8863ec68`. La sincronización de trazos presenta una regresión abierta en ONLYOFFICE y DeckCraft; véase el [issue #8](https://github.com/gabriel-gonz/inking_tool_linux/issues/8).
+> Esta documentación describe `release/v1.3.0` (código revisado en el commit `87682d8`). La regresión de sincronización de trazos en ONLYOFFICE y DeckCraft ([#8](https://github.com/gabriel-gonz/inking_tool_linux/issues/8)) está corregida y cerrada; los límites de lo probado figuran en [pruebas](docs/testing.md).
 
 ## Funcionalidades
 
@@ -62,15 +62,15 @@ ctest --test-dir build --output-on-failure
 ctest --test-dir build-win --output-on-failure
 ```
 
-La integración headless X11 solo se ejecuta en Linux. La CI actual define jobs Linux y Windows; el resultado del commit de release debe revisarse en [GitHub Actions](https://github.com/gabriel-gonz/inking_tool_linux/actions).
+La integración headless X11 solo se ejecuta en Linux. La CI define jobs Linux y Windows, y ambos pasaron en `87682d8`; consulta el resultado vigente en [GitHub Actions](https://github.com/gabriel-gonz/inking_tool_linux/actions).
 
 ## Estado de integraciones
 
 | Aplicación | Estado en esta revisión |
 |---|---|
 | PowerPoint (Windows) | Backend COM implementado; sincronización de diapositivas previamente validada. |
-| ONLYOFFICE Desktop Editors | Plugin y puente local implementados; regresión de sincronización abierta (#8). |
-| DeckCraft | Adaptador CLI/control implementado; regresión de sincronización abierta (#8). |
+| ONLYOFFICE Desktop Editors | Sincronización y guardado en el editor mediante el complemento y un puente local (Linux). |
+| DeckCraft | Sincronización y guardado en el editor mediante CLI/control (Linux). |
 | LibreOffice Impress | Reconocido como anfitrión para acciones genéricas; no asumir paridad de sincronización/guardado. |
 
 La CI no sustituye las pruebas manuales de ventanas, eventos de plugins y selección real de diapositivas.
@@ -96,7 +96,7 @@ src/graphics/    Renderizado Cairo
 src/ui/          Barra flotante, popovers y temporizador
 src/platform/    Backends X11/Win32 y adaptadores de editores
 src/ipc/         D-Bus y Win32 IPC
-src/export/      Miniaturas y exportación PDF/PPTX/PPTM
+src/export/      Miniaturas y exportación PPTX/PPTM
 integrations/    Plugin ONLYOFFICE
 tests/           Pruebas unitarias e integración X11 headless
 packaging/       Scripts DEB, NSIS, runtime e integración DeckCraft

@@ -9,7 +9,7 @@ ctest --test-dir build --output-on-failure
 ctest --test-dir build-win --output-on-failure
 ```
 
-Los tests cubren lógica compartida: parser de títulos/documentos, huella, estado de canvas, sesión por página, reconciliación de IDs estables, inserción/eliminación/reordenamiento, rechazo de secuencias inválidas, matching visual, trazos pendientes por documento y confirmación de cambios de presencia.
+Los tests cubren lógica compartida: parser de títulos/documentos, huella, estado de canvas, sesión por página, reconciliación de IDs estables, inserción/eliminación/reordenamiento, rechazo de secuencias inválidas, matching visual, trazos pendientes por documento, confirmación de cambios de presencia, agrupación de capas de tinta, orígenes aceptados por el puente ONLYOFFICE y bloqueo del guardado en PDF.
 
 Estas pruebas no simulan la ventana real, el protocolo de plugins ni el ciclo de eventos de los editores.
 
@@ -23,22 +23,22 @@ El script ejecuta Xvfb, D-Bus y picom; verifica versión, arranque, llamadas D-B
 
 ## CI del repositorio
 
-`.github/workflows/ci.yml` define:
+`.github/workflows/ci.yml` se ejecuta en pull requests y en pushes a `release/**`, `fix/**` y `feature/**`:
 - Ubuntu 24.04: dependencias X11, build Release, tests unitarios e integración headless.
-- Windows latest con MSYS2 UCRT64: build Release y tests unitarios.
+- Windows latest con MSYS2 UCRT64: build Release, tests unitarios y publicación del instalador y el ZIP portable como artefactos (14 días).
 
-En el momento de esta auditoría, la ejecución #13 del commit `6f7bf48` tenía Linux completado con éxito y Windows aún en progreso. Ver [run #13](https://github.com/gabriel-gonz/inking_tool_linux/actions/runs/51955736363) antes de publicar un estado final; no presentar el workflow completo como aprobado mientras siga pendiente.
+En el commit `87682d8` ambos jobs terminaron con éxito ([ejecución](https://github.com/gabriel-gonz/inking_tool_linux/actions/runs/52354854402)).
 
 ## Matriz funcional (estado actual)
 
 | Área | Evidencia automatizada | Validación real |
 |---|---|---|
 | Core / identidad estable | Tests unitarios explícitos | Lógica core cubierta; no prueba API de host |
-| Overlay / D-Bus X11 | Script headless | CI Linux reportó éxito en ejecución #13 |
-| PowerPoint COM | No reproducido por CI | Validado previamente según historial; regresión #8 no lo afecta |
-| ONLYOFFICE plugin + bridge | Sin prueba end-to-end de editor real | Regresión abierta #8: edición y presentación |
-| DeckCraft CLI | Sin prueba end-to-end de editor real | Regresión abierta #8: edición |
-| Impress | Sin test de integración específico | Solo host detectado/atajos documentados; ampliar validación |
+| Overlay / D-Bus X11 | Script headless | Solo entorno virtual |
+| PowerPoint COM | Solo compilación en Windows | Sincronización validada previamente; aviso de guardado y sondeo en segundo plano sin validación registrada aquí |
+| ONLYOFFICE plugin + bridge | Sin prueba end-to-end de editor real | 10.0.0 en X11 virtual: sincronización y guardado |
+| DeckCraft CLI | Sin prueba end-to-end de editor real | 0.20.0 en X11 virtual: sincronización y guardado |
+| Impress | Sin test de integración específico | Aviso de guardado probado en X11 virtual; sincronización no acreditada |
 
 ## Casos manuales de regresión
 
@@ -76,4 +76,4 @@ Para el guardado en el editor (DeckCraft y ONLYOFFICE):
 
 El 27 de diciembre de 2026 se probó con DeckCraft 0.20.0 y ONLYOFFICE 10.0.0 reales en un X11 virtual, con un gestor de ventanas mínimo. Falta en un escritorio Cinnamon real, con varios monitores y con ONLYOFFICE Flatpak.
 
-Registrar versiones de SO/editor, modo, archivo, pasos, logs y resultado. La incidencia #8 debe cerrarse solo tras pruebas con editores reales y pruebas de regresión asociadas.
+Registrar versiones de SO/editor, modo, archivo, pasos, logs y resultado.

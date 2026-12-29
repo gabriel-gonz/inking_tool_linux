@@ -11,7 +11,8 @@ Este roadmap describe el estado observado, no fechas ni compromisos de entrega.
 - Sesión de presentación con anotaciones por página.
 - Reconciliación de IDs estables en core.
 - Exportación PPTX/PPTM. PDF queda para una versión posterior.
-- Plugin/puente ONLYOFFICE y adaptador CLI DeckCraft.
+- Plugin/puente ONLYOFFICE y adaptador CLI DeckCraft, con sincronización y guardado en el editor abierto.
+- Aviso de trazos sin guardar.
 - Backend COM de PowerPoint.
 - Inserción de nueva diapositiva/página según aplicación activa.
 - CI Linux/Windows.
@@ -20,29 +21,26 @@ Este roadmap describe el estado observado, no fechas ni compromisos de entrega.
 
 - Sincronización de diapositivas en PowerPoint: validada previamente; preservar este comportamiento.
 - Reconciliación core: pruebas unitarias de inserción, eliminación y reordenamiento.
-- Build y tests: el PR #7 reportó Linux y Windows build/tests aprobados en su ejecución; el push de merge #13 estaba aún en curso al momento de la revisión (Linux success, Windows in progress).
+- Build y tests: CI Linux y Windows aprobada en `87682d8`.
 - Overlay y D-Bus X11: script headless automatizado.
 
-## Regresiones abiertas
+## Regresiones cerradas
 
-
-- **Issue #8 — ONLYOFFICE:** trazos no acompañan a la diapositiva en edición ni en presentación.
-- **Issue #8 — DeckCraft:** trazos no acompañan a la diapositiva en edición.
-
-Las correcciones del PR #7 (plugin autoritativo en edición, matching visual durante presentación, reset de plugin al cambiar documento y puerto explícito 7979) no resolvieron la prueba funcional reportada. La CI headless no reproduce el ciclo real del editor.
+- **Issue [#8](https://github.com/gabriel-gonz/inking_tool_linux/issues/8) — ONLYOFFICE y DeckCraft:** los trazos no seguían la diapositiva activa. Corregido en `1898d16` y `061f103`; ver [integraciones](integrations.md#historial-regresión-de-sincronización).
 
 ## Limitaciones conocidas
 
 - Wayland nativo no soportado.
-- ONLYOFFICE no expone ACK/dirty local; el save adapter comprueba estabilidad y slide count.
+- ONLYOFFICE no expone ACK/dirty local. Con el complemento 0.2.0 se confirman las capas en el PPTX; sin él solo se comprueban estabilidad y número de diapositivas.
 - ONLYOFFICE plugin instalado en Windows no implica que exista el puente nativo Windows: el adaptador/bridge se compila solo en Linux.
 - Exportación OOXML raster PNG; no conserva trazos editables como vectores.
+- Sincronización en ONLYOFFICE/DeckCraft sin probar con segundo monitor ni vista del presentador.
 - Impress reconocido para acciones generales; paridad de sincronización/guardado no acreditada.
 - La licencia no quedó identificada porque no se encontró LICENSE en el árbol revisado.
 
 ## Próximos trabajos (diferidos)
 
-1. Resolver y cerrar #8 tras pruebas reales y tests de regresión.
+1. Validar ONLYOFFICE y DeckCraft en un escritorio Cinnamon real, con varios monitores y con ONLYOFFICE Flatpak (guardado).
 2. Endurecer autenticación del puente ONLYOFFICE con nonce de sesión/anti-replay.
 3. Investigar una señal más fuerte de confirmación de guardado ONLYOFFICE.
 4. Medir liberación COM durante guardado PowerPoint, conservando confirmación y limpieza posterior al éxito.

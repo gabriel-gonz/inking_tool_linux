@@ -1,12 +1,13 @@
 # Mint Ink Slide Sync — integración ONLYOFFICE
 
-Mint Ink Slide Sync sincroniza la diapositiva activa y la secuencia de identidades de diapositivas con Mint Ink Toolbar. Se ejecuta en el panel de complementos y mantiene accesibles las miniaturas.
+Mint Ink Slide Sync sincroniza la diapositiva activa y la secuencia de identidades de diapositivas con Mint Ink Toolbar. Es un complemento de sistema: arranca en segundo plano con el editor, sin ocupar el panel lateral.
 
 ## Funcionamiento
 
 - Escucha el evento nativo `onChangeCurrentSlide`.
 - Consulta mediante `Asc.plugin.callCommand` la secuencia de diapositivas.
-- Obtiene una identidad interna cuando la API la expone; utiliza una huella de contenido como alternativa.
+- Identifica cada diapositiva por su ID interno; como alternativas usa otros ID de la API, una huella de contenido o la posición.
+- Durante la presentación escucha `onSlideShowSlideChanged` y `onSlideShowEnd`.
 - Envía el índice base cero y las identidades al puente local `127.0.0.1:17643`.
 - El puente entrega los datos a `PresentationSession`, que reconcilia identidades para conservar la correspondencia de trazos al insertar, reordenar o eliminar diapositivas.
 
@@ -35,7 +36,7 @@ El paquete Debian de Mint Ink instala el complemento en las ubicaciones de ONLYO
 
 2. En ONLYOFFICE Presentation abre **Plugins → Plugin Manager**.
 3. Selecciona **Install plugin manually** e instala `integrations/mint-ink-slide-sync.plugin`.
-4. Activa **Mint Ink Slide Sync** desde el menú de complementos.
+4. Reinicia ONLYOFFICE.
 
 ## Instalación en Windows
 
@@ -45,9 +46,9 @@ El instalador NSIS copia el complemento en las ubicaciones de ONLYOFFICE Desktop
 
 1. Inicia Mint Ink Toolbar.
 2. Abre una presentación PPTX en ONLYOFFICE.
-3. Activa el complemento Mint Ink Slide Sync.
+3. Comprueba que Mint Ink Slide Sync figure instalado en el gestor de complementos.
 4. Cambia entre diapositivas en el panel de miniaturas.
-5. El estado del complemento debe indicar que envió la secuencia y el índice activo a Mint Ink.
+5. Dibuja en una diapositiva y cambia a otra: cada trazo debe seguir a la suya.
 
 Si aparece un error de conexión, comprueba que Mint Ink está ejecutándose y que el puerto 17643 no está ocupado. Los diagnósticos del complemento aparecen en la consola de desarrollador de ONLYOFFICE.
 
@@ -58,5 +59,5 @@ El puente escucha exclusivamente en `127.0.0.1`, valida Host y Origin y evita CO
 ## Limitaciones
 
 - La API de ONLYOFFICE no proporciona al complemento una confirmación fiable del estado dirty/guardado.
-- La sincronización de identidades depende de las capacidades de la versión instalada; cuando no hay ID interno se utiliza una huella de contenido.
+- La sincronización de identidades depende de las capacidades de la versión instalada; el ID interno es una propiedad no expuesta por la API y, si no se encuentra, las alternativas pueden cambiar al editar la diapositiva.
 - Este puente local corresponde al backend Linux; instalar el complemento en Windows no habilita por sí solo esta vía de sincronización.

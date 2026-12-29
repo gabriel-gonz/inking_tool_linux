@@ -64,4 +64,4 @@ La exportación directa al archivo sigue usando el rectángulo de la ventana com
 - Archivo bloqueado, error de temporal, error de rename y rollback.
 - Abrir salida en PowerPoint, Impress y ONLYOFFICE.
 - DeckCraft y ONLYOFFICE: comprobar posición, limpieza de la pizarra y retirada de lo insertado si falla el guardado.
-- ONLYOFFICE: validar de forma independiente el guardado real, no inferirlo de la estabilidad del archivo.
+- ONLYOFFICE sin el complemento actualizado: validar de forma independiente el guardado real, no inferirlo de la estabilidad del archivo.

@@ -4,9 +4,9 @@
 
 | Editor | Mecanismo | Estado actual de sincronización de trazos |
 |---|---|---|
-| PowerPoint (Windows) | Win32 + COM sobre HWND/documento exacto | Validado previamente; no se reporta en #8 |
-| ONLYOFFICE | Plugin JavaScript + HTTP loopback en Linux; matching visual auxiliar | Regresión abierta en edición y presentación (#8) |
-| DeckCraft | `deckcraft-cli app --port 7979` | Regresión abierta en edición (#8) |
+| PowerPoint (Windows) | Win32 + COM sobre HWND/documento exacto | Implementado; sincronización validada previamente |
+| ONLYOFFICE | Plugin JavaScript + HTTP loopback en Linux; matching visual auxiliar | Implementado; probado con 10.0.0 |
+| DeckCraft | `deckcraft-cli app --port 7979` | Implementado; probado con 0.20.0 |
 | LibreOffice Impress | Detección por título/clase y atajos generales | Host reconocido; sincronización avanzada/guardado no acreditados |
 | WordCraft | Reconocimiento para atajo de nueva página | No es anfitrión de presentación |
 
@@ -14,7 +14,7 @@
 
 El backend COM resuelve la presentación asociada a la ventana nativa detectada y consulta la selección de diapositiva de esa ventana. La API devuelve número de página e IDs. También exporta la presentación abierta a PDF/PNG para miniaturas y guarda las anotaciones en esa presentación exacta.
 
-Si no se confirma la ventana, documento o selección, el caller no debe asignar trazos. La sincronización PowerPoint se considera previamente validada; la incidencia #8 indica expresamente que no se debe alterar ese comportamiento al corregir ONLYOFFICE/DeckCraft.
+Si no se confirma la ventana, documento o selección, el caller no debe asignar trazos. La sincronización PowerPoint se considera validada; no se debe alterar ese comportamiento al corregir otros adaptadores.
 
 ### Sondeo
 
@@ -33,16 +33,12 @@ Al empezar un trazo la diapositiva sí se confirma en el momento, con la lista e
 
 - El plugin escucha `onChangeCurrentSlide`.
 - Consulta la secuencia con `Asc.plugin.callCommand`.
-- Intenta obtener `GetInternalId()`; usa ID de dibujo o huella de `ToJSON()` como alternativas y, como último recurso, identidad posicional.
+- Identifica cada diapositiva por su ID interno (una propiedad minificada, localizada por su forma). Si no la encuentra usa `GetInternalId()`, el ID de un dibujo o una huella de `ToJSON()` y, como último recurso, la posición.
 - Envía índice base cero e IDs al puente local `127.0.0.1:17643`.
 - `OnlyOfficePluginBridge` valida Host/Origin, limita el tamaño de petición y valida índice y secuencia de IDs antes de llamar al handler.
 - `PresentationSession` conserva la política de reconciliación.
 
 La documentación del plugin y el instalador muestran que el plugin también se copia en Windows, pero el puente nativo de ONLYOFFICE está excluido de Windows por compilación. No asumir que instalar el plugin en Windows habilita el transporte local.
-
-### Regresión abierta
-
-El issue [#8](https://github.com/gabriel-gonz/inking_tool_linux/issues/8) informa que los trazos no acompañan a la diapositiva ni en modo edición ni en modo presentación. Cambios intentados en el PR #7 (plugin autoritativo en edición, matching visual en presentación y reinicio de estado al cambiar documento) no resolvieron el caso real.
 
 ### Guardado
 
@@ -79,17 +75,22 @@ bash /usr/share/mint-ink-toolbar/setup-deckcraft-integration.sh --remove
 
 El wrapper inicia DeckCraft con `--control 7979`, reutiliza una instancia que ya responda al puerto o advierte si DeckCraft está abierto sin control. No ejecutar el script con sudo.
 
-### Regresión abierta
-
-El issue #8 informa que en modo edición los trazos no acompañan a la diapositiva activa. El PR #7 corrigió el uso explícito del puerto 7979 en las llamadas CLI, pero el reporte posterior indica que la regresión persiste en pruebas reales.
-
 ## LibreOffice Impress
 
 `identify_presentation_host` reconoce Impress mediante título o clase de ventana. El README describe atajos generales para iniciar/salir de presentación y crear diapositivas. No se encontró en los adaptadores inspeccionados un contrato comparable a COM, DeckCraft CLI o plugin ONLYOFFICE para consultar secuencia de IDs y confirmar guardado. Tratar cualquier soporte adicional como no verificado hasta que exista prueba concreta.
 
+## Historial: regresión de sincronización
+
+[#8](https://github.com/gabriel-gonz/inking_tool_linux/issues/8) se cerró el 26 de diciembre de 2026 (commits `1898d16` y `061f103`):
+
+- **ONLYOFFICE, edición:** el puente rechazaba con 403 el origen `file://` que envía Desktop Editors.
+- **ONLYOFFICE, presentación:** se dependía de comparar capturas; ahora se usan los eventos nativos del pase.
+- **ONLYOFFICE, trazos perdidos al editar:** la identidad dependía del contenido de la diapositiva.
+- **DeckCraft, presentación:** `document.inspect` conservaba la selección del editor.
+
 ## Pruebas manuales de integración
 
-No cerrar #8 solo porque CI pase. Reproducir en editores reales:
+La CI no ejercita los editores. Ante cambios en una integración, reproducir en editores reales:
 
 - ONLYOFFICE: edición, presentación iniciada desde Mint Ink, avance/retroceso, cambio de documento.
 - DeckCraft: edición, selección de miniatura, inserción/reordenamiento si aplica.
@@ -101,4 +102,4 @@ No cerrar #8 solo porque CI pase. Reproducir en editores reales:
 - **ONLYOFFICE:** el complemento escucha `onSlideShowSlideChanged` y `onSlideShowEnd` y marca esos avisos con `show=1`. El reconocimiento visual solo actúa si la versión instalada del complemento no los envía.
 - **DeckCraft:** durante la proyección, `document.inspect` conserva la selección del editor; la diapositiva proyectada se lee de `ui.inspect` (`showing.slide`).
 - **Identidad en ONLYOFFICE:** se usa el ID interno de la diapositiva, que no cambia al editarla. Antes se usaba su primer objeto o una huella del contenido, y editarla hacía perder los trazos.
-- **Latido:** el complemento repite cada segundo su último estado (`hb=1`). La barra solo lo usa si aún no recibió ningún aviso para ese documento, por ejemplo al abrirse después que ONLYOFFICE.
+- **Latido:** el complemento repite su último estado aproximadamente cada segundo, o antes si cambia la posición de la diapositiva (`hb=1`). Si la barra aún no recibió ningún aviso para ese documento, por ejemplo al abrirse después que ONLYOFFICE, lo usa para recuperarlo.
