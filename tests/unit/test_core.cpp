@@ -255,6 +255,37 @@ TEST(CanvasStateTest, LaserDoesNotPolluteUndoAndDecaysAfter450Ms) {
     EXPECT_EQ(state.undo_depth(), 0U);
 }
 
+TEST(CanvasStateTest, CursorHighlightLetsClicksThroughUnlessThereIsABackdrop) {
+    CanvasState state;
+    state.set_tool(ToolType::CURSOR_HIGHLIGHT);
+    EXPECT_FALSE(state.is_overlay_interactive());
+
+    state.set_backdrop(BackdropMode::WHITE);
+    EXPECT_EQ(state.active_tool(), ToolType::CURSOR_HIGHLIGHT);
+    EXPECT_TRUE(state.is_overlay_interactive());
+
+    state.set_backdrop(BackdropMode::TRANSPARENT);
+    EXPECT_FALSE(state.is_overlay_interactive());
+}
+
+TEST(CanvasStateTest, CursorHaloPositionOnlyLivesWhileItsToolIsActive) {
+    CanvasState state;
+    EXPECT_FALSE(state.set_cursor_position(CursorPosition{10.0, 20.0}));
+    EXPECT_FALSE(state.cursor_position().has_value());
+
+    state.set_tool(ToolType::CURSOR_HIGHLIGHT);
+    EXPECT_TRUE(state.set_cursor_position(CursorPosition{10.0, 20.0}));
+    EXPECT_FALSE(state.set_cursor_position(CursorPosition{10.0, 20.0}));
+    EXPECT_EQ(state.undo_depth(), 0U);
+
+    state.set_tool(ToolType::PEN);
+    EXPECT_FALSE(state.cursor_position().has_value());
+}
+
+TEST(CanvasStateTest, CursorHighlightNameRoundTrips) {
+    EXPECT_EQ(tool_from_string(to_string(ToolType::CURSOR_HIGHLIGHT)), ToolType::CURSOR_HIGHLIGHT);
+}
+
 TEST(CanvasStateTest, EraserRemovesHitStrokesAndSupportsUndoRedo) {
     CanvasState state;
     state.set_tool(ToolType::PEN);

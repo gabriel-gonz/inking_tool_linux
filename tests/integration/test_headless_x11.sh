@@ -60,6 +60,9 @@ gdbus call --session --dest org.mint.InkToolbar --object-path /org/mint/InkToolb
 gdbus call --session --dest org.mint.InkToolbar --object-path /org/mint/InkToolbar/Controller \
     --method org.mint.InkToolbar.Control1.SetTool 'PASSTHROUGH' | grep -q 'true'
 
+gdbus call --session --dest org.mint.InkToolbar --object-path /org/mint/InkToolbar/Controller \
+    --method org.mint.InkToolbar.Control1.SetTool 'CURSOR_HIGHLIGHT' | grep -q 'true'
+
 # Invalid timer duration must return InvalidArgument
 INVALID_OUT=\$(gdbus call --session --dest org.mint.InkToolbar --object-path /org/mint/InkToolbar/Controller \
     --method org.mint.InkToolbar.Control1.TimerConfigure 'COUNTDOWN' 0 2>&1 || true)

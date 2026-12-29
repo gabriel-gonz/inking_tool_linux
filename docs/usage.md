@@ -9,6 +9,7 @@ Ejecuta `mint-ink-toolbar` desde una sesión X11/Xorg en Linux o desde el runtim
 La barra flotante ofrece herramientas de anotación (lápiz, resaltador, borrador, puntero/láser), controles de interacción del overlay, colores, pizarra, deshacer/rehacer, captura y temporizador. La interfaz incluye además acciones contextuales de presentación.
 
 - Dibuja con la herramienta activa sobre el overlay.
+- Clic derecho en el botón del puntero láser: **Resaltador de cursor**, un halo amarillo que sigue al puntero sin capturar los clics, para seguir usando la aplicación. Se desactiva eligiendo otra herramienta. Solo se muestra en el monitor donde está la barra, no sale en las capturas y en X11 necesita un compositor activo.
 - Usa borrador para eliminar trazos y deshacer/rehacer para gestionar cambios.
 - Cambia el fondo a pizarra según la necesidad.
 - Captura exporta PNG con el escritorio y anotaciones, y copia la imagen al portapapeles.

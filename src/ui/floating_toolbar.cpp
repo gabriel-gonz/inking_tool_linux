@@ -604,9 +604,17 @@ void FloatingToolbar::rebuild_ui_with_metrics(const ToolbarLayoutMetrics& metric
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_tool_selected) self->callbacks_.on_tool_selected(ToolType::PASSTHROUGH);
         }), this);
-        btn_laser_ = make_icon_btn("laser.png", "◉", "Puntero Láser (Ctrl+L)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        btn_laser_ = make_icon_btn("laser.png", "◉", "Puntero Láser (Ctrl+L). Clic derecho: resaltador de cursor", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
             if (self->callbacks_.on_tool_selected) self->callbacks_.on_tool_selected(ToolType::LASER);
+        }), this);
+        g_signal_connect(btn_laser_, "button-press-event", G_CALLBACK(+[](GtkWidget* widget, GdkEventButton* ev, gpointer d) -> gboolean {
+            auto* self = static_cast<FloatingToolbar*>(d);
+            if (ev->type == GDK_BUTTON_PRESS && ev->button == GDK_BUTTON_SECONDARY) {
+                self->open_pointer_menu(widget, ev);
+                return TRUE;
+            }
+            return FALSE;
         }), this);
         btn_pen_ = make_icon_btn("icon-pencil.png", "✎", "Pluma (Ctrl+P)", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* self = static_cast<FloatingToolbar*>(d);
@@ -916,6 +924,38 @@ void FloatingToolbar::open_new_page_menu(GtkWidget* anchor, GdkEventButton* even
     gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent*>(event));
 }
 
+void FloatingToolbar::open_pointer_menu(GtkWidget* anchor, GdkEventButton* event) {
+    GtkWidget* menu = gtk_menu_new();
+    gtk_menu_set_reserve_toggle_size(GTK_MENU(menu), FALSE);
+
+    GtkWidget* laser_item = gtk_menu_item_new_with_label("Puntero láser (Ctrl+L)");
+    GtkWidget* halo_item = gtk_menu_item_new_with_label("Resaltador de cursor");
+
+    g_signal_connect(laser_item, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer data) {
+        auto* self = static_cast<FloatingToolbar*>(data);
+        run_after_menu_closes([self] {
+            if (self->callbacks_.on_tool_selected) self->callbacks_.on_tool_selected(ToolType::LASER);
+        });
+    }), this);
+    g_signal_connect(halo_item, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer data) {
+        auto* self = static_cast<FloatingToolbar*>(data);
+        run_after_menu_closes([self] {
+            if (self->callbacks_.on_tool_selected) {
+                self->callbacks_.on_tool_selected(ToolType::CURSOR_HIGHLIGHT);
+            }
+        });
+    }), this);
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), laser_item);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), halo_item);
+    gtk_menu_attach_to_widget(GTK_MENU(menu), anchor, nullptr);
+    g_signal_connect_swapped(menu, "selection-done", G_CALLBACK(gtk_widget_destroy), menu);
+    gtk_widget_realize(menu);
+    avoid_activation(menu);
+    gtk_widget_show_all(menu);
+    gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<GdkEvent*>(event));
+}
+
 void FloatingToolbar::open_presentation_menu(GtkWidget* anchor, GdkEventButton* event) {
     GtkWidget* menu = gtk_menu_new();
     gtk_menu_set_reserve_toggle_size(GTK_MENU(menu), FALSE);
@@ -1203,7 +1243,8 @@ void FloatingToolbar::sync_tool_state(ToolType tool, BackdropMode backdrop, cons
     if (collapsed_) return;
 
     set_class(btn_passthrough_, "active-tool", tool == ToolType::PASSTHROUGH);
-    set_class(btn_laser_, "active-tool", tool == ToolType::LASER);
+    set_class(btn_laser_, "active-tool",
+              tool == ToolType::LASER || tool == ToolType::CURSOR_HIGHLIGHT);
     set_class(btn_pen_, "active-tool", tool == ToolType::PEN);
     set_class(btn_highlighter_, "active-tool", tool == ToolType::HIGHLIGHTER);
     set_class(btn_eraser_, "active-tool", tool == ToolType::ERASER_STROKE);

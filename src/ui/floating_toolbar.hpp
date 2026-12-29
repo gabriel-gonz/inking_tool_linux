@@ -136,6 +136,7 @@ private:
     void clamp_current_position();
     void build_color_popover();
     void open_new_page_menu(GtkWidget* anchor, GdkEventButton* event);
+    void open_pointer_menu(GtkWidget* anchor, GdkEventButton* event);
     void open_presentation_menu(GtkWidget* anchor, GdkEventButton* event);
     void commit_color_from_chooser();
     void update_color_button_css();

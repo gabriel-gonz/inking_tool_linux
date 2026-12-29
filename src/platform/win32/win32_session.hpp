@@ -32,6 +32,8 @@ public:
     void raise_external_window(HWND win);
 
     [[nodiscard]] MonitorRect window_root_rect(HWND win) const;
+    // Posición del puntero en coordenadas de pantalla, esté sobre la ventana que esté.
+    [[nodiscard]] bool query_pointer(int& x, int& y) const;
 
     [[nodiscard]] bool check_compositor_active() const;
     void refresh_compositor_state();

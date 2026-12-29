@@ -129,6 +129,16 @@ void Win32OverlaySession::reposition(const MonitorRect& monitor) {
     );
 }
 
+bool Win32OverlaySession::query_pointer(int& x, int& y) const {
+    POINT pt{};
+    if (!GetCursorPos(&pt)) {
+        return false;
+    }
+    x = static_cast<int>(pt.x);
+    y = static_cast<int>(pt.y);
+    return true;
+}
+
 void Win32OverlaySession::raise_window() {
     if (!canvas_win_) {
         return;

@@ -21,6 +21,9 @@ void CanvasState::set_tool(ToolType tool) {
         (void)end_stroke();
     }
     active_tool_ = tool;
+    if (tool != ToolType::CURSOR_HIGHLIGHT) {
+        cursor_position_.reset();
+    }
     if (tool == ToolType::PASSTHROUGH) {
         backdrop_mode_ = BackdropMode::TRANSPARENT;
         laser_points_.clear();
@@ -107,6 +110,17 @@ bool CanvasState::end_stroke() {
 
 void CanvasState::cancel_active_stroke() {
     active_stroke_.reset();
+}
+
+bool CanvasState::set_cursor_position(std::optional<CursorPosition> position) {
+    if (active_tool_ != ToolType::CURSOR_HIGHLIGHT) {
+        position.reset();
+    }
+    if (cursor_position_ == position) {
+        return false;
+    }
+    cursor_position_ = position;
+    return true;
 }
 
 void CanvasState::add_laser_point(double x, double y, int64_t timestamp_ms) {
