@@ -254,6 +254,19 @@ MonitorRect X11OverlaySession::window_root_rect(Window win) const {
     return rect;
 }
 
+bool X11OverlaySession::query_pointer(int& x, int& y) const {
+    if (!dpy_) {
+        return false;
+    }
+    Window root_ret = None;
+    Window child_ret = None;
+    int win_x = 0;
+    int win_y = 0;
+    unsigned int mask = 0;
+    return XQueryPointer(dpy_, DefaultRootWindow(dpy_), &root_ret, &child_ret,
+                         &x, &y, &win_x, &win_y, &mask) == True;
+}
+
 void X11OverlaySession::raise_window() {
     if (dpy_ && canvas_win_ != None) {
         XRaiseWindow(dpy_, canvas_win_);

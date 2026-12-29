@@ -417,6 +417,62 @@ int main(int argc, char** argv) {
         }
     };
 
+    // Resaltador de cursor: el lienzo no captura el ratón, así que la posición
+    // del puntero se consulta periódicamente mientras la herramienta está activa.
+    guint cursor_halo_source_id = 0;
+    int cursor_halo_ticks = 0;
+    bool cursor_halo_hidden = false;  // durante una captura
+
+    auto update_cursor_halo = [&]() {
+        std::optional<mint_ink::CursorPosition> next;
+        int root_x = 0;
+        int root_y = 0;
+        if (!cursor_halo_hidden && platform_session.query_pointer(root_x, root_y)) {
+            const auto mon = platform_session.current_monitor();
+            const int x = root_x - mon.x;
+            const int y = root_y - mon.y;
+            if (x >= 0 && y >= 0 && x < mon.width && y < mon.height) {
+                next = mint_ink::CursorPosition{static_cast<double>(x), static_cast<double>(y)};
+            }
+        }
+        const auto previous = canvas.cursor_position();
+        if (!canvas.set_cursor_position(next)) return;
+        constexpr double kMargin = mint_ink::kCursorHaloRadiusPx + 2.0;
+        if (previous) pending_damage.add(previous->x, previous->y, kMargin);
+        if (next) pending_damage.add(next->x, next->y, kMargin);
+        schedule_redraw();
+    };
+
+    auto sync_cursor_halo = [&]() {
+        if (canvas.active_tool() != mint_ink::ToolType::CURSOR_HIGHLIGHT) return;
+        update_cursor_halo();
+        if (cursor_halo_source_id != 0) return;
+        cursor_halo_source_id = g_timeout_add_full(
+            G_PRIORITY_DEFAULT, 16,
+            +[](gpointer data) -> gboolean {
+                return (*static_cast<std::function<gboolean()>*>(data))();
+            },
+            new std::function<gboolean()>([&]() -> gboolean {
+                if (canvas.active_tool() != mint_ink::ToolType::CURSOR_HIGHLIGHT) {
+                    cursor_halo_source_id = 0;
+                    return G_SOURCE_REMOVE;
+                }
+                update_cursor_halo();
+                // Una proyección u otra ventana puede taparlo. Solo se eleva si
+                // deja pasar los clics: con pizarra taparía la barra.
+                if (++cursor_halo_ticks >= 30) {
+                    cursor_halo_ticks = 0;
+                    if (!save_prompt_open && !canvas.is_overlay_interactive()) {
+                        platform_session.raise_window();
+                    }
+                }
+                return G_SOURCE_CONTINUE;
+            }),
+            +[](gpointer data) {
+                delete static_cast<std::function<gboolean()>*>(data);
+            });
+    };
+
     auto sync_toolbar_tool_state = [&]() {
         toolbar.sync_tool_state(canvas.active_tool(), canvas.backdrop_mode(), canvas.selected_color());
     };
@@ -443,6 +499,7 @@ int main(int argc, char** argv) {
         toolbar.raise_window();
         platform_session.raise_external_window(toolbar.native_window_id());
         sync_toolbar_tool_state();
+        sync_cursor_halo();
         redraw_canvas();
     };
 
@@ -633,12 +690,16 @@ int main(int argc, char** argv) {
 
         toolbar.hide_for_snapshot(true);
         timer_hud.hide();
+        // El halo está en pantalla: se retira para que no salga en la captura.
+        cursor_halo_hidden = true;
+        if (canvas.set_cursor_position(std::nullopt)) redraw_canvas();
         while (gtk_events_pending()) gtk_main_iteration();
         g_usleep(35000);
 
         const auto mon = platform_session.current_monitor();
         cairo_surface_t* desktop = platform_session.capture_root_rect(mon);
         toolbar.hide_for_snapshot(false);
+        cursor_halo_hidden = false;
         sync_timer_ui();
 
         std::vector<unsigned char> png;

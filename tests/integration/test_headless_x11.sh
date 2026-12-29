@@ -60,6 +60,9 @@ gdbus call --session --dest org.mint.InkToolbar --object-path /org/mint/InkToolb
 gdbus call --session --dest org.mint.InkToolbar --object-path /org/mint/InkToolbar/Controller \
     --method org.mint.InkToolbar.Control1.SetTool 'PASSTHROUGH' | grep -q 'true'
 
+gdbus call --session --dest org.mint.InkToolbar --object-path /org/mint/InkToolbar/Controller \
+    --method org.mint.InkToolbar.Control1.SetTool 'CURSOR_HIGHLIGHT' | grep -q 'true'
+
 # Invalid timer duration must return InvalidArgument
 INVALID_OUT=\$(gdbus call --session --dest org.mint.InkToolbar --object-path /org/mint/InkToolbar/Controller \
     --method org.mint.InkToolbar.Control1.TimerConfigure 'COUNTDOWN' 0 2>&1 || true)
@@ -101,7 +104,7 @@ echo 'Safe ExportSnapshot PNG check passed'
 # Default snapshot must land in the localized Pictures folder (XDG_PICTURES_DIR)
 SNAP_RESULT=\$(gdbus call --session --dest org.mint.InkToolbar --object-path /org/mint/InkToolbar/Controller \
     --method org.mint.InkToolbar.Control1.ExportSnapshot '')
-echo "Default snapshot result: \$SNAP_RESULT"
+echo \"Default snapshot result: \$SNAP_RESULT\"
 SNAP_FILE=\$(ls \"\$HOME/Imágenes/Mint Ink Toolbar\"/annotation_*.png | head -n 1)
 test -s \"\$SNAP_FILE\"
 case \"\$SNAP_RESULT\" in

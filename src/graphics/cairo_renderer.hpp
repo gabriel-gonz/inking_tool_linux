@@ -117,6 +117,7 @@ private:
 
     static void draw_stroke(cairo_t* cr, const VectorStroke& stroke);
     static void draw_laser(cairo_t* cr, const std::vector<LaserPoint>& points, int64_t now_ms);
+    static void draw_cursor_halo(cairo_t* cr, const CursorPosition& position);
     static void parse_hex_rgb(const std::string& hex, double& r, double& g, double& b);
 };
 

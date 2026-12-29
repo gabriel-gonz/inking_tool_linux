@@ -6,7 +6,7 @@
 
 ## Funcionalidades
 
-- Barra flotante con lápiz, resaltador, borrador, puntero/láser y controles de interacción.
+- Barra flotante con lápiz, resaltador, borrador, puntero/láser, resaltador de cursor y controles de interacción.
 - Pizarra, deshacer/rehacer y temporizador de presentación.
 - Captura PNG con anotaciones y copia al portapapeles.
 - Sesión de presentación con trazos por página/diapositiva.

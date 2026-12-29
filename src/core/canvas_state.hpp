@@ -39,7 +39,9 @@ public:
     [[nodiscard]] BackdropMode backdrop_mode() const noexcept { return backdrop_mode_; }
 
     [[nodiscard]] bool is_overlay_interactive() const noexcept {
-        return active_tool_ != ToolType::PASSTHROUGH || backdrop_mode_ != BackdropMode::TRANSPARENT;
+        const bool click_through = active_tool_ == ToolType::PASSTHROUGH ||
+                                   active_tool_ == ToolType::CURSOR_HIGHLIGHT;
+        return !click_through || backdrop_mode_ != BackdropMode::TRANSPARENT;
     }
 
     bool set_color(std::string_view hex_color);
@@ -62,6 +64,13 @@ public:
 
     [[nodiscard]] const std::optional<VectorStroke>& active_stroke() const noexcept {
         return active_stroke_;
+    }
+
+    // Posición del halo del resaltador de cursor (efímera). Solo se conserva con
+    // CURSOR_HIGHLIGHT activo. Devuelve true si cambió y hay que repintar.
+    bool set_cursor_position(std::optional<CursorPosition> position);
+    [[nodiscard]] const std::optional<CursorPosition>& cursor_position() const noexcept {
+        return cursor_position_;
     }
 
     // Laser trail (ephemeral, never enters undo history)
@@ -101,6 +110,7 @@ private:
     std::vector<HistoryAction> undo_stack_;
     std::vector<HistoryAction> redo_stack_;
     std::vector<LaserPoint> laser_points_;
+    std::optional<CursorPosition> cursor_position_;
     BoundingBox last_erase_bounding_box_{};
 
     void push_undo_action(HistoryAction action);

@@ -19,6 +19,7 @@ std::string to_string(ToolType tool) {
         case ToolType::PEN: return "PEN";
         case ToolType::HIGHLIGHTER: return "HIGHLIGHTER";
         case ToolType::ERASER_STROKE: return "ERASER_STROKE";
+        case ToolType::CURSOR_HIGHLIGHT: return "CURSOR_HIGHLIGHT";
     }
     return "PASSTHROUGH";
 }
@@ -29,6 +30,7 @@ std::optional<ToolType> tool_from_string(std::string_view s) {
     if (s == "PEN") return ToolType::PEN;
     if (s == "HIGHLIGHTER") return ToolType::HIGHLIGHTER;
     if (s == "ERASER_STROKE") return ToolType::ERASER_STROKE;
+    if (s == "CURSOR_HIGHLIGHT") return ToolType::CURSOR_HIGHLIGHT;
     return std::nullopt;
 }
 

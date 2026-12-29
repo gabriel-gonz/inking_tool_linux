@@ -12,13 +12,16 @@ inline constexpr std::size_t kMaxPointsPerStroke = 10000;
 inline constexpr std::size_t kMaxUndoStrokes = 200;
 inline constexpr int64_t kLaserDecayMs = 450;
 inline constexpr double kEraserHitDistancePx = 10.0;
+inline constexpr double kCursorHaloRadiusPx = 28.0;
 
 enum class ToolType {
     PASSTHROUGH,
     LASER,
     PEN,
     HIGHLIGHTER,
-    ERASER_STROKE
+    ERASER_STROKE,
+    // Halo que sigue al puntero sin capturar los clics.
+    CURSOR_HIGHLIGHT
 };
 
 enum class BackdropMode {
@@ -125,6 +128,13 @@ struct LaserPoint {
     double x{0.0};
     double y{0.0};
     int64_t timestamp_ms{0};
+};
+
+struct CursorPosition {
+    double x{0.0};
+    double y{0.0};
+
+    bool operator==(const CursorPosition&) const = default;
 };
 
 struct HotkeyConfig {

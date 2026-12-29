@@ -254,6 +254,17 @@ void CairoRenderer::draw_laser(cairo_t* cr, const std::vector<LaserPoint>& point
     }
 }
 
+void CairoRenderer::draw_cursor_halo(cairo_t* cr, const CursorPosition& position) {
+    cairo_save(cr);
+    cairo_arc(cr, position.x, position.y, kCursorHaloRadiusPx - 1.0, 0.0, 2.0 * 3.14159265358979323846);
+    cairo_set_source_rgba(cr, 1.0, 0.85, 0.0, 0.35);
+    cairo_fill_preserve(cr);
+    cairo_set_line_width(cr, 2.0);
+    cairo_set_source_rgba(cr, 1.0, 0.70, 0.0, 0.85);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+}
+
 void CairoRenderer::render_scene(cairo_t* cr,
                                  const CanvasState& state,
                                  int width,
@@ -311,6 +322,10 @@ void CairoRenderer::render_scene(cairo_t* cr,
         draw_stroke(cr, *state.active_stroke());
     }
     draw_laser(cr, state.laser_points(), now_ms);
+    // Como el láser, el halo no forma parte de las capturas (now_ms == 0).
+    if (now_ms > 0 && state.cursor_position()) {
+        draw_cursor_halo(cr, *state.cursor_position());
+    }
 }
 
 void CairoRenderer::render(const CanvasState& state, bool compositor_active, int64_t now_ms) {
